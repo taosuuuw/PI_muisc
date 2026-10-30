@@ -54,9 +54,14 @@ in vec2 vTextureCoord;
 out vec4 finalColor;
 
 uniform sampler2D uTexture;
-uniform vec4 uInputSize;
-uniform vec4 uInputClamp;
-uniform vec4 uOutputFrame;
+/*
+ * ⚠ Pixi 内置的全局 uniform 在片元里必须显式写 highp（顶点侧默认 highp、片元侧默认 mediump）：
+ * 两端精度不一致会让 GL 链接失败（Precisions of uniform 'uInputSize' differ ...），
+ * 整条滤镜被跳过 —— 现象是**整层画面消失**（2026-10-30 实测）。
+ */
+uniform highp vec4 uInputSize;
+uniform highp vec4 uInputClamp;
+uniform highp vec4 uOutputFrame;
 uniform float uDistortion;
 uniform float uDispersion;
 

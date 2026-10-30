@@ -20,6 +20,7 @@ import { applyAccentToRoot } from './lib/accent';
 import { useIdle } from './lib/idle';
 import { useLastPlayed } from './lib/last-played';
 import { installMediaSession } from './lib/media-session';
+import { setLowPerformanceMode } from './lib/perf';
 import { cacheTheme } from './lib/theme-cache';
 import { HomePage } from './pages/HomePage';
 import { MinePage } from './pages/MinePage';
@@ -95,6 +96,19 @@ const PAGES: Record<NavId, ReactNode> = {
  * 被媒体查询改掉（下面 `apply` 直接改 DOM）。所以这里把结果落到 state 上，
  * 让 `useAccent` 能把它当依赖。
  */
+/**
+ * 「降低性能开销」开关：把设置同步到模块级档位（`lib/perf.ts`），并返回当前值供根元素挂
+ * `data-perf`。Canvas 初始化代码读 `renderDpr()`，CSS 读 `[data-perf='low']`。
+ */
+function useLowPerformanceMode(): boolean {
+  const settings = useQuery({ queryKey: ['settings'], queryFn: () => invoke(CH.settingsGet) });
+  const low = settings.data?.lowPerformanceMode === true;
+  useEffect(() => {
+    setLowPerformanceMode(low);
+  }, [low]);
+  return low;
+}
+
 function useThemeMode(): 'light' | 'dark' {
   const settings = useQuery({ queryKey: ['settings'], queryFn: () => invoke(CH.settingsGet) });
   /*
@@ -407,11 +421,18 @@ export function App(): ReactNode {
   const veil = useArriveVeil() && leave.page === null && leave.cover === null;
   const scheme = useThemeMode();
   useAccent(scheme);
+  const lowPerformance = useLowPerformanceMode();
   useLastPlayed();
   useMediaSession();
 
   return (
-    <div className="pi-app" data-idle={idle} data-ui-style={uiStyle} data-avant-style={avantStyle}>
+    <div
+      className="pi-app"
+      data-idle={idle}
+      data-ui-style={uiStyle}
+      data-avant-style={avantStyle}
+      data-perf={lowPerformance ? 'low' : 'high'}
+    >
       {/* 用户 m00001 第 5 条：全局快捷键（Esc / Tab / Ctrl+A / Ctrl+S / 空格 / 方向键）。
           只监听、不渲染；九条绑定都能在设置页「界面」tab 里改（state/shortcuts.ts）。 */}
       <ShortcutLayer />
@@ -471,8 +492,9 @@ export function App(): ReactNode {
       {hideListOverlay ? null : <SongListOverlay />}
       {/* 「莱茵风」皮肤（先锋档第二套皮）：波浪流动式 CD 盒阵列 + 三层界面。
           挂在根上是因为它要盖住整页（`inset: 0`），且进出场是它自己的相机运动；
-          `active` 为假时它只是一层待命的壳（场景留着，下次进来不用重建）。 */}
-      {rhineSkin ? (
+          `active` 为假时它只是一层待命的壳（场景留着，下次进来不用重建）。
+          「降低性能开销」开启时不挂载：Rhine 是 WebGL 场景 + 后期处理，显存和 GPU 占用最大。 */}
+      {rhineSkin && !lowPerformance ? (
         <RhineLayer
           active={rhineActive}
           source={rhineSource}

@@ -552,6 +552,72 @@ export interface LyricTuning {
   pendoloFocusScale: number;
   /** 时计（pendolo）表盘中心是否显示歌曲封面。 */
   pendoloCoverOnDial: boolean;
+  /*
+   * === 商籁（sonnet）/ 凝彩（tempera）的专属参数（2026-10-30 主人本轮）===
+   *
+   * 两套主题在详细设置页各有一张卡，字段名带主题前缀，和已有的 `fume*` / `partita*` /
+   * `pendolo*` 同一套约定：一张卡只写自己那几个键，互不串味。
+   *
+   * 数值与量纲照 folia-major 的同名 tuning（本地快照 `.folia-ref/folia__types.ts`
+   * 的 `DEFAULT_SONNET_TUNING` / `DEFAULT_TEMPERA_TUNING`）：三档运动参数 0~2（默认 1）、
+   * 纹理分辨率 0.5~4（默认 1.5）、后处理各滑杆见各自注释。后处理另有一个总开关，
+   * 关掉时各滑杆的值仍然存着，只是不参与渲染 —— 与上游 `postProcessEnabled` 同义。
+   */
+
+  /** 商籁镜头运动强度 0~2：乘在运镜幅度、轴心混合与取景追踪上，`1` = 上游默认档。 */
+  sonnetCameraIntensity: number;
+  /** 商籁文字动势 0~2：缩放逐字入场位移，同时喂发光层的强度与不透明度。 */
+  sonnetTypographyMotion: number;
+  /** 商籁背景短线密度 0~2：短线条数 = `round(4 + 密度 × 5)`（上游同式；默认 9 条）。 */
+  sonnetMgDensity: number;
+  /**
+   * 商籁画布纹理分辨率 0.5~4（默认 1.5）。
+   *
+   * 单位是**每个 CSS 像素画几个设备像素**（绝对分辨率，与屏幕 DPR 无关）；
+   * 真正下发给 Pixi 之前会经 `snapResolutionToTexturePool` 吸附到更省显存的档位 ——
+   * 与上游 `textureResolution` 同义。低性能模式一律压到 1。
+   */
+  sonnetTextureResolution: number;
+  /**
+   * 商籁后处理总开关。
+   *
+   * **默认关**：老用户第一次升级时画面与之前逐像素一致；想看印刷感自己去设置里打开。
+   * （上游默认也是关，见 `DEFAULT_SONNET_TUNING.postProcessEnabled`。）
+   */
+  sonnetPostProcessEnabled: boolean;
+  /** 商籁胶片颗粒 0~1（实际噪声 = 值 × 0.35，上游把上限压到 0.35 以免糊字）。 */
+  sonnetPostProcessGrain: number;
+  /** 商籁对比度增强 0~1（Pixi 的对比度是加量：0 = 不变，0.5 = 1.5 倍矩阵）。 */
+  sonnetPostProcessContrast: number;
+  /** 商籁 RGB 色差 0~1。 */
+  sonnetPostProcessRgbShift: number;
+  /** 商籁透镜扭曲（桶形畸变）0~2。 */
+  sonnetPostProcessLensDistortion: number;
+  /** 商籁透镜色散（彩色边缘）0~1。 */
+  sonnetPostProcessLensDispersion: number;
+  /** 商籁半调网点 0~1。 */
+  sonnetPostProcessHalftone: number;
+  /** 商籁暗角 0~2（2 = 基础压暗的两倍）。 */
+  sonnetPostProcessVignette: number;
+
+  /** 凝彩镜头运动强度 0~2。 */
+  temperaCameraIntensity: number;
+  /** 凝彩逐字动势 0~2：缩放逐字入场的位移与时长。 */
+  temperaGlyphMotion: number;
+  /** 凝彩画布纹理分辨率 0.5~4（默认 1.5），语义与商籁那一项完全相同。 */
+  temperaTextureResolution: number;
+  /** 凝彩后处理总开关。**默认开**：凝彩的印刷感本来就靠这一层（与上游默认一致）。 */
+  temperaPostProcessEnabled: boolean;
+  /** 凝彩胶片颗粒 0~1（噪声 = 值 × 0.35）。 */
+  temperaPostProcessGrain: number;
+  /** 凝彩对比度增强 0~1。 */
+  temperaPostProcessContrast: number;
+  /** 凝彩 RGB 色差 0~1。 */
+  temperaPostProcessRgbShift: number;
+  /** 凝彩暗角 0~2。 */
+  temperaPostProcessVignette: number;
+  /** 凝彩透镜扭曲 0~2。 */
+  temperaPostProcessLensDistortion: number;
 }
 
 export const DEFAULT_LYRIC_TUNING: LyricTuning = {
@@ -584,6 +650,36 @@ export const DEFAULT_LYRIC_TUNING: LyricTuning = {
   pendoloEscapeForce: 2,
   pendoloFocusScale: 1.25,
   pendoloCoverOnDial: true,
+  /*
+   * 商籁与凝彩的默认值直接照上游（`.folia-ref/folia__types.ts` 的 DEFAULT_SONNET_TUNING /
+   * DEFAULT_TEMPERA_TUNING），也就是参考图的读数：
+   * · 图 1（质量/构图）：纹理 1.50x、镜头 1.00x、文字 1.00x、短线 1.00x；
+   * · 图 3（商籁后处理）：颗粒 0.20 / 对比 0.00 / 色差 0.00 / 扭曲 0.30 / 色散 0.60 / 网点 0.00 / 暗角 0.85；
+   * · 图 2（凝彩后处理）：颗粒 0.20 / 对比 0.00 / 色差 0.00 / 暗角 0.85 / 扭曲 0.30。
+   * 两个总开关的默认不同（商籁关、凝彩开）也是上游的行为：商籁的默认画面是"干净的印刷排版"，
+   * 凝彩的印刷质感本来就建立在后处理之上。
+   */
+  sonnetCameraIntensity: 1,
+  sonnetTypographyMotion: 1,
+  sonnetMgDensity: 1,
+  sonnetTextureResolution: 1.5,
+  sonnetPostProcessEnabled: false,
+  sonnetPostProcessGrain: 0.2,
+  sonnetPostProcessContrast: 0,
+  sonnetPostProcessRgbShift: 0,
+  sonnetPostProcessLensDistortion: 0.3,
+  sonnetPostProcessLensDispersion: 0.6,
+  sonnetPostProcessHalftone: 0,
+  sonnetPostProcessVignette: 0.85,
+  temperaCameraIntensity: 1,
+  temperaGlyphMotion: 1,
+  temperaTextureResolution: 1.5,
+  temperaPostProcessEnabled: true,
+  temperaPostProcessGrain: 0.2,
+  temperaPostProcessContrast: 0,
+  temperaPostProcessRgbShift: 0,
+  temperaPostProcessVignette: 0.85,
+  temperaPostProcessLensDistortion: 0.3,
 };
 
 /** 音源层级（docs/ADR/0001-音源解析链.md 的链序）。 */
@@ -732,6 +828,13 @@ export interface Settings {
    * 留着只是让设置项变成四选一。老设置里的 `fade` 会在读取时归一到 `crossfade`。
    */
   songTransition: 'off' | 'crossfade' | 'automix';
+  /**
+   * 降低性能开销（2026-10-30 用户要求）。
+   *
+   * 开启后：装饰层（雨窗 / Rhine 3D 场景 / 沉浸背景）不渲染、canvas 按 1x 而不是
+   * 屏幕 DPR 渲染、合成层与重滤镜削减。代价是画面没那么华丽，换来更低的 GPU 与内存占用。
+   */
+  lowPerformanceMode: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -769,6 +872,8 @@ export const DEFAULT_SETTINGS: Settings = {
   playerBackground: null,
   // 歌曲过渡默认「交叉」：装上就该听得出来；不喜欢可以在设置里关或换成智能。
   songTransition: 'crossfade',
+  // 性能默认全开：画面效果是卖点，觉得吃力的人自己会在设置里开「降低性能开销」。
+  lowPerformanceMode: false,
 };
 
 /**

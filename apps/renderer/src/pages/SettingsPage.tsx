@@ -1016,6 +1016,34 @@ function UiTab(): ReactNode {
         </div>
 
         {/*
+          降低性能开销（2026-10-30 用户要求）：装饰层不渲染、canvas 按 1x、合成层削减。
+          字段是 `lowPerformanceMode`（`packages/shared` 的 `Settings`），默认关。
+          CSS 部分（`.pi-app[data-perf='low']`）即时生效；画布像素比读的是 `lib/perf.ts`
+          的模块级档位，重开应用后生效——hint 里写清楚这点，免得用户以为开关没反应。
+        */}
+        <div className="pi-setting" data-low-power-setting="true">
+          <span>
+            <span
+              className="pi-setting__title"
+              title="开启后：雨窗 / Rhine 3D 场景 / 沉浸背景不再渲染，毛玻璃模糊关闭，画布按 1x 而非屏幕像素比渲染，并削减合成层。画面会朴素一些，换来更低的显存与内存占用。画布像素比在重启应用后生效。"
+            >
+              降低性能开销
+            </span>
+            <span className="pi-setting__hint">关掉氛围特效与毛玻璃，省显存；画布改动重启后生效</span>
+          </span>
+          <Segmented
+            ariaLabel="降低性能开销"
+            value={value.lowPerformanceMode === true ? 'on' : 'off'}
+            disabled={patch.isPending}
+            options={[
+              { value: 'on', label: '开' },
+              { value: 'off', label: '关' },
+            ]}
+            onChange={(next) => patch.mutate({ lowPerformanceMode: next === 'on' })}
+          />
+        </div>
+
+        {/*
           歌曲过渡（`docs/PLAN-AUTOMIX.md` 的 P1 档）：切歌 / 暂停 / 恢复时对增益做淡入淡出，
           歌尾提前淡出。默认开；关掉之后行为与加这一项之前完全一致（硬切）。
           字段是 `songTransition`（`packages/shared` 的 `Settings`）。
@@ -1457,12 +1485,12 @@ function LyricTab(): ReactNode {
   };
 
   /**
-   * 用户本轮第 3 条：下面四张「跟着某一套动效走」的卡只在该动效被选中时才出现。
+   * 用户本轮第 3 条：下面几张「跟着某一套动效走」的卡只在该动效被选中时才出现。
    *
    * 例外只有一条：「每首歌随机主题」开着时，播放页到底用哪一套是**按歌抽的**
-   * （`tuning.randomThemePerSong`），那就四张都留着——抽到哪一套都有得调；
-   * 关掉时严格只留选中那一张（cadenza / tilt / monet / tempera / sonnet 这五套
-   * 没有专属旋钮，因此那种档位下页面上就只剩通用的「歌词动效参数」卡）。
+   * （`tuning.randomThemePerSong`），那就几张都留着——抽到哪一套都有得调；
+   * 关掉时严格只留选中那一张（cadenza / tilt / monet 这三套没有专属旋钮，
+   * 因此那种档位下页面上就只剩通用的「歌词动效参数」卡）。
    */
   const showThemeCard = (theme: LyricTheme): boolean =>
     tuning.randomThemePerSong || value.lyricTheme === theme;
@@ -1956,6 +1984,376 @@ function LyricTab(): ReactNode {
             onChange={(event) => writeTuning({ pendoloCoverOnDial: event.target.checked })}
           />
         </div>
+      </LyricThemeCard>
+
+      {/*
+        商籁（sonnet）与凝彩（tempera）的专属卡（2026-10-30 主人本轮）。
+
+        结构与数值照 folia-major 的 `SonnetSettingsPanel` / `TemperaSettingsPanel`：
+        每组一个小组标题（渲染质量 / 动态与构图 / 后处理），后处理那几个滑杆受总开关
+        `…PostProcessEnabled` 管——关掉时只剩那枚开关，与上游的 `Reveal` 同义。
+        默认值就是参考图的读数（1.50x / 1.00x / 0.20x …），见 `DEFAULT_LYRIC_TUNING`。
+      */}
+      <LyricThemeCard show={showThemeCard('sonnet')} theme="sonnet">
+        <div className="pi-sectionhead">
+          <span className="pi-setting__title">商籁 · 分镜</span>
+        </div>
+        <p
+          className="pi-setting__hint"
+          title="商籁把整首歌切成段落、每段配一种日式 MV 镜头。这里决定镜头怎么动、字怎么落、画布画多细，以及最后那层印刷后处理。"
+        >
+          运镜、落字、纹理与印刷后处理
+        </p>
+
+        <p className="pi-settings__subtitle">渲染质量</p>
+
+        <TuningRange
+          field="sonnetTextureResolution"
+          title="纹理分辨率"
+          hint="画布像素密度"
+          tip="每个 CSS 像素画几个设备像素：1.50x 是上游默认档，调大更锐利、更吃显存，调小更省 GPU 但字会发糊。低性能模式下固定为 1x。"
+          min={0.5}
+          max={4}
+          step={0.25}
+          value={tuning.sonnetTextureResolution}
+          resetNonce={resetNonce}
+          format={(next) => `${next.toFixed(2)}x`}
+          onCommit={(next) => writeTuning({ sonnetTextureResolution: next })}
+        />
+        <p className="pi-setting__hint">
+          提高纹理分辨率会增加 GPU 显存占用和渲染负载，可能影响性能。
+        </p>
+
+        <p className="pi-settings__subtitle">动态与构图</p>
+
+        <TuningRange
+          field="sonnetCameraIntensity"
+          title="镜头运动强度"
+          hint="运镜幅度与跟拍"
+          tip="乘在每一镜的推拉、平移、旋转与取景追踪上：1.00x 是上游默认档，调到 0.00x 镜头完全不动（只剩每镜的固定取景），调大更晃更明显。"
+          min={0}
+          max={2}
+          step={0.05}
+          value={tuning.sonnetCameraIntensity}
+          resetNonce={resetNonce}
+          format={(next) => `${next.toFixed(2)}x`}
+          onCommit={(next) => writeTuning({ sonnetCameraIntensity: next })}
+        />
+
+        <TuningRange
+          field="sonnetTypographyMotion"
+          title="文字动势"
+          hint="字落下来的幅度与辉光"
+          tip="缩放每个字入场时的位移与偏转，同时喂发光层的强度与不透明度：1.00x 是上游默认档，调到 0 就只剩淡入、字不再飞进来。"
+          min={0}
+          max={2}
+          step={0.05}
+          value={tuning.sonnetTypographyMotion}
+          resetNonce={resetNonce}
+          format={(next) => `${next.toFixed(2)}x`}
+          onCommit={(next) => writeTuning({ sonnetTypographyMotion: next })}
+        />
+
+        <TuningRange
+          field="sonnetMgDensity"
+          title="背景短线密度"
+          hint="背景上短横线的条数"
+          tip="每一镜背景上那些短横线的条数 = round(4 + 密度 × 5)：1.00x 是 9 条（上游默认），0 就一条也不画，2.00x 是 14 条。位置由这一镜的种子决定，不会随播放跳动。"
+          min={0}
+          max={2}
+          step={0.05}
+          value={tuning.sonnetMgDensity}
+          resetNonce={resetNonce}
+          format={(next) => `${next.toFixed(2)}x`}
+          onCommit={(next) => writeTuning({ sonnetMgDensity: next })}
+        />
+
+        <p className="pi-settings__subtitle">后处理</p>
+
+        <div className="pi-setting">
+          <span>
+            <span
+              className="pi-setting__title"
+              title="整场印刷后处理的总开关：关掉时下面七项一个都不生效（值仍留着），画面回到干净的排版。默认关，想看颗粒/暗角/色散时自己打开。"
+            >
+              整体后处理滤镜
+            </span>
+            <span className="pi-setting__hint">下面七项的开关</span>
+          </span>
+          <input
+            className="pi-check"
+            type="checkbox"
+            data-lyric-tuning="sonnetPostProcessEnabled"
+            aria-label="整体后处理滤镜"
+            checked={tuning.sonnetPostProcessEnabled}
+            disabled={patch.isPending}
+            onChange={(event) =>
+              writeTuning({ sonnetPostProcessEnabled: event.target.checked })
+            }
+          />
+        </div>
+
+        {tuning.sonnetPostProcessEnabled ? (
+          <>
+            <TuningRange
+              field="sonnetPostProcessGrain"
+              title="胶片颗粒"
+              hint="印刷噪点"
+              tip="整场叠一层胶片噪点：实际噪声 = 值 × 0.35（上游把上限压到 0.35，再高字就糊了）。0.20x 是参考图那一档。"
+              min={0}
+              max={1}
+              step={0.05}
+              value={tuning.sonnetPostProcessGrain}
+              resetNonce={resetNonce}
+              format={(next) => `${next.toFixed(2)}x`}
+              onCommit={(next) => writeTuning({ sonnetPostProcessGrain: next })}
+            />
+
+            <TuningRange
+              field="sonnetPostProcessContrast"
+              title="对比度增强"
+              hint="明暗拉开多少"
+              tip="Pixi 的对比度是加量：0 = 不变，0.5 = 1.5 倍矩阵。上游默认 0，因为拉高会让背景细线出现锯齿。"
+              min={0}
+              max={1}
+              step={0.05}
+              value={tuning.sonnetPostProcessContrast}
+              resetNonce={resetNonce}
+              format={(next) => `${next.toFixed(2)}x`}
+              onCommit={(next) => writeTuning({ sonnetPostProcessContrast: next })}
+            />
+
+            <TuningRange
+              field="sonnetPostProcessRgbShift"
+              title="RGB 色差"
+              hint="红蓝错位"
+              tip="红、蓝两个通道沿约 25° 方向各偏 3 个纹素，模拟老印刷/录影带的套色不准：0 = 不偏，调大偏得更狠。"
+              min={0}
+              max={1}
+              step={0.05}
+              value={tuning.sonnetPostProcessRgbShift}
+              resetNonce={resetNonce}
+              format={(next) => `${next.toFixed(2)}x`}
+              onCommit={(next) => writeTuning({ sonnetPostProcessRgbShift: next })}
+            />
+
+            <TuningRange
+              field="sonnetPostProcessLensDistortion"
+              title="透镜扭曲"
+              hint="桶形畸变"
+              tip="把画面像隔着广角镜头那样往外鼓：0~2 是量程，0.30x 是参考图那一档；调大时四角会被往外拉，内容可能出画。"
+              min={0}
+              max={2}
+              step={0.05}
+              value={tuning.sonnetPostProcessLensDistortion}
+              resetNonce={resetNonce}
+              format={(next) => `${next.toFixed(2)}x`}
+              onCommit={(next) => writeTuning({ sonnetPostProcessLensDistortion: next })}
+            />
+
+            <TuningRange
+              field="sonnetPostProcessLensDispersion"
+              title="透镜色散"
+              hint="边缘的彩色描边"
+              tip="只在画面边缘给红/蓝两条通道做径向分离，字缘会出现品红与青色的边（模拟劣质镜头的色差）：0 = 不分离。"
+              min={0}
+              max={1}
+              step={0.05}
+              value={tuning.sonnetPostProcessLensDispersion}
+              resetNonce={resetNonce}
+              format={(next) => `${next.toFixed(2)}x`}
+              onCommit={(next) => writeTuning({ sonnetPostProcessLensDispersion: next })}
+            />
+
+            <TuningRange
+              field="sonnetPostProcessHalftone"
+              title="半调网点"
+              hint="印刷网点"
+              tip="把画面拆成 5px 的印刷网点（红 15°、绿 75°、蓝 0° 三套网角）：0 = 不网点化，调大越像报纸印刷。"
+              min={0}
+              max={1}
+              step={0.05}
+              value={tuning.sonnetPostProcessHalftone}
+              resetNonce={resetNonce}
+              format={(next) => `${next.toFixed(2)}x`}
+              onCommit={(next) => writeTuning({ sonnetPostProcessHalftone: next })}
+            />
+
+            <TuningRange
+              field="sonnetPostProcessVignette"
+              title="暗角"
+              hint="四角压暗"
+              tip="从画面中心往外压暗：0 = 不压，0.85x 是参考图那一档，2.00x 是最深（四角接近全黑）。"
+              min={0}
+              max={2}
+              step={0.05}
+              value={tuning.sonnetPostProcessVignette}
+              resetNonce={resetNonce}
+              format={(next) => `${next.toFixed(2)}x`}
+              onCommit={(next) => writeTuning({ sonnetPostProcessVignette: next })}
+            />
+          </>
+        ) : null}
+      </LyricThemeCard>
+
+      <LyricThemeCard show={showThemeCard('tempera')} theme="tempera">
+        <div className="pi-sectionhead">
+          <span className="pi-setting__title">凝彩 · 色块</span>
+        </div>
+        <p
+          className="pi-setting__hint"
+          title="凝彩把画面切成大色块、歌词按词拼上去。这里决定镜头推得多狠、字怎么落、画布画多细，以及最后那层后处理。"
+        >
+          运镜、落字、纹理与后处理
+        </p>
+
+        <p className="pi-settings__subtitle">渲染质量</p>
+
+        <TuningRange
+          field="temperaTextureResolution"
+          title="纹理分辨率"
+          hint="画布像素密度"
+          tip="每个 CSS 像素画几个设备像素：1.50x 是上游默认档，调大更锐利、更吃显存，调小更省 GPU 但网点与描边会发糊。低性能模式下固定为 1x。"
+          min={0.5}
+          max={4}
+          step={0.25}
+          value={tuning.temperaTextureResolution}
+          resetNonce={resetNonce}
+          format={(next) => `${next.toFixed(2)}x`}
+          onCommit={(next) => writeTuning({ temperaTextureResolution: next })}
+        />
+        <p className="pi-setting__hint">
+          提高纹理分辨率会增加 GPU 显存占用和渲染负载，可能影响性能。
+        </p>
+
+        <p className="pi-settings__subtitle">动态与调色</p>
+
+        <TuningRange
+          field="temperaCameraIntensity"
+          title="镜头运动强度"
+          hint="色块的推拉与平移"
+          tip="乘在每一镜的镜头推拉与平移上：1.00x 是上游默认档，调到 0.00x 色块就定住不动（只剩构图本身的切换）。"
+          min={0}
+          max={2}
+          step={0.05}
+          value={tuning.temperaCameraIntensity}
+          resetNonce={resetNonce}
+          format={(next) => `${next.toFixed(2)}x`}
+          onCommit={(next) => writeTuning({ temperaCameraIntensity: next })}
+        />
+
+        <TuningRange
+          field="temperaGlyphMotion"
+          title="逐字动势"
+          hint="每个字怎么落上来"
+          tip="缩放每个字入场时的位移与偏转：1.00x 是上游默认档，调到 0 就只剩淡入、字不再滑进来。"
+          min={0}
+          max={2}
+          step={0.05}
+          value={tuning.temperaGlyphMotion}
+          resetNonce={resetNonce}
+          format={(next) => `${next.toFixed(2)}x`}
+          onCommit={(next) => writeTuning({ temperaGlyphMotion: next })}
+        />
+
+        <p className="pi-settings__subtitle">后处理</p>
+
+        <div className="pi-setting">
+          <span>
+            <span
+              className="pi-setting__title"
+              title="整场后处理的总开关：关掉时下面五项一个都不生效（值仍留着），画面回到干净的色块。凝彩默认开，因为它的印刷质感本来就靠这一层。"
+            >
+              整体后处理滤镜
+            </span>
+            <span className="pi-setting__hint">下面五项的开关</span>
+          </span>
+          <input
+            className="pi-check"
+            type="checkbox"
+            data-lyric-tuning="temperaPostProcessEnabled"
+            aria-label="整体后处理滤镜"
+            checked={tuning.temperaPostProcessEnabled}
+            disabled={patch.isPending}
+            onChange={(event) =>
+              writeTuning({ temperaPostProcessEnabled: event.target.checked })
+            }
+          />
+        </div>
+
+        {tuning.temperaPostProcessEnabled ? (
+          <>
+            <TuningRange
+              field="temperaPostProcessGrain"
+              title="胶片颗粒"
+              hint="印刷噪点"
+              tip="整场叠一层胶片噪点：实际噪声 = 值 × 0.35（上游同式）。0.20x 是参考图那一档。"
+              min={0}
+              max={1}
+              step={0.05}
+              value={tuning.temperaPostProcessGrain}
+              resetNonce={resetNonce}
+              format={(next) => `${next.toFixed(2)}x`}
+              onCommit={(next) => writeTuning({ temperaPostProcessGrain: next })}
+            />
+
+            <TuningRange
+              field="temperaPostProcessContrast"
+              title="对比度增强"
+              hint="明暗拉开多少"
+              tip="Pixi 的对比度是加量：0 = 不变，0.5 = 1.5 倍矩阵。上游默认 0。"
+              min={0}
+              max={1}
+              step={0.05}
+              value={tuning.temperaPostProcessContrast}
+              resetNonce={resetNonce}
+              format={(next) => `${next.toFixed(2)}x`}
+              onCommit={(next) => writeTuning({ temperaPostProcessContrast: next })}
+            />
+
+            <TuningRange
+              field="temperaPostProcessRgbShift"
+              title="RGB 色差"
+              hint="红蓝错位"
+              tip="红、蓝两个通道沿约 25° 方向各偏 3 个纹素：0 = 不偏，调大偏得更狠、色块接缝会出现彩色重影。"
+              min={0}
+              max={1}
+              step={0.05}
+              value={tuning.temperaPostProcessRgbShift}
+              resetNonce={resetNonce}
+              format={(next) => `${next.toFixed(2)}x`}
+              onCommit={(next) => writeTuning({ temperaPostProcessRgbShift: next })}
+            />
+
+            <TuningRange
+              field="temperaPostProcessVignette"
+              title="暗角"
+              hint="四角压暗"
+              tip="从画面中心往外压暗：0 = 不压，0.85x 是参考图那一档，2.00x 是最深。"
+              min={0}
+              max={2}
+              step={0.05}
+              value={tuning.temperaPostProcessVignette}
+              resetNonce={resetNonce}
+              format={(next) => `${next.toFixed(2)}x`}
+              onCommit={(next) => writeTuning({ temperaPostProcessVignette: next })}
+            />
+
+            <TuningRange
+              field="temperaPostProcessLensDistortion"
+              title="透镜扭曲"
+              hint="桶形畸变"
+              tip="把画面像隔着广角镜头那样往外鼓：0~2 是量程，0.30x 是参考图那一档；调大时四角会被往外拉，色块可能出画。"
+              min={0}
+              max={2}
+              step={0.05}
+              value={tuning.temperaPostProcessLensDistortion}
+              resetNonce={resetNonce}
+              format={(next) => `${next.toFixed(2)}x`}
+              onCommit={(next) => writeTuning({ temperaPostProcessLensDistortion: next })}
+            />
+          </>
+        ) : null}
       </LyricThemeCard>
     </div>
   );

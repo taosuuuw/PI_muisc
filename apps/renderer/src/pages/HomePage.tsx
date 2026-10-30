@@ -98,6 +98,11 @@ export function HomePage(): ReactNode {
    */
   const settingsQuery = useSettings();
   const rainWindow = settingsQuery.data !== undefined && settingsQuery.data.rainWindow !== false;
+  /*
+   * 「降低性能开销」：雨窗是两块全屏 canvas + SVG 滤镜，是播放页最重的一层装饰。
+   * 开启后直接不挂载（连 canvas 都不建），而不是靠 CSS 隐藏——隐藏了 rAF 还在跑。
+   */
+  const lowPerformance = settingsQuery.data?.lowPerformanceMode === true;
 
   /**
    * 第十六轮第 3 条（用户 m07538）：「去掉切换歌曲的小名片，替代为显示播放页左下角的歌曲名片」。
@@ -250,7 +255,7 @@ export function HomePage(): ReactNode {
             雨上面——玻璃上不该有水珠落在控件文字上。`seed` 用歌曲 id：同一首歌每次
             进来都是同一场雨，切歌才换。
           */}
-          {rainWindow ? <RainWindow seed={song.id} /> : null}
+          {rainWindow && !lowPerformance ? <RainWindow seed={song.id} /> : null}
         </div>
       </div>
 
@@ -1249,6 +1254,12 @@ function StageMood({ song }: { song: Song }): ReactNode {
     }
     return index;
   }, [lines, positionMs]);
+
+  /*
+   * 「降低性能开销」：沉浸背景是一整层模糊封面 + 氛围光，每帧都在合成。
+   * 开启后直接不渲染（返回 null），播放页回落到纯色底。
+   */
+  if (settings.data?.lowPerformanceMode === true) return null;
 
   return (
     <ImmersiveBackground

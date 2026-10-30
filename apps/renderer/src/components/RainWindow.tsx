@@ -10,6 +10,7 @@ import {
   type RefObject,
 } from 'react';
 
+import { renderDpr } from '../lib/perf';
 import { paintDynamicTrails, paintStaticRain, paintStaticRainRegion } from '../lib/rain-canvas';
 import {
   buildRainLayout,
@@ -503,7 +504,7 @@ export function RainWindow({ seed }: RainWindowProps): ReactNode {
     if (!root || !staticCanvas || !trailCanvas) return undefined;
     if (viewport.width < 2 || viewport.height < 2) return undefined;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = renderDpr();
     staticCanvas.width = Math.max(1, Math.round(viewport.width * dpr));
     staticCanvas.height = Math.max(1, Math.round(viewport.height * dpr));
     const staticCtx = staticCanvas.getContext('2d');
@@ -614,7 +615,7 @@ export function RainWindow({ seed }: RainWindowProps): ReactNode {
     const staticCtx = staticCanvas.getContext('2d');
     const trailCtx = trailCanvas.getContext('2d');
     if (!staticCtx || !trailCtx) return undefined;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = renderDpr();
 
     let raf = 0;
     let last = performance.now();

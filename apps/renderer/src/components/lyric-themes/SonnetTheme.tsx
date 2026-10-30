@@ -11,6 +11,7 @@
  */
 
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { isLowPerformanceMode, renderDpr } from '../../lib/perf';
 // 这一行**必须**在 `import ... from 'pixi.js'` 之前：Pixi 用 `new Function` 编译着色器，CSP 会拦下来。
 import 'pixi.js/unsafe-eval';
 import {
@@ -25,6 +26,7 @@ import {
   TextStyle,
   Texture,
   type ColorSource,
+  type Filter,
 } from 'pixi.js';
 import {
   type LyricThemeProps,
@@ -41,8 +43,13 @@ import { buildSonnetFrame, describeSonnetShotSchedule, type SonnetFrame } from '
 import { describeSonnetRhythmProfile, resolveSonnetAnimationScale } from './sonnetMotion';
 import { isSonnetHeavyShotKind, describeSonnetGeoCoverage } from './sonnetGeo';
 import { createSonnetGlitchEffect } from './sonnetGlitchFilter';
-import { createSonnetVignetteFilter } from './sonnetPrintFilters';
-import { createSonnetLensFilter } from './sonnetLensFilter';
+import {
+  createLyricFilmChain,
+  LYRIC_FILM_OFF,
+  resolveLyricTextureResolution,
+  type LyricFilmAmounts,
+} from './lyricFilmChain';
+import type { LyricTuning } from '@pi/shared';
 import { resolveSonnetGuideGeometry } from './sonnetGuideGeometry';
 import { resolveSonnetGlyphMotion } from './sonnetGlyphMotion';
 import {
@@ -150,15 +157,16 @@ function clamp01(value: number): number {
  * `strength = 2.8 + motion × 1.8`、`alpha = min(0.62, 0.28 + motion × 0.12)`，
  * 滤镜用 `quality 2 / kernelSize 5 / resolution 0.75`，整层 `screen` 混合、画在字**之下**。
  *
- * `motion = typographyMotion × resolveSonnetAnimationScale(theme)`；我们没有那两个旋钮
- * （typographyMotion 滑杆与动画强度档），按 **motion = 1** 取默认档 ⇒ strength 4.6、alpha 0.40。
- * 这条差异与"噪声/对比度/镜头畸变/印刷效果一律关"一样，是因为原版那些都在 `postProcessEnabled`
- * 这个总开关后面、默认不开，而**发光不受它管**、默认就亮。
+ * `motion = typographyMotion × resolveSonnetAnimationScale(theme)`。
+ * 2026-10-30 起「文字动势」已经是设置页里的滑杆（`sonnetTypographyMotion`，默认 1），
+ * 所以这两个数不再写死：`resolveSonnetGlow()` 每帧按当前值算（默认档仍是 strength 4.6、alpha 0.40）。
+ * 它与后处理链的总开关**无关** —— 上游的发光也不受 `postProcessEnabled` 管、默认就亮。
  */
 /* 逐字占位的宽高比**从帧层借用**（同一个函数）——两边各写一套就会漂移，
    读数不收敛的坑此前已经踩过一次（帧层改了、探针没改，同一个 27 对读出两种含义）。 */
 import { sonnetGlyphExtent } from './sonnetFrame';
 
+/** 默认档（「文字动势」= 1）下的两个数，只给首帧日志的读数用；实际值每帧由 `resolveSonnetGlow` 算。 */
 const SONNET_GLOW_STRENGTH = 2.8 + 1.8;
 const SONNET_GLOW_ALPHA = Math.min(0.62, 0.28 + 0.12);
 /**
@@ -168,13 +176,44 @@ const SONNET_GLOW_ALPHA = Math.min(0.62, 0.28 + 0.12);
  * 这里只压字体节点这一层 ⇒ 实际可见度 = 帧层 α × 0.2。
  */
 const SONNET_GHOST_TEXT_ALPHA = 0.2;
+
 /**
- * **发光层整层 α**（`haloLayer` / 出场层 `haloOutLayer` 共用同一个基准值）。
+ * 商籁后处理的设置 → 后处理链的输入。
  *
- * 提成常量是因为"歌词交叉淡变"要逐帧写这两层的 α（`基准 × 入场 α` / `基准 × 出场 α`），
- * 写死两份就会漂移。
+ * 总开关关掉时**全部归零**（而不是"保留数值但不挂"）：链内部就是按 0 判"这条滤镜不生效"，
+ * 于是关闭时链上一条 pass 都不剩，画面与完全没有后处理时逐像素一致。
  */
-const SONNET_HALO_LAYER_ALPHA = SONNET_GLOW_ALPHA * 1.3;
+function sonnetFilmAmounts(tuning: LyricTuning): LyricFilmAmounts {
+  if (!tuning.sonnetPostProcessEnabled) return LYRIC_FILM_OFF;
+  return {
+    grain: tuning.sonnetPostProcessGrain,
+    contrast: tuning.sonnetPostProcessContrast,
+    rgbShift: tuning.sonnetPostProcessRgbShift,
+    halftone: tuning.sonnetPostProcessHalftone,
+    vignette: tuning.sonnetPostProcessVignette,
+    lensDistortion: tuning.sonnetPostProcessLensDistortion,
+    lensDispersion: tuning.sonnetPostProcessLensDispersion,
+  };
+}
+
+/**
+ * 发光层的两个数（上游 `resolveSonnetPostProcessProfile`）：
+ * `motion = typographyMotion × 动画强度档`，
+ * `strength = 2.8 + motion × 1.8`、`alpha = min(0.62, 0.28 + motion × 0.12)`。
+ *
+ * 上游把这组数算在**建层时**（profile 是建场景的一部分）；我们让它们随滑杆每帧更新 ——
+ * 那两个值都只是滤镜参数，改它们不会重建 GL program，拖滑杆时画面能立刻跟上。
+ */
+function resolveSonnetGlow(
+  typographyMotion: number,
+  animationScale: number,
+): { strength: number; alpha: number } {
+  const motion = Math.max(0, typographyMotion) * Math.max(0, animationScale);
+  return {
+    strength: 2.8 + motion * 1.8,
+    alpha: Math.min(0.62, 0.28 + motion * 0.12),
+  };
+}
 
 /**
  * **整跑最大重叠对数**（模块级，纯诊断）。
@@ -190,7 +229,8 @@ export function SonnetTheme(props: LyricThemeProps): ReactNode {
   const rootRef = useRef<HTMLDivElement>(null);
   const clock = usePositionClock(positionMs, playing ?? true);
   const reduced = usePrefersReducedMotion();
-  const { fontScale, fpsCap } = tuningOf(theme);
+  const tuning = tuningOf(theme);
+  const { fontScale, fpsCap } = tuning;
   const colors = useLiveThemeColors(rootRef, theme);
   const fontFamily = useElementFontFamily(rootRef);
   /** 离屏 canvas 的 2D 上下文（真实文本测量用；拿不到就保持 null，帧层退回估算）。 */
@@ -255,6 +295,15 @@ export function SonnetTheme(props: LyricThemeProps): ReactNode {
   const inkColor = colors.ink !== undefined && colors.ink !== '' ? colors.ink : colors.primary;
   /** 主题已有的动画强度档（calm/normal/chaotic）折算成帧层的幅度系数，不加新设置项。 */
   const animationScale = resolveSonnetAnimationScale(theme.animationIntensity);
+  /*
+   * **商籁专属参数（2026-10-30）**：三档运动参数与纹理分辨率每帧从 `stateRef` 现读
+   * （改滑杆不必重建整个 Application），后处理用同一份设置折成链的输入。
+   */
+  const cameraIntensity = tuning.sonnetCameraIntensity;
+  const typographyMotion = tuning.sonnetTypographyMotion;
+  const mgDensity = tuning.sonnetMgDensity;
+  const textureResolution = tuning.sonnetTextureResolution;
+  const filmAmounts = sonnetFilmAmounts(tuning);
   const stateRef = useRef({
     program,
     /*
@@ -272,6 +321,11 @@ export function SonnetTheme(props: LyricThemeProps): ReactNode {
     primary: colors.primary,
     paper: colors.surface,
     animationScale,
+    cameraIntensity,
+    typographyMotion,
+    mgDensity,
+    textureResolution,
+    filmAmounts,
   });
   stateRef.current = {
     program,
@@ -286,6 +340,11 @@ export function SonnetTheme(props: LyricThemeProps): ReactNode {
     primary: colors.primary,
     paper: colors.surface,
     animationScale,
+    cameraIntensity,
+    typographyMotion,
+    mgDensity,
+    textureResolution,
+    filmAmounts,
   };
 
   useEffect(() => {
@@ -329,7 +388,12 @@ export function SonnetTheme(props: LyricThemeProps): ReactNode {
         backgroundAlpha: 0,
         antialias: true,
         resizeTo: host,
-        resolution: Math.min(window.devicePixelRatio || 1, 2),
+        resolution: resolveLyricTextureResolution(
+          host.clientWidth || 1,
+          host.clientHeight || 1,
+          stateRef.current.textureResolution,
+          isLowPerformanceMode(),
+        ),
         autoDensity: true,
         preference: 'webgl',
         /*
@@ -368,16 +432,23 @@ export function SonnetTheme(props: LyricThemeProps): ReactNode {
          * **发光层**：同一份文字再画一遍（孪生节点，共用同一位图字体图集，不额外烘图），
          * 整层挂一个模糊滤镜 + `screen` 混合，就得到实录里大字外围那圈柔光。
          * 层级放在字**之下**（原版也是先把 halo 层挂进镜头容器）。
+         *
+         * 强度与透明度吃 `typographyMotion`（上游 `resolveSonnetPostProcessProfile`：
+         * `motion = typographyMotion × 动画强度档`）；初始值按首帧算，之后每帧随滑杆更新。
          */
+        const initialGlow = resolveSonnetGlow(
+          stateRef.current.typographyMotion,
+          stateRef.current.animationScale,
+        );
         const haloLayer = new Container();
         const haloBlur = new BlurFilter({
-          strength: SONNET_GLOW_STRENGTH * 1.7,
+          strength: initialGlow.strength * 1.7,
           quality: 2,
           kernelSize: 5,
           resolution: 0.75,
         });
         haloLayer.filters = [haloBlur];
-        haloLayer.alpha = SONNET_HALO_LAYER_ALPHA;
+        haloLayer.alpha = initialGlow.alpha * 1.3;
         haloLayer.blendMode = 'screen';
         const glyphLayer = new Container();
         /*
@@ -391,15 +462,14 @@ export function SonnetTheme(props: LyricThemeProps): ReactNode {
          * 淡变走完就 `visible = false`（不白画）。
          */
         const haloOutLayer = new Container();
-        haloOutLayer.filters = [
-          new BlurFilter({
-            strength: SONNET_GLOW_STRENGTH * 1.7,
-            quality: 2,
-            kernelSize: 5,
-            resolution: 0.75,
-          }),
-        ];
-        haloOutLayer.alpha = SONNET_HALO_LAYER_ALPHA;
+        const haloOutBlur = new BlurFilter({
+          strength: initialGlow.strength * 1.7,
+          quality: 2,
+          kernelSize: 5,
+          resolution: 0.75,
+        });
+        haloOutLayer.filters = [haloOutBlur];
+        haloOutLayer.alpha = initialGlow.alpha * 1.3;
         haloOutLayer.blendMode = 'screen';
         haloOutLayer.visible = false;
         const glyphOutLayer = new Container();
@@ -448,6 +518,20 @@ export function SonnetTheme(props: LyricThemeProps): ReactNode {
          * 层序在所有层之前 ⇒ 仍是最底。
          */
         const bgMgLayer = new Container();
+        /*
+         * **背景短线层**（2026-10-30，设置里的「背景短线密度」）。
+         *
+         * 照抄上游 `sonnetSceneBuilder.ts` 的 `sceneBackgroundLayer`：每镜按自己的种子撒
+         * `round(4 + mgDensity × 5)` 条短横线（默认 9 条），位置 `(seed + i×97) % 997 / 997`
+         * 这类整数散列，颜色在强调色与主色之间交替，线宽每三条加粗一次。
+         * 它是**整幅画面级**的背景纹理（不吃镜头变换），所以独立成层、画在最底
+         * （`outerMetadataLayer` 之上、背景 MG 之下）。只在「尺寸 / 条数 / 镜头种子」变化时重画。
+         */
+        const bgLinesLayer = new Container();
+        const bgLineGraphics = new Graphics();
+        bgLinesLayer.addChild(bgLineGraphics);
+        /** 上一帧画过的短线签名；与这一帧不同才重画（常态零每帧成本）。 */
+        let bgLinesDrawn = '';
         /*
          * **词级几何层**：每个词自己的背后几何，不吃全场旋转与视差（那样会与词错位）；
          * 深度只逐节点按 `frame.zDepth` 给。层序在 `decorLayer` 之后、`shapeLayer` 之前。
@@ -507,6 +591,7 @@ export function SonnetTheme(props: LyricThemeProps): ReactNode {
          * → 五线谱 → 引导线 → 字形。
          * 背景 MG / 边框 / 词级几何各自独立成层（不吃背景粒子那一层的全场旋转与统一视差）。
          */
+        world.addChild(bgLinesLayer);
         world.addChild(
           bgMgLayer,
           decorLayer,
@@ -637,7 +722,9 @@ export function SonnetTheme(props: LyricThemeProps): ReactNode {
           haloLayer.filters = [];
           haloOutLayer.filters = [];
           world.filters = [];
+          app.stage.filters = [];
           glyphLayer.filters = [];
+          film.destroy();
         };
 
         /*
@@ -656,47 +743,34 @@ export function SonnetTheme(props: LyricThemeProps): ReactNode {
         const glitch = createSonnetGlitchEffect();
         let glitchAttached = false;
         /*
-         * **场景级暗角**（用户本轮：对照 folia 录屏「背景更暗、四角压黑」）。
+         * **场景级后处理链（2026-10-30）**：胶片颗粒 / 对比度 / 色差 / 网点 / 暗角 / 镜头，
+         * 全部由设置页「商籁 · 分镜 → 后处理」那张卡控制（总开关 `sonnetPostProcessEnabled`）。
          *
-         * 我们早就把上游那支后处理抄进来了（`sonnetPrintFilters.ts` 的
-         * `createSonnetVignetteFilter`），但它**一直没接线** —— `filter.enabled` 默认 false，
-         * 而且从来没人 import（同文件里的 RGB shift / 半调也一并留着没接）。
-         * 现在只接暗角这一支：`uAmount = 1` ⇒ 边缘最多混向不透明黑 0.6（数值照抄上游）。
+         * ⚠ **必须挂在 `app.stage`、不能挂在 `world`**（本轮实测踩到的坑）：
+         * Pixi 的 `filterArea` 是**容器局部坐标**里的矩形（`FilterSystem._calculateFilterArea`
+         * 会把它乘上 `worldTransform`），而商籁的相机变换就在 `world` 上 ——
+         * 于是 `Rectangle(0,0,宽,高)` 会被相机整体搬走，落在负局部坐标里的**字形**被裁掉，
+         * 只剩按视口坐标画的背景装饰（现象：开后处理后大字消失、译文还在）。
+         * `app.stage` 是单位变换，`filterArea = 视口` 才是真的屏幕空间；
+         * 暗角着色器要的也正是这个 0..1 视口坐标。
          *
-         * `filterArea` 必须**钉成视口大小**并常驻同一个矩形对象：着色器要的是稳定的 0..1
-         * 视口坐标（见该文件 `SONNET_VIGNETTE_FRAGMENT` 的注释），交给 Pixi 按容器包围盒算
-         * 会随歌词大小每帧抖动、暗角跟着闪。
-         * RGB shift / 半调**先不接**（上游由 `postProcessEnabled` 总开关管，我们没读到那一段）。
+         * 转场那两层（模糊 / 故障）仍留在 `world` 上：它们不需要屏幕空间坐标。
          */
-        const vignette = createSonnetVignetteFilter(1);
-        /*
-         * ⚠ **暂时关掉**（主人实测：装上之后整屏大字全看不见，只剩背景与译文）。
-         * 它是唯一作用在**整个 `world`**（含所有字形）上的后处理 —— 滤镜一旦在真实窗口里
-         * 采样/坐标不对，世界就被画成透明，正好表现为"画布什么都没有、DOM 层照旧"。
-         * 上游本来也把它放在 `postProcessEnabled` 总开关下面（那段我们没读到），所以关掉
-         * 是回到上游的保守默认；等能在连续多帧上验收之后再重开。
-         */
-        vignette.filter.enabled = false;
-        /*
-         * ③「色差」（主人按顺序点名的方向之三）：用项目里早就抄好的 `sonnetLensFilter`
-         * —— 上游那支镜头滤镜，径向色散就是字缘的**品红/青边**（模拟信号不稳定的数字质感）。
-         *
-         * 只开**色散**、不开**桶形畸变**：畸变会弯整幅画面，不是主人要的那个效果。
-         * 挂法与**既有的转场模糊/故障同一处**（`world` 的滤镜链）——那两支持续可用很久，
-         * 是已知靠得住的挂法；上一次把画布画成透明的是新写的**暗角着色器**（已单独关掉查因）。
-         */
-        const lens = createSonnetLensFilter({ distortion: 0, dispersion: 0.28 });
-        /*
-         * ⚠ **暂时关掉**（2026-10-09 主人实测：播放一段时间后整屏什么都不显示，只剩背景与播放条）。
-         * 它与"暗角"是同一类东西：**作用在整个世界上的全屏后处理**——一旦在真实窗口里
-         * 采样/渲染目标出问题，整个画布（字 + 装饰）一起消失，正好对得上截图。
-         * 隐藏全部内容这种失败模式，比它带来的那点色差重要得多 ⇒ 先关，等能在"播放若干分钟"
-         * 的长跑里连续多帧验收之后再谈重开。代码与参数都留着，重开就是这一行的 true。
-         */
-        lens.filter.enabled = false;
+        const film = createLyricFilmChain();
+        film.setResolution(app.renderer.resolution);
         const sceneFilterArea = new Rectangle(0, 0, app.screen.width, app.screen.height);
-        world.filterArea = sceneFilterArea;
-        world.filters = [vignette.filter];
+        app.stage.filterArea = sceneFilterArea;
+        /** 后处理链只挂在 stage 上；集合变化时才重设（避免每帧重建滤镜栈）。 */
+        const applyFilmFilters = (): void => {
+          app.stage.filters = [...film.filters];
+        };
+        /** 转场那两层留在 `world` 上（集合变化时重设）。 */
+        const applyTransitionFilters = (): void => {
+          const chain: Filter[] = [];
+          if (blurAttached) chain.push(transitionBlur);
+          if (glitchAttached) chain.push(glitch.filter);
+          world.filters = chain;
+        };
         const shapePool: Graphics[] = [];
         const shapeNode = (index: number): Graphics => {
           const existing = shapePool[index];
@@ -1016,7 +1090,7 @@ export function SonnetTheme(props: LyricThemeProps): ReactNode {
          * `defaultOptions` 是 `BitmapFontManager` 的静态默认值，对"按需动态烘"的字体同样生效。
          */
         pixiModule.BitmapFontManager.defaultOptions.resolution = Math.min(
-          window.devicePixelRatio || 1,
+          renderDpr(),
           2,
         );
         const styleCache = new Map<string, TextStyle>();
@@ -1117,6 +1191,14 @@ export function SonnetTheme(props: LyricThemeProps): ReactNode {
         };
         const drawFrame = (current: SonnetFrame): void => {
           const state = stateRef.current;
+          /*
+           * **发光层跟着「文字动势」走**（上游 `resolveSonnetPostProcessProfile` 的同一组式子）：
+           * 强度进两个模糊滤镜的 `strength`，透明度在下面与交叉淡变相乘。
+           * 只改滤镜参数，不重建 GL program ⇒ 拖滑杆时下一帧就变。
+           */
+          const glow = resolveSonnetGlow(state.typographyMotion, state.animationScale);
+          haloBlur.strength = glow.strength * 1.7;
+          haloOutBlur.strength = glow.strength * 1.7;
           /*
            * 四档色调的**顺序就是语义**：0 墨、1 主色、2 强调、3 纸。
            * （帧层里"不指定"的描边落在 0，也就是墨色 —— 商籁的装饰线是印在纸上的细线。）
@@ -1606,6 +1688,35 @@ export function SonnetTheme(props: LyricThemeProps): ReactNode {
             bgMgSeed = (bgMgSeed * 31 + character.charCodeAt(0)) | 0;
           }
           const bgMgSeedValue = Math.abs(bgMgSeed);
+          /*
+           * **背景短线**（设置「背景短线密度」）：条数 `round(4 + 密度 × 5)`、默认 9 条。
+           * 位置/长度/线宽/透明度逐条照抄上游 `sonnetSceneBuilder.ts`：
+           *   x = (seed + i×97) % 997 / 997 × 宽、y = (seed + i×193) % 991 / 991 × 高、
+           *   length = 32 + (seed + i×43) % 180、宽度每三条一次 2px（其余 1px）、
+           *   alpha = 0.12 + (i % 4) × 0.04、颜色在强调色与主色之间交替。
+           * 条数先夹在 0~14：量程 0~2 的滑块给出的就是 4~14，夹一次防住坏设置把循环撑爆。
+           */
+          const bgLineCount = Math.max(0, Math.min(14, Math.round(4 + state.mgDensity * 5)));
+          const bgLineSignature = `${app.screen.width.toFixed(0)}x${app.screen.height.toFixed(0)}|${bgLineCount}|${bgMgSeedValue}`;
+          if (bgLineSignature !== bgLinesDrawn) {
+            bgLinesDrawn = bgLineSignature;
+            bgLineGraphics.clear();
+            const lineWidth = app.screen.width;
+            const lineHeight = app.screen.height;
+            for (let index = 0; index < bgLineCount; index += 1) {
+              const x = (((bgMgSeedValue + index * 97) % 997) / 997) * lineWidth;
+              const y = (((bgMgSeedValue + index * 193) % 991) / 991) * lineHeight;
+              const length = 32 + ((bgMgSeedValue + index * 43) % 180);
+              bgLineGraphics
+                .moveTo(x, y)
+                .lineTo(Math.min(lineWidth, x + length), y)
+                .stroke({
+                  color: pixiColor(index % 2 !== 0 ? state.primary : state.emphasis),
+                  width: index % 3 === 0 ? 2 : 1,
+                  alpha: 0.12 + (index % 4) * 0.04,
+                });
+            }
+          }
           const bgMgVariant = resolveSonnetBackgroundMgVariant(bgMgSeedValue);
           const bgMgDraws = resolveSonnetBackgroundMgDraws({
             variant: bgMgVariant,
@@ -2201,13 +2312,13 @@ export function SonnetTheme(props: LyricThemeProps): ReactNode {
            * （与改造前一致：它一直只管 `glyphLayer`）。
            */
           glyphLayer.alpha = credits.lyricAlpha * lyricCrossfadeFrame.incomingAlpha;
-          haloLayer.alpha = SONNET_HALO_LAYER_ALPHA * lyricCrossfadeFrame.incomingAlpha;
+          haloLayer.alpha = glow.alpha * 1.3 * lyricCrossfadeFrame.incomingAlpha;
           const outgoingVisible = lyricCrossfadeFrame.outgoingAlpha > 0.001;
           glyphOutLayer.visible = outgoingVisible;
           haloOutLayer.visible = outgoingVisible;
           if (outgoingVisible) {
             glyphOutLayer.alpha = lyricCrossfadeFrame.outgoingAlpha;
-            haloOutLayer.alpha = SONNET_HALO_LAYER_ALPHA * lyricCrossfadeFrame.outgoingAlpha;
+            haloOutLayer.alpha = glow.alpha * 1.3 * lyricCrossfadeFrame.outgoingAlpha;
             /*
              * **出场层钉在换镜前的屏幕位置**：`world` 已经换成新相机，出场层本地取
              * `L = 当前 world⁻¹ · 快照时的 world`（见 `sonnetLayerCamera.ts` 的纯函数）
@@ -2261,16 +2372,33 @@ export function SonnetTheme(props: LyricThemeProps): ReactNode {
             sceneFilterArea.width = app.screen.width;
             sceneFilterArea.height = app.screen.height;
           }
+          /*
+           * **纹理分辨率实时生效**：设置页里松手才落盘，这里每帧比一次目标值。
+           * `renderer.resize` 会重设 canvas 的 backing store 与 CSS 尺寸（`autoDensity`），
+           * 分辨率一变就必须同步给链上的 pass —— 否则 pass 还按旧分辨率取样，
+           * 画面会先糊一下再跳回来。
+           */
+          const wantResolution = resolveLyricTextureResolution(
+            app.screen.width,
+            app.screen.height,
+            state.textureResolution,
+            isLowPerformanceMode(),
+          );
+          if (Math.abs(app.renderer.resolution - wantResolution) > 0.001) {
+            app.renderer.resize(app.screen.width, app.screen.height, wantResolution);
+            film.setResolution(wantResolution);
+          }
           const wantBlur = current.transition.blurPx > 0;
           const wantGlitch = current.transition.glitch > 0;
+          /*
+           * 后处理链每帧同步一次（只改 uniform）；集合变了才重挂 `world.filters`。
+           * 转场那两层的挂/摘与链共用同一次重挂，避免一帧里重建两遍。
+           */
+          if (film.update(state.filmAmounts)) applyFilmFilters();
           if (wantBlur !== blurAttached || wantGlitch !== glitchAttached) {
             blurAttached = wantBlur;
             glitchAttached = wantGlitch;
-            // 暗角**常驻**、排在最前：先按视口把四周压黑，再叠转场那两层。
-            const chain = [vignette.filter, lens.filter];
-            if (wantBlur) chain.push(transitionBlur);
-            if (wantGlitch) chain.push(glitch.filter);
-            world.filters = chain;
+            applyTransitionFilters();
           }
           if (wantBlur) transitionBlur.strength = current.transition.blurPx;
           if (wantGlitch) {
@@ -2819,8 +2947,10 @@ export function SonnetTheme(props: LyricThemeProps): ReactNode {
               measureCacheRef.current.set(key, width);
               return width;
             },
-            /* 主题的动画强度档（calm/normal/chaotic）—— 运镜、轴心混合与逐字入场位移同吃它。 */
-            animationScale: current.animationScale,
+            /* 主题的动画强度档 × 设置里的「镜头运动强度」—— 运镜、轴心混合与逐字入场位移同吃它。 */
+            animationScale: current.animationScale * current.cameraIntensity,
+            /* 「文字动势」只缩放逐字入场位移（发光层在 `drawFrame` 里单独吃同一份数）。 */
+            typographyMotion: current.typographyMotion,
             /*
              * **用户字号缩放**（`tuning.fontScale`，上游 `options.lyricsFontScale`）：
              * 它进**基准字号公式**并被 `[24, 112]` 夹住（与 `sonnetSceneBuilder` 同式），

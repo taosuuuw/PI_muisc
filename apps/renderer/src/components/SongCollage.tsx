@@ -127,6 +127,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
+import { renderDpr } from '../lib/perf';
 import type { Song } from '@pi/shared';
 import { coverAt } from '../lib/cover';
 import { artistNames } from '../lib/format';
@@ -1150,7 +1151,7 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
 
   const pixelScale =
     geometry.scale *
-    (typeof window === 'undefined' ? 1 : Math.max(1, window.devicePixelRatio || 1));
+    (typeof window === 'undefined' ? 1 : Math.max(1, renderDpr()));
 
   /**
    * 第十六轮第 4 条(c)：世界里的槽位总数（含为了让世界铺满视口而取模回卷出来的重复格）。

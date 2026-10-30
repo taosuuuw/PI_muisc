@@ -817,6 +817,32 @@ export const LyricTuningSchema = z
     pendoloEscapeForce: z.number().min(0.5).max(3),
     pendoloFocusScale: z.number().min(1).max(1.7),
     pendoloCoverOnDial: z.boolean(),
+    /*
+     * 商籁 / 凝彩的专属参数（2026-10-30）。上下界与 folia-major 的设置面板逐条一致：
+     * 运动档 0~2、纹理分辨率 0.5~4（步进 0.25）、后处理各滑杆见下面每行的注释。
+     * 这里不给默认值（与上面那批字段同一条理由，见本对象头上的长注释）。
+     */
+    sonnetCameraIntensity: z.number().min(0).max(2),
+    sonnetTypographyMotion: z.number().min(0).max(2),
+    sonnetMgDensity: z.number().min(0).max(2),
+    sonnetTextureResolution: z.number().min(0.5).max(4),
+    sonnetPostProcessEnabled: z.boolean(),
+    sonnetPostProcessGrain: z.number().min(0).max(1),
+    sonnetPostProcessContrast: z.number().min(0).max(1),
+    sonnetPostProcessRgbShift: z.number().min(0).max(1),
+    sonnetPostProcessLensDistortion: z.number().min(0).max(2),
+    sonnetPostProcessLensDispersion: z.number().min(0).max(1),
+    sonnetPostProcessHalftone: z.number().min(0).max(1),
+    sonnetPostProcessVignette: z.number().min(0).max(2),
+    temperaCameraIntensity: z.number().min(0).max(2),
+    temperaGlyphMotion: z.number().min(0).max(2),
+    temperaTextureResolution: z.number().min(0.5).max(4),
+    temperaPostProcessEnabled: z.boolean(),
+    temperaPostProcessGrain: z.number().min(0).max(1),
+    temperaPostProcessContrast: z.number().min(0).max(1),
+    temperaPostProcessRgbShift: z.number().min(0).max(1),
+    temperaPostProcessVignette: z.number().min(0).max(2),
+    temperaPostProcessLensDistortion: z.number().min(0).max(2),
   })
   // 未知键报错而不是静默丢弃：这个对象是整份传上来的，字段名写错时静默丢弃
   // 只会变成「设置页点了没反应」这种查不出来的 bug。
@@ -887,6 +913,8 @@ export const SettingsSchema = z.object({
     .nullable(),
   /** 歌曲过渡方式（`docs/PLAN-AUTOMIX.md`）：`crossfade` 交叉重叠、`automix` 智能（拍/段落对齐）、`off` 硬切。 */
   songTransition: z.enum(['off', 'crossfade', 'automix']),
+  /** 降低性能开销：装饰层不渲染、canvas 按 1x 渲染、合成层削减。 */
+  lowPerformanceMode: z.boolean(),
 });
 
 export const SettingsPatchSchema = SettingsSchema.partial();

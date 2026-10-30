@@ -1033,6 +1033,14 @@ export interface SonnetFrameInput {
    */
   readonly animationScale?: number;
   /**
+   * **文字动势**（设置里的 `sonnetTypographyMotion`，缺省 1）。
+   *
+   * 与 `animationScale` 分开是照上游的两条式子（`sonnetShotFrame.ts`）：
+   * `motion = typographyMotion × 动画强度档`、`camera = cameraIntensity × 动画强度档`。
+   * 本帧层只拿 `motion` 这一半来缩放**逐字入场位移**（运镜那一半由主题乘进 `animationScale`）。
+   */
+  readonly typographyMotion?: number;
+  /**
    * **用户字号缩放**（上游 `options.lyricsFontScale`，即主题的 `tuning.fontScale`）。
    *
    * 它**先**进基准字号的公式、再被 clamp 到 `[24, 112]`（与上游 `sonnetSceneBuilder` 同式）——
@@ -1885,7 +1893,11 @@ export function buildSonnetFrame(input: SonnetFrameInput): SonnetFrame {
         normal: layoutNormal,
         shotDuration: shot.endTime - shot.startTime,
         echoSide,
-        motion: cameraScale,
+        /*
+         * 逐字入场只吃「文字动势 × 动画强度档」（上游 `motion`），不吃「镜头运动强度」——
+         * 那两个旋钮在上游就是两条式子，混成一个会让"关掉运镜"顺手把字也钉住。
+         */
+        motion: cameraScale * Math.max(0, input.typographyMotion ?? 1),
       });
       /*
        * ⚠ 这支 `motion` 的结果**只进画面**（`deltaX/deltaY/alpha/scale/…`，见下面的 `glyphs.push`），

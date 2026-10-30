@@ -8,6 +8,8 @@ import { applyCachedTheme } from './lib/theme-cache';
 import { applyCachedAccent } from './lib/accent';
 import './styles/tokens.css';
 import './styles/global.css';
+// 「降低性能开销」模式（`[data-perf='low']`）：关装饰层 / 毛玻璃 / 多余合成层。
+import './styles/low-power.css';
 import './styles/search-overlay.css';
 import './styles/liked-wall.css';
 import './styles/lyric-stage.css';

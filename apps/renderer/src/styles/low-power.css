@@ -1,0 +1,44 @@
+/*
+ * 「降低性能开销」模式（`Settings.lowPerformanceMode`，用户 2026-10-30 要求）。
+ *
+ * 开关落在 `.pi-app` 的 `data-perf` 上：`high`（默认）/ `low`。这里只做 CSS 这一半，
+ * 另一半在代码里（canvas 按 1x 渲染，见 `lib/perf.ts` 的 `renderDpr()`）。
+ *
+ * 三条原则：
+ * 1. **装饰层直接不画**：雨窗 / Rhine 3D 场景 / 沉浸背景都是全屏持续合成的消耗大户，
+ *    低开销下 `display: none`，让它们连图层都不建。
+ * 2. **不建多余合成层**：`backdrop-filter` / `filter` 每个都会强制开一个合成层并常驻
+ *    一张 GPU 纹理，低开销下统一关掉（玻璃会变成半透明纯色，观感退一步，换来显存）。
+ * 3. **不动内容**：歌词、列表、播放控制这些信息层保持原样，只砍“氛围”。
+ */
+
+[data-perf='low'] .pi-rain,
+[data-perf='low'] .pi-rhine,
+[data-perf='low'] .pi-immersive {
+  display: none !important;
+}
+
+/* 不再为「将要变的东西」预留合成层：低开销下全部退回普通绘制。 */
+[data-perf='low'] *,
+[data-perf='low'] *::before,
+[data-perf='low'] *::after {
+  will-change: auto !important;
+}
+
+/*
+ * 关掉毛玻璃与滤镜。这一条影响观感最大，但也是省显存最多的一条：
+ * 每个 `backdrop-filter` 区域在合成时都要单独离屏渲染再混合。
+ */
+[data-perf='low'] *,
+[data-perf='low'] *::before,
+[data-perf='low'] *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* 保留歌词/封面的基础显示，但去掉大面积的模糊与发光滤镜（它们同样吃合成）。 */
+[data-perf='low'] .pi-immersive__blur,
+[data-perf='low'] .pi-rain__fog,
+[data-perf='low'] .pi-rain__tint {
+  display: none !important;
+}

@@ -32,6 +32,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
+import { renderDpr } from '../../lib/perf';
 import {
   HINT_LOOKAHEAD,
   clamp,
@@ -182,7 +183,7 @@ function MonetAudioBar({
 
     const resize = (): void => {
       const rect = canvas.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = renderDpr();
       const nextWidth = Math.max(1, Math.floor(rect.width * dpr));
       const nextHeight = Math.max(1, Math.floor(rect.height * dpr));
       width = rect.width;
