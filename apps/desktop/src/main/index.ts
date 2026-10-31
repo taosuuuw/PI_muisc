@@ -817,7 +817,8 @@ function createWindow(): void {
     };
     setTimeout(() => {
       void sample();
-      const timer = setInterval(() => void sample(), 60_000);
+      // 10 秒一次：内存峰值是瞬时的，60 秒的间隔会整段错过它。
+      const timer = setInterval(() => void sample(), 10_000);
       win.once('closed', () => clearInterval(timer));
     }, 5000);
   });

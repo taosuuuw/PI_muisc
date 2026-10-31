@@ -59,6 +59,7 @@ import {
   type TransitionPhase,
 } from '../lib/transition/schedule';
 import { LYRIC_GATE_MS, isLyricPending, prefetchLyric } from '../lib/lyric-prefetch';
+import { peekNextId } from '../lib/queue-peek';
 import { ensureTrackProfile, peekTrackProfile } from '../lib/transition/profile-service';
 import { useNowPlaying } from './nowPlaying';
 
@@ -105,6 +106,14 @@ interface PlayerState {
   lyricMode: LyricSourceMode;
   /** 当前生效的歌曲过渡档位（`hydrate` 时从设置里抄一份）：`off` 时一切行为退回硬切。 */
   songTransition: 'off' | 'crossfade' | 'automix';
+  /**
+   * 「接下来播放」名片的显示窗口（毫秒）：剩余时间小于它才出现。
+   *
+   * 它**不是**固定值：AutoMix 可能提前几十秒就起手（结构混音点），名片要跟着
+   * **实际切歌时刻**走——窗口 = 切歌前剩余 + 5 秒预告。用户 2026-10-30 反馈
+   * 「automix 模式名片提前很久出现」，就是因为之前这里用了一个静态上限（33 秒）。
+   */
+  upNextLeadMs: number;
   /** 本轮被判过「不可播」的歌曲 id，避免反复重试同一首。 */
   unplayable: number[];
   positionMs: number;
@@ -345,6 +354,20 @@ async function armNextTrack(): Promise<void> {
     };
     phase = 'ready';
     /*
+     * 预取窗口一到就把下一首的歌词也拉起来：等交叉开始（`startCrossfade`）才拉的话，
+     * 新歌第一句已经开唱了、歌词还在路上——用户看到的就是「切歌后歌词动效在加载」。
+     * 这里提前几十秒（AutoMix 档更早），到切歌那一刻缓存已经命中。
+     */
+    void prefetchLyric(song, usePlayer.getState().lyricMode);
+    /*
+     * 名片窗口跟着**这次过渡的实际切歌时刻**走：切歌前 5 秒出现。
+     * AutoMix 的起手点可能提前几十秒，名片不能再用静态上限——否则用户看到的
+     * 就是「下一首提示提前很久出现」（2026-10-30 反馈）。
+     */
+    usePlayer.setState({
+      upNextLeadMs: plan ? plan.startAtRemainingSec * 1000 + 5_000 : CROSSFADE_SEC * 1000 + 5_000,
+    });
+    /*
      * P3：顺手把下一首的离线档案算出来（缓存里没有才真算）。
      * fire-and-forget：它只影响「将来的过渡怎么接」，失败不影响这一次播放。
      */
@@ -368,6 +391,10 @@ async function armNextTrack(): Promise<void> {
           remainingSec: duration !== undefined ? Math.max(0, duration - active.currentTime) : CROSSFADE_SEC,
           outgoingDurationSec: duration,
           fallbackDurationSec: CROSSFADE_SEC,
+        });
+        // 起手点可能因为段落表从「提前 4 小节」挪到「副歌结束」——名片窗口跟着一起挪。
+        usePlayer.setState({
+          upNextLeadMs: armed.plan.startAtRemainingSec * 1000 + 5_000,
         });
       })
       .catch(() => {});
@@ -586,6 +613,15 @@ export const usePlayer = create<PlayerState>((set, get) => {
       if (get().songTransition === 'automix') {
         void ensureTrackProfile(song, result.src).catch(() => {});
       }
+      /*
+       * 预取**下一首**的歌词：不管过渡档位是什么。
+       *
+       * `off`（硬切）没有预取窗口，以前只能等切歌那一刻才去拉歌词，于是「切过去先转圈」；
+       * 这里在当前歌开播时就顺手把下一首拉起来（命中缓存的话是空操作），切歌时直接可读。
+       */
+      const nextSongId = peekNextId(get().queue);
+      const nextSong = nextSongId === null ? undefined : get().songs[nextSongId];
+      if (nextSong) void prefetchLyric(nextSong, get().lyricMode);
     } catch (error) {
       set({ status: 'error', error: errorMessage(error), loadingGate: false });
     }
@@ -620,6 +656,8 @@ export const usePlayer = create<PlayerState>((set, get) => {
     loadingGate: false,
     lyricMode: 'auto',
     songTransition: 'crossfade',
+    // 默认等于「交叉档」：切歌发生在剩 5 秒，名片提前 5 秒出现 → 10 秒窗口。
+    upNextLeadMs: 10_000,
     unplayable: [],
     positionMs: 0,
     durationMs: 0,

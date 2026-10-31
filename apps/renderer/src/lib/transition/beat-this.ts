@@ -159,31 +159,19 @@ let workerSeq = 0;
 const workerPending = new Map<number, (value: BeatGridResult | undefined) => void>();
 
 /**
- * Worker 空闲多久后关掉（毫秒）。
+ * 把 Worker 连同它的 wasm 堆一起还给系统。
  *
- * 为什么要关：ORT 的 wasm 线性内存**只增不减**，模型 83MB + 推理时的中间张量会让
- * worker 常驻几百 MB；而每首歌只在分析时推理一次（30 秒音频），之后它就纯粹占着内存。
- * 分析完 60 秒无新任务就 terminate，把整个 worker（含 wasm 堆）还给系统。
+ * 参考 folia 的做法（`electron/analysis/worker.cjs` 的 `STEMS_IDLE_MS` / beat_this **每次请求
+ * 加载、用完释放**）：AutoMix 对一首歌只推理一次（30 秒音频），推理一结束这个 Worker 就只剩
+ * 常驻开销。ORT 的 wasm 线性内存只增不减，模型 83MB + 中间张量会让它挂着几百 MB，
+ * 所以这里**每次分析完就 terminate**——不设空闲计时器。
  *
  * 代价：下次分析要重新加载模型（约 2.7 秒）。预取提前 60 秒开始，来得及。
  */
-const IDLE_TERMINATE_MS = 60_000;
-let idleTimer: ReturnType<typeof setTimeout> | undefined;
-
-function cancelIdleTerminate(): void {
-  if (idleTimer !== undefined) {
-    clearTimeout(idleTimer);
-    idleTimer = undefined;
-  }
-}
-
-function scheduleIdleTerminate(): void {
-  cancelIdleTerminate();
-  idleTimer = setTimeout(() => {
-    idleTimer = undefined;
-    inferenceWorker?.terminate();
-    inferenceWorker = undefined;
-  }, IDLE_TERMINATE_MS);
+function releaseWorker(): void {
+  if (!inferenceWorker) return;
+  inferenceWorker.terminate();
+  inferenceWorker = undefined;
 }
 
 /**
@@ -192,8 +180,8 @@ function scheduleIdleTerminate(): void {
  * 音频要**复制**一份进去：`samples` 后面还要给 DSP 做尾部/头部静音，不能把所有权 transfer 掉。
  * 30 秒的单声道 22050 也就 2.6MB，复制一次很便宜；换来的是那 5 秒里界面完全不卡。
  *
- * Worker 用 Vite 的 `?worker&inline`（blob URL）：打包态页面是 `file://`，
- * 从磁盘再加载一个 module worker 会撞上同样的跨源限制，内联最稳。
+ * Worker 用 Vite 的 `?worker`（打包态页面是 `file://`，从磁盘再加载一个 module worker
+ * 会撞上跨源限制，所以由 Vite 内联成 blob）。
  */
 export function detectBeatWithModelInWorker(
   samples: Float32Array,
@@ -209,8 +197,8 @@ export function detectBeatWithModelInWorker(
       workerPending.delete(event.data.id);
       if (event.data.error) console.warn('[pi/automix] Worker 推理出错：', event.data.error);
       resolve?.(event.data.result);
-      // 任务都结束了才排空闲关闭：还有 pending 就说明后面紧接着还要用。
-      if (workerPending.size === 0) scheduleIdleTerminate();
+      // 没有排队中任务了 → 这首推理彻底结束，立刻释放（见 `releaseWorker`）。
+      if (workerPending.size === 0) releaseWorker();
     };
     // Worker 脚本本身加载失败（例如 wasm/模块被 CSP 拦）时不会走 onmessage：
     // 不兜底的话调用方会永远等下去，分析链就静默卡死。
@@ -218,12 +206,9 @@ export function detectBeatWithModelInWorker(
       console.warn('[pi/automix] Worker 崩溃：', event.message);
       for (const resolve of workerPending.values()) resolve(undefined);
       workerPending.clear();
-      cancelIdleTerminate();
-      worker.terminate();
-      inferenceWorker = undefined;
+      releaseWorker();
     };
   }
-  cancelIdleTerminate();
   const worker = inferenceWorker;
   const maxSeconds = options.maxSeconds ?? 60;
   const limit = Math.floor(maxSeconds * BEAT_SAMPLE_RATE);
@@ -236,7 +221,7 @@ export function detectBeatWithModelInWorker(
       workerPending.delete(id);
       console.warn('[pi/automix] Worker 推理超时，退回 DSP');
       resolve(undefined);
-      if (workerPending.size === 0) scheduleIdleTerminate();
+      if (workerPending.size === 0) releaseWorker();
     }, 60_000);
     workerPending.set(id, (value) => {
       clearTimeout(timer);

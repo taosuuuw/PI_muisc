@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react';
-import type { QueueState } from '@pi/player-core';
 import { usePlayer } from '../state/player';
 import { coverAt } from '../lib/cover';
-import { upNextWindowMs } from '../lib/transition/up-next-window';
+import { peekNextId } from '../lib/queue-peek';
 import '../styles/up-next-card.css';
 
 /**
@@ -22,31 +21,8 @@ import '../styles/up-next-card.css';
  *   按 `HomePage` 的换歌逻辑冒出来（停留 5s，见 `SONG_CARD_SHOW_MS`）——正好就是用户要的交接。
  *
  * 为什么自己算「下一首」而不用现成的函数：`player-core` 只有 `advance`（会真的换歌），
- * 预览下一首得另算，见 `peekNextId`。
+ * 预览下一首的 `peekNextId` 在 `lib/queue-peek.ts`（播放状态机也要用它预取歌词）。
  */
-/**
- * 预览队列里的下一首 id（不改状态）。
- *
- * 语义与 `advance` 对齐，四种模式各有说法：
- * - `order`：`ids[(index + 1) % count]`，到尾回头（列表循环）；
- * - `shuffle`：随机排列里的下一个游标。排列没建全（`shuffleOrder.length !== count`）
- *   就返回 `null`——那说明下一个是谁还没定，宁可不显示，也别预告错人；
- * - `repeat-one`：自动播完还是这一首，「下一首」根本不存在，返回 `null`；
- * - `sequence`（顺序播放，用户 m03805 第 4 条）：最后一首后面没有下一首了，返回 `null`，
- *   与 `advance()` 走到末尾就停的行为一致。
- */
-export function peekNextId(queue: QueueState): number | null {
-  const count = queue.ids.length;
-  if (count === 0 || queue.index < 0) return null;
-  if (queue.mode === 'repeat-one') return null;
-  if (queue.mode === 'sequence' && queue.index >= count - 1) return null;
-  if (queue.mode === 'shuffle') {
-    if (queue.shuffleOrder.length !== count) return null;
-    const cursor = (queue.shuffleCursor + 1) % count;
-    return queue.shuffleOrder[cursor] ?? null;
-  }
-  return queue.ids[(queue.index + 1) % count] ?? null;
-}
 
 /**
  * 小名片本体。挂在播放页**左下**角（第十八轮第 11 条；第十七轮时在右下），不接指针事件——
@@ -58,7 +34,12 @@ export function UpNextCard(): ReactNode {
   const positionMs = usePlayer((s) => s.positionMs);
   const durationMs = usePlayer((s) => s.durationMs);
   const status = usePlayer((s) => s.status);
-  const songTransition = usePlayer((s) => s.songTransition);
+  /*
+   * 窗口由播放器按**这次过渡的实际切歌时刻**算好（`upNextLeadMs` = 切歌前剩余 + 5 秒），
+   * 不再用「档位 → 静态毫秒」的查表：AutoMix 的起手点可能是副歌结束、也可能是 4 小节，
+   * 静态值要么让名片提前太久，要么在切歌前赶不及出现。
+   */
+  const upNextLeadMs = usePlayer((s) => s.upNextLeadMs);
 
   const nextId = peekNextId(queue);
   const next = nextId === null ? null : songs[nextId];
@@ -66,7 +47,7 @@ export function UpNextCard(): ReactNode {
   if (!next || (status !== 'playing' && status !== 'paused')) return null;
   if (durationMs <= 0) return null;
   const remainMs = durationMs - positionMs;
-  if (remainMs > upNextWindowMs(songTransition)) return null;
+  if (remainMs > upNextLeadMs) return null;
 
   const cover = coverAt(next.album?.coverUrl, 120);
   const artists = next.artists?.map((artist) => artist.name).join(' / ') ?? '';
