@@ -1,9 +1,10 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Comment } from '@pi/shared';
 import { errorMessage } from '../bridge';
 import { useAccount, useComments, useLikeComment, usePostComment } from '../lib/queries';
 // 用户 m03805 第 1 条：「加载更多评论」按钮换成滑到底自动加载。
 import { useAutoLoadMore } from '../lib/useAutoLoadMore';
+import { useIsland } from '../state/island';
 import { useUi } from '../state/ui';
 import { Icon } from './Icons';
 import '../styles/comments.css';
@@ -15,6 +16,11 @@ const PAGE_SIZE = 20;
  * 网易云自己的评论上限；超出会被上游截断，不如在本地就拦住。
  */
 const MAX_CONTENT = 140;
+
+/**
+ * 点赞失败时那条灵动岛通知的 id（同 id 再发只是刷新，不会叠出第二条）。
+ */
+const LIKE_ERROR_NOTICE_ID = 'comment-like-failed';
 
 /**
  * 歌曲评论面板（用户需求 m04781 第 4 条 + docs/PLAN.md M4）。
@@ -77,6 +83,28 @@ export function CommentPanel({ songId }: { songId: number }): ReactNode {
   const likeComment = useLikeComment();
   /** 正在回复谁；`null` = 发顶层评论。 */
   const [replyTo, setReplyTo] = useState<{ commentId: number; nickname: string } | null>(null);
+
+  /*
+   * 点赞失败要说出来（用户反馈「点了没反应」的另一半：
+   * 以前失败只把乐观值悄悄回滚，界面上一声不吭）。
+   * 成功不回执 —— 红心自己就翻过来了；失败才往灵动岛发一条，2.8 秒后自动收走。
+   */
+  const publishIsland = useIsland((state) => state.publish);
+  const dismissIsland = useIsland((state) => state.dismiss);
+  const likeError = likeComment.error;
+  useEffect(() => {
+    if (likeError === null) return;
+    publishIsland({
+      id: LIKE_ERROR_NOTICE_ID,
+      text: `点赞失败：${errorMessage(likeError)}`,
+      tone: 'info',
+    });
+    const timer = window.setTimeout(() => dismissIsland(LIKE_ERROR_NOTICE_ID), 2800);
+    return () => {
+      window.clearTimeout(timer);
+      dismissIsland(LIKE_ERROR_NOTICE_ID);
+    };
+  }, [likeError, publishIsland, dismissIsland]);
 
   if (query.isPending) {
     return <p className="pi-comments__hint">正在读取评论…</p>;

@@ -7,7 +7,6 @@ import {
   type InfiniteData,
 } from '@tanstack/react-query';
 import type {
-  Comment,
   CommentLikeResult,
   CommentPage,
   Lyric,
@@ -18,6 +17,7 @@ import type {
   Song,
 } from '@pi/shared';
 import { CH, EVT, invoke, subscribeEvent } from '../bridge';
+import { applyCommentLike, findComment, patchCommentInPages } from './comment-cache';
 
 /**
  * 数据访问层：把 IPC 通道包装成 React Query 的查询。
@@ -462,70 +462,45 @@ export function useLikeComment() {
       likedCount?: number;
     }) => invoke(CH.ncmCommentLike, args),
     onMutate: (args) => {
-      const key = ['comments', args.songId] as const;
-      const previous = queryClient.getQueryData<InfiniteData<CommentPage>>(key);
+      /*
+       * ⚠ **必须用前缀过滤（`{ queryKey: ['comments', songId] }`），不能用精确 key**。
+       * `useComments` 的缓存键是 `['comments', songId, limit]`（见本文件下面那个 hook），
+       * 而 `getQueryData(['comments', songId])` 只做**精确匹配** —— 取到 `undefined`，
+       * 于是乐观更新没写、`onSuccess` 也因「没有原值」直接 return。
+       * 结果就是**服务端点赞成功、界面却纹丝不动**（正是用户反馈的「点了没反应」）。
+       * 发评论为什么没事：那里用的是 `invalidateQueries`，它本来就按前缀匹配。
+       */
+      const filter = { queryKey: ['comments', args.songId] } as const;
+      const snapshots = queryClient.getQueriesData<InfiniteData<CommentPage>>(filter);
       // 本地先算：赞数按「点之前那个数字 ±1」，服务端结果回来时再校准。
       const optimistic: CommentLikeResult = {
         commentId: args.commentId,
         liked: args.like,
         likedCount: Math.max(0, (args.likedCount ?? 0) + (args.like ? 1 : -1)),
       };
-      if (previous !== undefined) {
-        queryClient.setQueryData(key, patchCommentInPages(previous, optimistic));
-      }
-      return { key, previous };
+      applyCommentLike(queryClient, args.songId, optimistic);
+      return { filter, snapshots };
     },
     onError: (_error, _args, context) => {
-      // 回滚：把刚才那一份原样放回去。
-      if (context?.previous !== undefined) {
-        queryClient.setQueryData(context.key, context.previous);
+      // 回滚：把刚才那几页原样放回去（同一个 songId 可能同时有多个 limit 的缓存）。
+      for (const [key, data] of context?.snapshots ?? []) {
+        queryClient.setQueryData(key, data);
       }
     },
     onSuccess: (result, _args, context) => {
-      // 服务端的权威数字（主进程算好的 ±1）落回缓存，与乐观值一般无二；
-      // 只在两者不一致时写一次，避免多余的重渲染。
-      if (context?.previous === undefined) return;
-      const current = queryClient.getQueryData<InfiniteData<CommentPage>>(context.key);
-      const shown = findComment(current, result.commentId);
-      if (shown?.liked !== result.liked || shown.likedCount !== result.likedCount) {
-        queryClient.setQueryData(context.key, patchCommentInPages(current, result));
-      }
+      if (context === undefined) return;
+      // 服务端的权威数字（主进程算好的 ±1）落回缓存；值一样时 updater 返回原对象，不触发重渲染。
+      queryClient.setQueriesData<InfiniteData<CommentPage>>(context.filter, (data) => {
+        if (data === undefined) return data;
+        const shown = findComment(data, result.commentId);
+        if (shown === undefined) return data;
+        if (shown.liked === result.liked && shown.likedCount === result.likedCount) return data;
+        return patchCommentInPages(data, result);
+      });
     },
   });
 }
 
-/** 在无限查询的每一页（热门 + 最新）里改一条评论。 */
-function patchCommentInPages(
-  data: InfiniteData<CommentPage> | undefined,
-  patch: CommentLikeResult,
-): InfiniteData<CommentPage> | undefined {
-  if (data === undefined) return data;
-  const apply = (rows: Comment[]): Comment[] =>
-    rows.map((row) =>
-      row.id === patch.commentId
-        ? { ...row, liked: patch.liked, likedCount: patch.likedCount }
-        : row,
-    );
-  return {
-    ...data,
-    pages: data.pages.map((page) => ({
-      ...page,
-      hot: apply(page.hot),
-      comments: apply(page.comments),
-    })),
-  };
-}
-
-function findComment(
-  data: InfiniteData<CommentPage> | undefined,
-  commentId: number,
-): Comment | undefined {
-  for (const page of data?.pages ?? []) {
-    const hit = [...page.hot, ...page.comments].find((row) => row.id === commentId);
-    if (hit) return hit;
-  }
-  return undefined;
-}
 /**
  * 歌词（原文 + 翻译 + 逐字），解析在主进程完成（渲染层不碰网络）。
  *
