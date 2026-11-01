@@ -911,6 +911,8 @@ export const SettingsSchema = z.object({
       offsetY: z.number().min(-1).max(1),
     })
     .nullable(),
+  /** 封面海报背景（2026-11-01 用户要求）：封面做双色网点海报、静止不呼吸；见 `Settings.coverPosterBackground`。 */
+  coverPosterBackground: z.boolean(),
   /** 歌曲过渡方式（`docs/PLAN-AUTOMIX.md`）：`crossfade` 交叉重叠、`automix` 智能（拍/段落对齐）、`off` 硬切。 */
   songTransition: z.enum(['off', 'crossfade', 'automix']),
   /** 降低性能开销：装饰层不渲染、canvas 按 1x 渲染、合成层削减。 */

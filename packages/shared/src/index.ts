@@ -818,6 +818,19 @@ export interface Settings {
    */
   playerBackground: PlayerBackground | null;
   /**
+   * **封面海报背景**（2026-11-01 用户要求）：「增加如图所示的歌曲封面背景显示风格，
+   * 可以在详情设置页里开关，这个封面显示时不会有呼吸浮动是静止的」。
+   *
+   * 开启后播放页背景改用**封面做的双色网点海报**：封面灰度化、按当前歌曲的主题色双色化、
+   * 叠一层打印网点，并且**整棵封面层静止**（不呼吸、不漂移、不缩放）——就像一张贴在墙上的海报。
+   *
+   * 三条边界：
+   * - 只在**没有自定义背景图**时生效：`playerBackground` 是用户明确挑的图，优先级更高；
+   * - 与歌词主题无关：六套主题共用这一层背景，开不开都影响；
+   * - 默认 **false**：老用户升级后观感不变（还是那张会呼吸的封面）。
+   */
+  coverPosterBackground: boolean;
+  /**
    * 歌曲之间的过渡方式（`docs/PLAN-AUTOMIX.md` 的档位）。
    *
    * - `crossfade`（默认）：歌尾前 12 秒解析下一首、装到备用 deck，最后 5 秒两条等功率曲线交叉重叠；
@@ -870,6 +883,8 @@ export const DEFAULT_SETTINGS: Settings = {
   closeAction: 'quit',
   // 默认不用自定义背景：背景仍跟着当前这首歌的封面走。
   playerBackground: null,
+  // 封面海报背景默认关：它是个性化风格，老用户升级后背景观感不该变。
+  coverPosterBackground: false,
   // 歌曲过渡默认「交叉」：装上就该听得出来；不喜欢可以在设置里关或换成智能。
   songTransition: 'crossfade',
   // 性能默认全开：画面效果是卖点，觉得吃力的人自己会在设置里开「降低性能开销」。

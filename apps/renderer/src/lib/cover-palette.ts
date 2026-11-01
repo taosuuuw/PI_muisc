@@ -146,7 +146,13 @@ type BackgroundTone = keyof typeof BACKGROUND_TONES;
 
 const TONE_WEIGHTS: Readonly<Record<BackgroundTone, number>> = { ink: 34, tinted: 36, rich: 30 };
 
-/** 取色结果缓存：同一张封面 URL 只探测一次（切歌来回切不会重复加载）。 */
+/**
+ * 取色结果缓存：同一张封面 URL 只探测一次（切歌来回切不会重复加载）。
+ *
+ * **有上限**（2026-11-01 内存排查）：键是封面 URL，长期听歌会一路攒。
+ * 每条虽小（十几个色块），但 64 条足够覆盖「来回切歌」的窗口，再多也只是白占。
+ */
+const PALETTE_CACHE_LIMIT = 64;
 const paletteCache = new Map<string, Promise<readonly Rgb[]>>();
 
 /**
@@ -295,6 +301,11 @@ export function extractCoverPalette(url: string | undefined): Promise<readonly R
   if (cached) return cached;
   const task = readCoverPalette(url).catch(() => [] as readonly Rgb[]);
   paletteCache.set(url, task);
+  while (paletteCache.size > PALETTE_CACHE_LIMIT) {
+    const oldest = paletteCache.keys().next().value;
+    if (oldest === undefined) break;
+    paletteCache.delete(oldest);
+  }
   return task;
 }
 

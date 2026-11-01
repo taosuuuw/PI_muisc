@@ -184,6 +184,16 @@ async function analyze(song: Song, src: string): Promise<TrackProfile | undefine
 }
 
 /**
+ * 串行化同一时刻的分析（2026-11-01 内存排查）。
+ *
+ * 一次分析要「整首取字节 → 解码成 22.05kHz 单声道 → Worker 里跑 Beat This!」，
+ * 其中模型 83MB、ORT 的 wasm 堆还会再涨一两百 MB。两首叠在一起时渲染进程的内存
+ * 会瞬间翻倍（任务管理器里看到的就是「前台播放时内存破 1GB」）。
+ * 串行只影响「下一首的档案什么时候算好」——预取提前 60 秒开始，够用。
+ */
+let analyzeChain: Promise<unknown> = Promise.resolve();
+
+/**
  * 确保这首歌有档案：命中缓存直接返回，正在分析就复用同一个 Promise。
  *
  * 调用方不用 `await`（预取阶段是 fire-and-forget）：分析失败只会让那次过渡回退到固定窗口。
@@ -196,9 +206,13 @@ export function ensureTrackProfile(song: Song, src: string): Promise<TrackProfil
   }
   const running = inflight.get(song.id);
   if (running) return running;
-  const task = analyze(song, src).finally(() => {
-    inflight.delete(song.id);
-  });
+  const task = analyzeChain
+    .catch(() => undefined)
+    .then(() => analyze(song, src))
+    .finally(() => {
+      inflight.delete(song.id);
+    });
+  analyzeChain = task;
   inflight.set(song.id, task);
   return task;
 }

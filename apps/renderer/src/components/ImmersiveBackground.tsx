@@ -115,6 +115,18 @@ export interface ImmersiveBackgroundProps {
    * `url` 是主进程把字节取回来后的 `data:` 地址（见 `lib/queries.ts` 的 `usePlayerBackground`）。
    */
   customBackground?: (PlayerBackground & { readonly url: string }) | null;
+  /**
+   * **封面海报背景**（2026-11-01 用户要求）：开启后封面层改成「双色网点海报」并且**完全静止** ——
+   * 不呼吸（`__blur` 那条 8s 的 scale 推拉）、不漂移（`__cover` 那条 46~64s 的平移）、不缩放。
+   *
+   * 做法：封面灰度 + 对比度拉高，再叠两层纯 CSS 的「双色」与「网点」
+   * （`__poster-tint` 用 `mix-blend-mode: color` 把图染成主题色、`__poster-dots` 用一层
+   * 点阵叠加层做出印刷网点）。**不烤 canvas**：网易云图床不回 CORS 头，canvas 像素取不到
+   * （见 `lib/cover.ts` 的注释），纯 CSS 这条在 `file://` 与线上都成立。
+   *
+   * 与自定义背景的关系：`customBackground` 优先（那是用户在设置里明确挑的图）。
+   */
+  coverPoster?: boolean;
 }
 
 /** 形状/粒子的数量（folia 的浮层规模：约 15 个形状 + 约 20 个粒子）。 */
@@ -495,6 +507,7 @@ export function ImmersiveBackground({
   ambientGlow = true,
   coverSrc,
   customBackground = null,
+  coverPoster = false,
 }: ImmersiveBackgroundProps): ReactNode {
   // 父层只有在有歌时才渲染我们（HomePage 的空态是另一棵子树），但这里仍然防一手：
   // 没有 song.id 就当作「没有歌」，画面静止，绝不让种子随机数退化成 0 号歌的图形。
@@ -646,7 +659,11 @@ export function ImmersiveBackground({
      * 烤图那条管线是「把封面洗成主题色」的，对用户自己的图做这件事既慢又没道理
      * （图变暗变色，等于把用户选的图改掉了）。裁切由 CSS 那头做，见 `playerBackgroundStyle`。
      */
-    if (!enabled || customBackground !== null || !coverUrl) {
+    if (!enabled || customBackground !== null || coverPoster || !coverUrl) {
+      /*
+       * 封面海报模式**不烤莫奈那张洗色底图**：海报要的是「封面原图的明暗」，再叠一层
+       * 洗过色的位图只会把对比度吃掉（双色与网点都会发灰）。`baseImage` 自然回落到原封面。
+       */
       setPosterUrl(null);
       return;
     }
@@ -670,6 +687,7 @@ export function ImmersiveBackground({
     coverUrl,
     ambientGlow,
     customBackground,
+    coverPoster,
     sceneColors.surface,
     sceneColors.primary,
     sceneColors.accent,
@@ -734,6 +752,8 @@ export function ImmersiveBackground({
       data-base={
         customBackground !== null ? 'custom' : posterUrl === null ? 'cover' : 'poster'
       }
+      /* 封面海报背景（2026-11-01）：CSS 据此把封面层的呼吸/漂移全部停掉，并显示双色网点两层。 */
+      data-cover-poster={coverPoster && customBackground === null ? 'true' : 'false'}
       /* 用户本轮第 3 条后半段：背景氛围光的总开关（关掉时 CSS 把 `__aura` / `__bloom` /
          `__sidelight` 按掉；而烤进位图的那团暖光在 `posterUrl` 那一支就已经不烤了）。 */
       data-ambient={ambientGlow ? 'on' : 'off'}
@@ -773,6 +793,21 @@ export function ImmersiveBackground({
             }
           />
         ))}
+        {/*
+          封面海报的两层（2026-11-01 用户要求）：
+          · `__poster-tint` —— 纯色 + `mix-blend-mode: color`：留下封面的明暗、只换色相与饱和度，
+            等价于「双色油墨」里那支彩色油墨；颜色用当前歌曲的主题强调色（`--pi-immersive-accent`）。
+          · `__poster-dots` —— 一层网点（点距 4px，屏幕像素）：`overlay` 混合让暗部几乎不动、
+            中间调与亮部被点阵提亮，读出来就是印刷品那种「网点在亮处更密」的观感。
+          两层都必须留在 `__blur` 里（和封面同一个混合上下文），`__blur` 上加了 `isolation: isolate`
+          让 `mix-blend-mode` 只跟封面混合、不把后面的光晕一起卷进来。
+        */}
+        {coverPoster && customBackground === null ? (
+          <>
+            <div className="pi-immersive__poster-tint" />
+            <div className="pi-immersive__poster-dots" />
+          </>
+        ) : null}
       </div>
       <div className="pi-immersive__wash" />
       {/* 氛围光晕：颜色/浓度都由「当前这一句」的情绪决定（`--pi-immersive-line` / `_aura`）。 */}

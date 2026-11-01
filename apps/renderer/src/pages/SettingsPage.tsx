@@ -504,6 +504,23 @@ const ACCENT_OPTIONS: readonly { readonly value: AccentMode; readonly label: str
   { value: 'custom', label: '自定义' },
 ];
 
+/**
+ * 封面背景两档（用户 2026-11-01：「开关改成『莫奈/漫游』两个选项。莫奈就是有遮罩的，
+ * 漫游就是点阵的」）。
+ *
+ * 底层仍是 `Settings.coverPosterBackground` 这个布尔，不新增字段、IPC 与旧配置都不用迁移：
+ *   · `false` = **莫奈** —— 沉浸背景烤莫奈那张洗色底图，莫奈歌词主题也铺它那张带柔光的
+ *     底图盖在封面上，也就是「有遮罩」的那一版（原来的默认观感）；
+ *   · `true`  = **漫游** —— 双色网点海报（点阵），整棵封面层静止不飘，莫奈那层底图不烤。
+ */
+const COVER_BACKGROUND_OPTIONS: readonly {
+  readonly value: 'monet' | 'roam';
+  readonly label: string;
+}[] = [
+  { value: 'monet', label: '莫奈' },
+  { value: 'roam', label: '漫游' },
+];
+
 /* ------------------------------------------------------------------ *
  * 播放页自定义背景（主人本轮第 1 条）
  * ------------------------------------------------------------------ */
@@ -784,6 +801,7 @@ function PlayerBackgroundSection(): ReactNode {
           </p>
         )}
       </div>
+
     </section>
   );
 }
@@ -835,6 +853,37 @@ function UiTab(): ReactNode {
         节点（`data-*` 抓手与控件一行没动），只是换了排布。
       */}
       <section className="pi-card pi-tilegrid">
+        {/*
+          封面背景（2026-11-01 用户要求；同日再改：一枚开关换成「莫奈 / 漫游」两个选项）：
+          第一格，和下面的设置项同一套皮肤（同样的底/边/圆角/内边距），
+          标题在上、分段控件在下，跟「外观 / 先锋风格」那两格完全对齐。
+          值仍落在 `coverPosterBackground` 这个布尔上（见 COVER_BACKGROUND_OPTIONS 的注释），
+          抓手 `data-cover-poster-switch` 留在分段控件外面那层 span 上。
+        */}
+        <div className="pi-setting">
+          <span>
+            <span
+              className="pi-setting__title"
+              title="莫奈 = 洗色底图（封面先按主题色洗一遍，再盖一层柔和遮罩，就是原来会呼吸的那一版）；漫游 = 双色网点海报（点阵、整层静止不飘）。只作用于封面——单独导入的背景图优先，选哪个都看不出变化。"
+            >
+              封面背景
+            </span>
+            <span className="pi-setting__hint">
+              莫奈：洗色底图带柔和遮罩；漫游：双色网点海报，静止不飘
+              {value.playerBackground == null ? '' : '（已导入背景图，以那张图为准）'}
+            </span>
+          </span>
+          <span data-cover-poster-switch="true">
+            <Segmented
+              ariaLabel="封面背景"
+              value={value.coverPosterBackground === true ? 'roam' : 'monet'}
+              disabled={patch.isPending}
+              options={COVER_BACKGROUND_OPTIONS}
+              onChange={(next) => patch.mutate({ coverPosterBackground: next === 'roam' })}
+            />
+          </span>
+        </div>
+
         <div className="pi-setting">
           <span>
             <span className="pi-setting__title" title="跟随系统时会实时响应系统的深色模式切换。">

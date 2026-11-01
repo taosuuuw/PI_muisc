@@ -1261,6 +1261,12 @@ function StageMood({ song }: { song: Song }): ReactNode {
    */
   if (settings.data?.lowPerformanceMode === true) return null;
 
+  /*
+   * 封面海报背景（2026-11-01 用户要求）：设置里那枚开关，开就交给沉浸式背景去做
+   * 「双色网点 + 全程静止」；与歌词主题无关，六套共用。设置没读回来时按关算（默认关）。
+   */
+  const coverPoster = settings.data?.coverPosterBackground === true;
+
   return (
     <ImmersiveBackground
       song={song}
@@ -1268,6 +1274,7 @@ function StageMood({ song }: { song: Song }): ReactNode {
       activeIndex={activeIndex}
       ambientGlow={ambientGlow}
       customBackground={customBackground}
+      coverPoster={coverPoster}
     />
   );
 }
