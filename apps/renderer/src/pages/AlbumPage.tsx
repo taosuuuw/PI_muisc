@@ -1,13 +1,12 @@
 import type { ReactNode } from 'react';
 import { Icon } from '../components/Icons';
-import { SongCollage } from '../components/SongCollage';
 import { SongList } from '../components/SongList';
 import { errorMessage } from '../bridge';
 import { ALBUM_PAGE_LIMIT, albumSubtitle } from '../lib/artist-albums';
 import { coverAt } from '../lib/cover';
 import { artistNames } from '../lib/format';
 import { useAlbumSongs } from '../lib/queries';
-import { useUi, type SongPageTarget } from '../state/ui';
+import type { SongPageTarget } from '../state/ui';
 
 /**
  * 专辑独立页（M4 剩余项：以前点专辑名只是开一张浮层 / 跳搜索页，现在是一整页）。
@@ -35,8 +34,11 @@ const noop = (): void => {};
 
 export function AlbumPage({ target }: AlbumPageProps): ReactNode {
   const query = useAlbumSongs(target.id, true, ALBUM_PAGE_LIMIT);
-  /** 第十七轮第 ②③ 条那套分流：平凡 = 竖排列表，先锋 = 队列拼贴。 */
-  const collage = useUi((s) => s.uiStyle) === 'avant';
+  /*
+   * 2026-11-02（用户：「专辑页的也不需要」）：与歌手页同样处理 —— 先锋档不再把曲目
+   * 渲染成 `SongCollage` 那张封面拼贴墙，哪种风格都走普通歌曲列表。
+   * 其它页面（歌单 / 我的）的拼贴照旧。
+   */
 
   const songs = query.data?.tracks ?? [];
   const total = query.data?.total;
@@ -46,7 +48,7 @@ export function AlbumPage({ target }: AlbumPageProps): ReactNode {
 
   return (
     <section
-      className={collage ? 'pi-songpage pi-songpage--collage' : 'pi-songpage'}
+      className="pi-songpage"
       data-album-page="true"
       data-album-id={target.id}
       data-album-tracks={songs.length}
@@ -82,12 +84,8 @@ export function AlbumPage({ target }: AlbumPageProps): ReactNode {
               <h3 className="pi-songpage__section-title">曲目</h3>
               <span className="pi-songpage__section-count">{subtitle}</span>
             </div>
-            {collage ? (
-              <SongCollage songs={songs} onSelect={noop} />
-            ) : (
-              /* 专辑页里「专辑名」是废话（整页都是它），行右侧改成这首歌自己的演唱者。 */
-              <SongList songs={songs} onSelect={noop} metaOf={artistNames} />
-            )}
+            {/* 专辑页里「专辑名」是废话（整页都是它），行右侧改成这首歌自己的演唱者。 */}
+            <SongList songs={songs} onSelect={noop} metaOf={artistNames} />
           </section>
         )}
       </div>

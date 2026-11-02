@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
 import { Icon } from '../components/Icons';
-import { SongCollage } from '../components/SongCollage';
 import { SongList } from '../components/SongList';
 import { errorMessage } from '../bridge';
 import { ARTIST_PAGE_LIMIT, albumsOf, artistSubtitle } from '../lib/artist-albums';
@@ -30,7 +29,12 @@ const noop = (): void => {};
 
 export function ArtistPage({ target }: ArtistPageProps): ReactNode {
   const query = useArtistSongs(target.id, true, ARTIST_PAGE_LIMIT);
-  const collage = useUi((s) => s.uiStyle) === 'avant';
+  /*
+   * 2026-11-02（用户：「先锋风格下…歌手信息页的队列浮贴不需要」）：
+   * 这里原来在先锋档把「热门歌曲」渲染成 `SongCollage`（封面拼贴墙，就是那张
+   * 「队列浮贴」）。用户明确不要，所以**歌手页不再分支**，哪种风格都走普通歌曲列表。
+   * 其它页面（专辑页 / 歌单 / 我的）的拼贴照旧，不受影响。
+   */
   const openSongPage = useUi((s) => s.openSongPage);
 
   const songs = query.data?.tracks ?? [];
@@ -53,7 +57,7 @@ export function ArtistPage({ target }: ArtistPageProps): ReactNode {
 
   return (
     <section
-      className={collage ? 'pi-songpage pi-songpage--collage' : 'pi-songpage'}
+      className="pi-songpage"
       data-artist-page="true"
       data-artist-id={target.id}
       data-artist-songs={songs.length}
@@ -96,11 +100,7 @@ export function ArtistPage({ target }: ArtistPageProps): ReactNode {
                   {songs.length} 首{hasMore ? '（还有更多）' : ''}
                 </span>
               </div>
-              {collage ? (
-                <SongCollage songs={songs} onSelect={noop} />
-              ) : (
-                <SongList songs={songs} onSelect={noop} />
-              )}
+              <SongList songs={songs} onSelect={noop} />
             </section>
 
             {albums.length > 0 ? (

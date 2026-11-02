@@ -695,25 +695,11 @@
 }
 
 /*
- * 先锋风格：曲目区换成队列拼贴（`SongCollage`，与歌单浮层同一套分流）。
- * 拼贴自己量**根节点**的矩形（`SongCollage.tsx:874-894` 的 `ResizeObserver`），
- * 所以这里给它一个有界的方格盒即可 —— 不用像浮层那样把整页让给拼贴：
- * 独立页的 hero 与「专辑」区（歌手页）要留着，拼贴只占曲目那一块。
+ * 2026-11-02（用户：「歌手信息页的队列浮贴不需要」「专辑页的也不需要」）：
+ * 这里原来还有一组 `.pi-songpage--collage .pi-songpage__tracks` 规则，给独立页的
+ * 拼贴墙留一个定高盒子。现在歌手页与专辑页都改回普通歌曲列表（不再挂
+ * `pi-songpage--collage`），这组规则没人用，删掉。
  */
-.pi-songpage--collage .pi-songpage__tracks {
-  position: relative;
-  height: min(420px, 44vh);
-  overflow: hidden;
-  border: 1px solid var(--pi-glass-border);
-  border-radius: 16px;
-  isolation: isolate;
-}
-
-.pi-songpage--collage .pi-songpage__tracks .pi-collage {
-  position: absolute;
-  inset: 0;
-  border-radius: 16px;
-}
 
 @keyframes pi-songpage-veil-in {
   from {
@@ -784,10 +770,6 @@
 
   .pi-songpage__title {
     font-size: 24px;
-  }
-
-  .pi-songpage--collage .pi-songpage__tracks {
-    height: min(320px, 40vh);
   }
 }
 
