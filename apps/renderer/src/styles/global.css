@@ -3042,26 +3042,78 @@ input {
   text-overflow: ellipsis;
 }
 /* 第九轮第 2 条：名片里的歌手名与专辑名是**按钮**——点歌手出歌手歌曲卡片、
-   点专辑出专辑歌曲卡片（`state/ui.ts` 的 `openSongs` → `SongListOverlay`）。 */
-.pi-home__artists,
+   点专辑出专辑歌曲卡片（`state/ui.ts` 的 `openSongs` → `SongListOverlay`）。
+   2026-11-02（用户：「歌手和专辑信息显示…更好看一点」「多个歌手名显示时可以选择去对应的
+   歌手界面」）：歌手行内部从「一整颗按钮」拆成「一位歌手一颗按钮 + `/` 分隔」，
+   外层仍是同一个 `.pi-home__artists`（冒烟读 textContent、卡片错峰动画都还挂在它身上）。
+   顺带把层级拉开：歌手 12.5px / 中等字重，专辑压到 11.5px 三级色 —— 歌名 > 歌手 > 专辑。 */
+.pi-home__artists {
+  display: block;
+  margin: 1px 0 0;
+  min-width: 0;
+  color: var(--pi-text-sub);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  /* 多歌手**补全**（2026-11-02）：原来这里 nowrap + 省略号，第二位歌手之后就只剩
+     「川村ゆみ / …」。现在允许在 `/` 两侧的空格处换行 —— 名字一个不少，
+     卡片高度往上自然长（名片是 bottom 定位，只会往上变高，不会顶到别的东西）。 */
+  white-space: normal;
+  overflow-wrap: break-word;
+  text-align: left;
+}
+.pi-home__artist {
+  /* 一位歌手**不拆行**（inline-block 是原子盒）：换行只发生在分隔符两侧的空格处，
+     名字再长也只在自己那颗按钮里被省略号收尾，不会「川村ゆ」「み」断成两行。 */
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: bottom;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.pi-home__artist:hover,
+.pi-home__artist:focus-visible {
+  color: var(--pi-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* 分隔符比歌手名淡一档，多个名字挨在一起时不抢视线（两侧空格由 JSX 里的 `{' / '}` 提供，
+   换行就发生在那里，所以这里不再加 margin，免得把间距叠成两倍）。 */
+.pi-home__artist-sep {
+  color: var(--pi-text-tertiary);
+  font-weight: 400;
+}
+.pi-home__artists-empty {
+  color: var(--pi-text-sub);
+}
 .pi-home__album {
   margin: 0;
   min-width: 0;
   padding: 0;
   border: 0;
   background: none;
-  color: var(--pi-text-sub);
+  color: var(--pi-text-tertiary);
   font: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.3;
+  letter-spacing: 0.01em;
   text-align: left;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
 }
-.pi-home__artists:hover,
-.pi-home__album:hover {
+.pi-home__album:hover,
+.pi-home__album:focus-visible {
   color: var(--pi-primary);
   text-decoration: underline;
   text-underline-offset: 3px;
