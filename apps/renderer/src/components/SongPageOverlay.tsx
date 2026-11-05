@@ -28,6 +28,12 @@ const EXIT_MS = 280;
 export function SongPageOverlay(): ReactNode {
   const target = useUi((s) => s.openedSongPage);
   const close = useUi((s) => s.closeSongPage);
+  const back = useUi((s) => s.backSongPage);
+  /**
+   * 页内跳转的返回栈（2026-11-04 用户：「专辑页点击某个专辑进去后，有退出键回到之前
+   * 歌手页所在位置」）。栈非空才有返回键：从播放页名片直接开出来的页没有上一站。
+   */
+  const canGoBack = useUi((s) => s.songPageHistory.length > 0);
   const open = target !== null;
   /** 卸载要等退场动画跑完，所以「要不要画」与「想不想开着」是两个状态（同 `SettingsOverlay`）。 */
   const [visible, setVisible] = useState(open);
@@ -82,6 +88,18 @@ export function SongPageOverlay(): ReactNode {
         aria-label={`${artist ? '歌手' : '专辑'}：${shown.title}`}
       >
         <header className="pi-songpage__bar">
+          {canGoBack ? (
+            <button
+              type="button"
+              className="pi-iconbtn"
+              data-song-page-back="true"
+              aria-label="返回上一页"
+              title="返回"
+              onClick={back}
+            >
+              <Icon name="chevronLeft" size={18} />
+            </button>
+          ) : null}
           <Icon name={artist ? 'artist' : 'album'} size={16} />
           <strong>{artist ? '歌手' : '专辑'}</strong>
           <span className="pi-detail__spacer" />

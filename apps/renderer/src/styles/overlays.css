@@ -673,6 +673,100 @@
   display: grid;
   gap: 10px;
 }
+/* 歌手页「歌曲 / 专辑」两档都留在 DOM 里（冒烟要一次读全），没选中的那一档用 `hidden`
+   收起 —— `.pi-songpage__section` 自己写了 `display: grid`，所以这里要显式盖回 none。 */
+.pi-songpage__section[hidden] {
+  display: none;
+}
+
+/*
+ * 歌手页的「歌曲 / 专辑」切换（2026-11-02 用户：「热门歌曲上百首时整页太长，很难翻到
+ * 底下的专辑页…应该可以切换查看歌曲和专辑，都用封面平铺显示」）。
+ * 两颗药丸按钮，数字用小号等宽体跟在标签后面。
+ */
+.pi-songpage__views {
+  /* 吸顶：歌曲档可能有上百块封面，滚到哪儿都能一键切去专辑，不用再滚回顶部。 */
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  /* 滚上来的封面会从药丸之间透出来，所以吸顶条垫一层与名片同源的玻璃底。 */
+  margin: 0 -8px;
+  padding: 6px 8px;
+  border-radius: 14px;
+  background: var(--pi-glass-bg-light);
+  backdrop-filter: var(--pi-glass-blur-light);
+  -webkit-backdrop-filter: var(--pi-glass-blur-light);
+  transition:
+    transform 180ms ease,
+    opacity 160ms ease;
+}
+
+/* 往下滚就滑出去（2026-11-04 用户：「歌手页往下划的时候，隐藏切换条的显示」）——
+   停在顶部 / 往上滚时再滑回来，别一直压着封面和歌名。 */
+.pi-songpage__views[data-hidden='true'] {
+  transform: translateY(-160%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pi-songpage__view {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 7px 15px;
+  border: 1px solid var(--pi-glass-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--pi-text-sub);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.2;
+  cursor: pointer;
+  transition:
+    background 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease;
+}
+
+.pi-songpage__view:hover {
+  border-color: var(--pi-primary);
+  color: var(--pi-text);
+}
+
+.pi-songpage__view[data-active='true'] {
+  border-color: var(--pi-primary);
+  background: var(--pi-primary-weak);
+  color: var(--pi-primary);
+  font-weight: 600;
+}
+
+.pi-songpage__view-count {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--pi-text-tertiary);
+}
+
+.pi-songpage__view[data-active='true'] .pi-songpage__view-count {
+  color: inherit;
+  opacity: 0.75;
+}
+
+/* 歌曲档的封面调度：比歌单/专辑卡略小一号（一首三方块），一行能多放一两块。 */
+.pi-songpage__songgrid {
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 14px 12px;
+}
+
+/* 歌曲卡的副标题写的是歌手名，不是「N 首在这里」那种等宽数字，换回正常字体。 */
+.pi-songpage__songgrid .pi-plcard__meta {
+  font-family: inherit;
+  font-size: 11.5px;
+  letter-spacing: 0;
+}
 
 .pi-songpage__section-head {
   display: flex;

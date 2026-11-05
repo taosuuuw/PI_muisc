@@ -61,6 +61,7 @@ import {
 import { LYRIC_GATE_MS, isLyricPending, prefetchLyric } from '../lib/lyric-prefetch';
 import { peekNextId } from '../lib/queue-peek';
 import { ensureTrackProfile, peekTrackProfile } from '../lib/transition/profile-service';
+import { UP_NEXT_WINDOW_MS, upNextWindowMs } from '../lib/transition/up-next-window';
 import { useNowPlaying } from './nowPlaying';
 
 /**
@@ -669,13 +670,27 @@ export const usePlayer = create<PlayerState>((set, get) => {
       // 换档位（例如从「交叉」切回「淡变」）时，正在酝酿的那一轮过渡要作废。
       abortTransition();
       applyVolume(settings.volume, get().muted);
+      const songTransition = settings.songTransition ?? 'crossfade';
       // 顺带记下歌词源档位：等歌词时用它拼缓存键（必须和 `useLyric` 同一份，否则白等）。
       set({
         volume: settings.volume,
         mode: settings.playMode,
         lyricMode: settings.lyricSource,
         // 老设置里没有这个字段：缺省按「淡变」算，与 DEFAULT_SETTINGS 一致。
-        songTransition: settings.songTransition ?? 'crossfade',
+        songTransition,
+        /*
+         * 名片窗口必须跟着档位一起换（2026-11-05 用户：「关掉自动过渡后下一首提示不是在
+         * 歌曲播放完的前 5s 固定出现了」）。
+         *
+         * 它原来只在 `armNextTrack` 里按「这一次过渡的起手点」写：自动过渡一关就没有
+         * 预取 / 交叉了，这条路径根本不跑，窗口便停在上一档留下的值上（AutoMix 档可能是
+         * 二十几秒），于是提示提前冒出来。关掉过渡时切歌就发生在歌尾，窗口就是最后 5 秒。
+         *
+         * AutoMix 档保持现值不动：它的窗口带着「这次实际起手点」的信息，等下一次装台
+         * （`armNextTrack`）会重算。
+         */
+        upNextLeadMs:
+          songTransition === 'automix' ? get().upNextLeadMs : upNextWindowMs(songTransition),
       });
     },
 
@@ -913,7 +928,17 @@ export const usePlayer = create<PlayerState>((set, get) => {
 function watchTransition(): void {
   const state = usePlayer.getState();
   const audio = getAudio();
-  if (state.songTransition === 'off') return;
+  if (state.songTransition === 'off') {
+    /*
+     * 关掉过渡后没有预取 / 交叉，切歌就发生在歌尾 —— 名片窗口固定是最后 5 秒。
+     * 这里兜一道：从 AutoMix 档切过来时旧窗口（可能二十几秒）会残留，
+     * 名片于是提前冒出来（2026-11-05 用户：「关掉自动过渡后…不是在歌尾前 5s 固定出现」）。
+     */
+    if (state.upNextLeadMs !== UP_NEXT_WINDOW_MS) {
+      usePlayer.setState({ upNextLeadMs: UP_NEXT_WINDOW_MS });
+    }
+    return;
+  }
   if (audio.paused) return;
   const duration = audio.duration;
   if (!Number.isFinite(duration) || duration <= 0) return;
