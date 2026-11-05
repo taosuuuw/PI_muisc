@@ -235,7 +235,7 @@ export async function enableDesktopCover(win: BrowserWindow): Promise<void> {
   console.info(
     `[pi/desktop-cover] 已挂到壁纸层：宿主=${outcome.fields.MODE} ` +
       `父窗口=${outcome.fields.PARENT}｜样式 ${outcome.fields.STYLE_BEFORE} → ${outcome.fields.STYLE_AFTER}｜` +
-      `${rect.width}x${rect.height}@${rect.x},${rect.y}` +
+      `${rect.width}x${rect.height}@${rect.x},${rect.y}｜客户区内缩=${outcome.fields.CLIENT ?? '?'}` +
       `｜同层=${outcome.fields.KIDS ?? '-'}｜桌面=${outcome.fields.TREE ?? '-'}｜命中=${outcome.fields.HIT ?? '-'}`,
   );
 }

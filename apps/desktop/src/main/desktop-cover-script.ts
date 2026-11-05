@@ -77,6 +77,9 @@ public static class PiDesk {
   [StructLayout(LayoutKind.Sequential)]
   public struct PiPoint { public int X; public int Y; }
 
+  [StructLayout(LayoutKind.Sequential)]
+  public struct PiRect { public int L; public int T; public int R; public int B; }
+
   [DllImport("user32.dll")] public static extern IntPtr GetShellWindow();
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string cls, IntPtr title);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr lp);
@@ -92,6 +95,8 @@ public static class PiDesk {
   [DllImport("user32.dll", SetLastError = true)] public static extern int SetWindowLongW(IntPtr h, int idx, int val);
   [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)] static extern IntPtr GetWindowLongPtr64(IntPtr h, int idx);
   [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)] static extern IntPtr SetWindowLongPtr64(IntPtr h, int idx, IntPtr val);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out PiRect r);
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out PiRect r);
   [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(PiPoint p);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll", SetLastError = true)] public static extern bool SetProcessDpiAwarenessContext(IntPtr ctx);
@@ -126,6 +131,34 @@ public static class PiDesk {
   // mutated value back.
   public static int ClientOriginX(IntPtr h) { var p = new PiPoint(); ClientToScreen(h, ref p); return p.X; }
   public static int ClientOriginY(IntPtr h) { var p = new PiPoint(); ClientToScreen(h, ref p); return p.Y; }
+  /**
+   * Grow/shrink the WINDOW so its CLIENT area is exactly the target rect; returns the
+   * measured non-client insets (left,top,right,bottom).
+   *
+   * Why: even as a WS_CHILD without WS_THICKFRAME, a Chromium window still keeps a
+   * non-client ring (8px left/right/bottom, 0 top at 125% DPI on this machine), so the
+   * page would stop 8px short of the screen edge and the desktop would show a seam.
+   * Measure the ring, then offset/grow the window by it -- the overhang lands off-screen.
+   */
+  public static string FillClient(IntPtr h, int x, int y, int w, int hh) {
+    PiRect wr; GetWindowRect(h, out wr);
+    PiRect cr; GetClientRect(h, out cr);
+    int cx = ClientOriginX(h);
+    int cy = ClientOriginY(h);
+    int cw = cr.R - cr.L;
+    int ch = cr.B - cr.T;
+    int left = cx - wr.L;
+    int top = cy - wr.T;
+    int right = wr.R - (cx + cw);
+    int bottom = wr.B - (cy + ch);
+    string insets = left + "," + top + "," + right + "," + bottom;
+    if (left == 0 && top == 0 && right == 0 && bottom == 0) return insets;
+    bool ok = SetWindowPos(h, IntPtr.Zero, x - left, y - top, w + left + right, hh + top + bottom,
+      (uint)0x0070); // SWP_FRAMECHANGED|SWP_SHOWWINDOW|SWP_NOACTIVATE
+    if (!ok) return "ERR=fill-client err=" + Marshal.GetLastWin32Error();
+    return insets;
+  }
+
   public static bool MakeDpiAware() {
     try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return true; } catch (Exception) { }
     try { return SetProcessDPIAware(); } catch (Exception) { return false; }
@@ -268,11 +301,23 @@ if (-not $ok) {
   exit 6
 }
 
+# Chromium keeps a non-client ring inside the window (8px on left/right/bottom at 125%),
+# so the page would stop 8px short of the screen edge. Measure that ring and grow the window
+# by it until the CLIENT area is exactly the display rect.
+$fill = [PiDesk]::FillClient($hwnd, $childX, $childY, ${rect.width}, ${rect.height})
+if ($fill.StartsWith('ERR=')) {
+  [void][PiDesk]::SetParent($hwnd, [IntPtr]::Zero)
+  [void][PiDesk]::SetStyle($hwnd, $before)
+  Write-Output ($fill)
+  exit 8
+}
+
 # No click-through and no z-order tricks: the window sits BELOW the icon layer (inside the
 # wallpaper WorkerW), so the desktop keeps every native behaviour. The page gets its mouse
 # from the forwarder process instead (see mouse-forward-script.ts).
 
 Write-Output ('OK=1')
+Write-Output ('CLIENT=' + $fill)
 # Z-order dump of both trees + hit tests. This answers "who takes the click?" without having to
 # guess, and it is the only way to read that back from outside the process.
 Write-Output ('KIDS=' + [PiDesk]::DescribeChildren($hostWnd))
