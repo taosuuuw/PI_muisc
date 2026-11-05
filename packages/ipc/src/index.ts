@@ -1139,6 +1139,8 @@ export const CH = {
   windowMinimize: 'window:minimize',
   windowToggleMaximize: 'window:toggle-maximize',
   windowClose: 'window:close',
+  /** 桌面封面（本轮）：把播放页挂到桌面壁纸层 / 摘回普通窗口。 */
+  windowToggleDesktopCover: 'window:toggle-desktop-cover',
   /**
    * 任务栏缩略图工具栏（主人本轮第 3 条）：渲染层把播放状态报给主进程。
    *
@@ -1172,6 +1174,8 @@ export const EVT = {
    * 主进程只负责把「第几枚键被点了」原样送进来，落到哪个 action 由渲染层决定。
    */
   mediaCommand: 'media:command',
+  /** 桌面封面开关真变了（托盘 / 快捷键 / 右上角那颗键都能触发）：渲染层据此点亮按钮。 */
+  desktopCoverChanged: 'window:desktop-cover-changed',
 } as const;
 
 export type Channel = (typeof CH)[keyof typeof CH];
@@ -1183,6 +1187,7 @@ export interface EventMap {
   [EVT.ncmHealthChanged]: NcmHealth;
   [EVT.downloadsChanged]: DownloadTask[];
   [EVT.mediaCommand]: MediaCommand;
+  [EVT.desktopCoverChanged]: { enabled: boolean };
 }
 
 /** 通道 → { 入参, 出参 }。主进程与 preload 都以此表为准。 */
@@ -1336,6 +1341,8 @@ export interface RouteMap {
   [CH.windowMinimize]: { input: void; output: void };
   [CH.windowToggleMaximize]: { input: void; output: void };
   [CH.windowClose]: { input: void; output: void };
+  /** 桌面封面开关：主进程真把窗口挂上去 / 摘下来了才返回 `enabled`。 */
+  [CH.windowToggleDesktopCover]: { input: void; output: { enabled: boolean } };
   /** 渲染层 → 主进程：播放状态变了（只影响缩略图工具栏中间那枚键的字形与是否置灰）。 */
   [CH.mediaState]: { input: z.input<typeof MediaStateReportSchema>; output: void };
   /** 打开系统文件对话框挑一张背景图；成功时把字节一并用 data: 地址带回渲染层。 */

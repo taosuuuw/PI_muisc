@@ -145,6 +145,7 @@ export function registerIpc(
   getWindow: () => Electron.BrowserWindow | null,
   onSettingsPatched?: (next: Settings) => void,
   onMediaState?: (status: MediaStateReport['status']) => void,
+  onToggleDesktopCover?: () => Promise<{ enabled: boolean }>,
 ): void {
   /** 需要联网的通道统一先等内嵌服务就绪，失败时给一句人能看懂的话。 */
   const requireNcm = async (): Promise<void> => {
@@ -291,7 +292,9 @@ export function registerIpc(
 
   register<void, QrLoginTicket>(CH.authQrKey, () => services.createQrTicket());
 
-  register<{ key: string }, QrLoginState>(CH.authQrCheck, (payload) => services.checkQr(payload.key));
+  register<{ key: string }, QrLoginState>(CH.authQrCheck, (payload) =>
+    services.checkQr(payload.key),
+  );
 
   register<void, AccountCapability>(CH.authLogout, () => services.logout());
 
@@ -331,7 +334,11 @@ export function registerIpc(
     async (payload) => {
       await services.requireUserId();
       await requireNcm();
-      return services.ncm.playlistTracks(payload.playlistId, payload.offset ?? 0, payload.limit ?? 100);
+      return services.ncm.playlistTracks(
+        payload.playlistId,
+        payload.offset ?? 0,
+        payload.limit ?? 100,
+      );
     },
   );
 
@@ -400,7 +407,11 @@ export function registerIpc(
     async (payload) => {
       await services.requireUserId();
       await requireNcm();
-      await services.ncm.playlistTracksEdit(payload.playlistId, payload.trackIds, payload.op ?? 'add');
+      await services.ncm.playlistTracksEdit(
+        payload.playlistId,
+        payload.trackIds,
+        payload.op ?? 'add',
+      );
     },
   );
 
@@ -504,9 +515,12 @@ export function registerIpc(
     plugins: await services.removePlugin(payload.id),
   }));
 
-  register<void, RouteMap[typeof CH.sourcesQualityLog]['output']>(CH.sourcesQualityLog, async () => ({
-    entries: await services.qualityLogEntries(),
-  }));
+  register<void, RouteMap[typeof CH.sourcesQualityLog]['output']>(
+    CH.sourcesQualityLog,
+    async () => ({
+      entries: await services.qualityLogEntries(),
+    }),
+  );
 
   register<void, void>(CH.windowMinimize, () => {
     getWindow()?.minimize();
@@ -519,6 +533,17 @@ export function registerIpc(
   });
   register<void, void>(CH.windowClose, () => {
     getWindow()?.close();
+  });
+
+  /*
+   * 桌面封面（本轮）：右上角那颗键要「把播放页铺到桌面上 / 收回来」。
+   *
+   * 真正的挂载由主进程做（`desktop-cover.ts`），这里只负责把结果原样带回渲染层：
+   * 失败会抛错，界面把消息摆到灵动岛上，按钮停在原状态。
+   */
+  register<void, { enabled: boolean }>(CH.windowToggleDesktopCover, async () => {
+    if (!onToggleDesktopCover) throw new Error('桌面封面没有接上主进程（registerIpc 少了回调）');
+    return onToggleDesktopCover();
   });
 
   /* ---------------- 任务栏缩略图工具栏（主人本轮第 3 条） ---------------- */
@@ -556,7 +581,9 @@ export function registerIpc(
         { name: '所有文件', extensions: ['*'] },
       ],
     };
-    const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+    const picked = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
     const filePath = picked.filePaths[0];
     if (picked.canceled || filePath === undefined) return { canceled: true };
 
@@ -590,7 +617,10 @@ export function registerIpc(
   });
 
   register<BackgroundCommitRequest, { id: string }>(CH.backgroundCommit, (payload) => {
-    const ext = payload.ext.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    const ext = payload.ext
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '');
     if (ext === '') throw new Error('背景图的扩展名不合法。');
     const matched = /^data:[^;,]+;base64,([\s\S]+)$/.exec(payload.dataUrl);
     if (matched === null) throw new Error('背景图数据不是 data:base64 形式。');
@@ -610,7 +640,9 @@ export function registerIpc(
     }
     const id = `bg-${Date.now().toString(36)}.${ext}`;
     writeFileSync(path.join(dir, id), bytes);
-    console.info(`[pi/background] 已存下播放页背景：${id}（${(bytes.length / 1024).toFixed(0)}KB）`);
+    console.info(
+      `[pi/background] 已存下播放页背景：${id}（${(bytes.length / 1024).toFixed(0)}KB）`,
+    );
     return { id };
   });
 
