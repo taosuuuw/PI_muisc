@@ -129,8 +129,15 @@ in vec2 vTextureCoord;
 out vec4 finalColor;
 
 uniform sampler2D uTexture;
-uniform vec4 uInputSize;
-uniform vec4 uOutputFrame;
+/*
+ * ⚠ 这几个 Pixi 内置的全局 uniform 必须写 highp：顶点着色器里没有精度限定时默认是
+ * highp，而片元着色器默认是 mediump —— 同一个 uniform 两端精度不一致会让 GL 链接失败
+ * （Precisions of uniform 'uInputSize' differ between VERTEX and FRAGMENT shaders.），
+ * 整条滤镜被跳过，最终表现为**整层画面消失**（2026-10-30 实测：开启后处理后大字全没了）。
+ * Pixi 自己的滤镜（如 displacement）也是这么写的：uniform highp vec4 uInputSize;。
+ */
+uniform highp vec4 uInputSize;
+uniform highp vec4 uOutputFrame;
 uniform float uAmount;
 
 void main(void) {
@@ -191,8 +198,9 @@ in vec2 vTextureCoord;
 out vec4 finalColor;
 
 uniform sampler2D uTexture;
-uniform vec4 uInputSize;
-uniform vec4 uInputClamp;
+/* highp 的理由见上面暗角着色器那一段（精度不一致会让 GL 链接失败、整条滤镜失效）。 */
+uniform highp vec4 uInputSize;
+uniform highp vec4 uInputClamp;
 uniform float uAmount;
 
 vec4 sampleInside(vec2 uv) {

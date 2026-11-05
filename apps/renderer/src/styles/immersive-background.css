@@ -419,6 +419,74 @@
   filter: none;
 }
 
+/* ---- 封面海报背景（2026-11-01 用户要求） ---- */
+
+/*
+ * 「增加如图所示的歌曲封面背景显示风格……这个封面显示时不会有呼吸浮动是静止的」。
+ *
+ * 开启后（`.pi-immersive[data-cover-poster='true']`）：
+ * 1. **整棵封面层静止** —— `__blur` 上那条 8s 的呼吸（scale 1→1.055）与封面自己那条
+ *    46~64s 的漂移（translate ±2%）、以及 1.14 倍放大全部停掉；
+ * 2. 封面改成**印刷海报**：灰度 + 对比度拉高，再叠「双色」与「网点」两层（见组件里的注释）。
+ *    这两层只在海报模式渲染，平时不占 DOM。
+ *
+ * 为什么用纯 CSS 而不是 canvas 烤图：网易云图床不回 CORS 头（`lib/cover.ts` 的注释），
+ * canvas 读不到像素；`mix-blend-mode: color` + 点阵叠加是同一件事的等价做法，且零像素处理。
+ */
+.pi-immersive[data-cover-poster='true'] .pi-immersive__blur {
+  animation: none;
+  /* 让下面两层的 blend 只跟封面混合，不把后面的光晕/形状卷进来。 */
+  isolation: isolate;
+}
+
+.pi-immersive[data-cover-poster='true'] .pi-immersive__cover,
+.pi-immersive[data-cover-poster='true'] .pi-immersive__cover-soft {
+  animation: none;
+  transform: none;
+}
+
+/* 柔焦层会把海报糊掉，海报模式直接不要它。 */
+.pi-immersive[data-cover-poster='true'] .pi-immersive__cover-soft {
+  display: none;
+}
+
+/* 比暗/亮档那支「3px 软化」更强的一组：灰度 + 高反差才是印刷品的底子。 */
+.pi-immersive[data-cover-poster='true'] .pi-immersive__cover {
+  filter: grayscale(1) contrast(1.28) brightness(1.02);
+}
+
+/* 洗色层会把双色洗脏，只留一点点保持与页面底色的一致性。 */
+.pi-immersive[data-cover-poster='true'] .pi-immersive__wash {
+  opacity: 0.12;
+}
+
+/* 彩色油墨：留下明暗、只换色相与饱和度（等价于双色印刷里的那支颜色）。 */
+.pi-immersive__poster-tint {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--pi-immersive-accent, #b98cff);
+  mix-blend-mode: color;
+}
+
+/*
+ * 网点：点距 4px 的白色点阵，`overlay` 混合。
+ * 叠在暗部几乎不动、叠在中间调/亮部提亮 —— 读起来就是「网点在亮处更明显」的印刷观感。
+ */
+.pi-immersive__poster-dots {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(
+    circle at 50% 50%,
+    rgba(255, 255, 255, 0.92) 0 0.9px,
+    transparent 1.3px
+  );
+  background-size: 4px 4px;
+  mix-blend-mode: overlay;
+  opacity: 0.85;
+}
+
 /* ---- 第 7.5 层：封面暖光（用户本轮：图 1 那团黄色光，六套早先的歌词动效都得有） ---- */
 
 /*

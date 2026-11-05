@@ -6,19 +6,25 @@
  * `temperaFrame.ts` / `temperaProgram.ts` / `temperaProfiles.ts`（那三份都逐条注了出处），
  * 本文件只做一件事 —— **把帧规格交给 Pixi 画出来**，代码是自己写的。
  *
- * === 这一版做到哪儿（照实记，第 583 轮更正过期内容） ===
+ * === 这一版做到哪儿（照实记，第 583 轮更正过期内容；2026-10-30 补后处理） ===
  * - **构图：121 种全部接线**（族分文件绘制、由 `temperaCompositions.ts` 聚合）。
  *   ⚠ 此处原先写"只画 split 族（13 种）、其余走兜底构图"，**已过期，本轮更正**。
  * - **文字反色：已接线** —— `createTemperaDifferenceFilter` 在本文件 `:485` 初次挂到 `glyphLayer`，
  *   换 ink 色时于 `:753` 解绑→销毁→重建。⚠ 此处原先写"没有文字反色"，**已过期，本轮更正**。
- * - **仍缺（照实记）**：**scene 级 filter 管线**——挂载层还没接（`temperaSceneFilterStack.ts` /
- *   `temperaPassResolution.ts` / `sonnetLensFilter.ts` / `sonnetPrintFilters.ts` 四份已备、**均未接线**）；
- *   **画布图片池**（folia 的重型部分，本仓决定**不做**）；纹理档位吸附（`pixiTextureBudget.ts` 已备、未接线）。
+ * - **scene 级后处理：已接线（2026-10-30）** —— `lyricFilmChain.ts` 把
+ *   「镜头畸变 → 胶片颗粒 → 对比度 → RGB 色差 → 暗角」拼成一条链挂在 `app.stage` 上，
+ *   参数来自设置页「凝彩 · 色块 → 后处理」那张卡（总开关 `temperaPostProcessEnabled`）。
+ *   原先手画的"全屏颗粒 + 24 圈矩形暗角"已撤掉（否则同一效果叠两遍）。
+ *   纹理档位吸附（`pixiTextureBudget.ts`）也一并接上：画布分辨率 = 设置值经吸附后的结果。
+ * - **仍缺（照实记）**：**画布图片池**（folia 的重型部分，本仓决定**不做**）；
+ *   后处理的「纹理压缩」开关（上游 `postProcessTextureCompression`）没做 —— 这里固定用
+ *   `'inherit'` 分辨率，反色滤镜与它渲染到的 surface 天然同分辨率。
  * - 每帧**重建**绘制对象（面板 ≤ 十余块多边形、字素 ≤ 数十个）：先把观感与正确性做对，
  *   性能若有问题再改成对象池（folia 是常驻树 + 属性更新）。
  */
 
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { isLowPerformanceMode } from '../../lib/perf';
 /*
  * Pixi 默认会用 `new Function` 现场生成着色器 / 顶点布局的包装代码，而本 app 的 CSP
  * **禁止 unsafe-eval**（实测直接报 `Current environment does not allow unsafe-eval`）。
@@ -74,7 +80,14 @@ import {
   resolveTemperaShotHandoffDuration,
 } from './temperaShotHandoff';
 import { createTemperaDifferenceFilter } from './temperaDifferenceFilter';
-import { createSonnetLensFilter } from './sonnetLensFilter';
+import {
+  createLyricFilmChain,
+  LYRIC_FILM_OFF,
+  resolveLyricTextureResolution,
+  type LyricFilmAmounts,
+  type LyricFilmChain,
+} from './lyricFilmChain';
+import type { LyricTuning } from '@pi/shared';
 import { resolveTemperaGlyphMotion } from './temperaGlyphMotion';
 import {
   TEMPERA_ECHO_LAYERS,
@@ -109,6 +122,25 @@ function pixiColor(value: string): ColorSource {
   const hex = (channel: number): string =>
     Math.round(clamp(channel, 0, 255)).toString(16).padStart(2, '0');
   return `#${hex(parsed.r)}${hex(parsed.g)}${hex(parsed.b)}`;
+}
+
+/**
+ * 凝彩后处理的设置 → 后处理链的输入（2026-10-30）。
+ *
+ * 与商籁同一套语义（总开关关掉时全部归零），只是凝彩没有半调与色散两个旋钮：
+ * 它的网点是纸层自己的方点阵（`TEMPERA_SCREENTONE_*`），不该再叠一层屏幕网点。
+ */
+function temperaFilmAmounts(tuning: LyricTuning): LyricFilmAmounts {
+  if (!tuning.temperaPostProcessEnabled) return LYRIC_FILM_OFF;
+  return {
+    grain: tuning.temperaPostProcessGrain,
+    contrast: tuning.temperaPostProcessContrast,
+    rgbShift: tuning.temperaPostProcessRgbShift,
+    halftone: 0,
+    vignette: tuning.temperaPostProcessVignette,
+    lensDistortion: tuning.temperaPostProcessLensDistortion,
+    lensDispersion: 0,
+  };
 }
 
 /** 面板 / 字素入场的进度（0~1）：延迟与时长的单位都是"shot 内比例"。 */
@@ -372,7 +404,16 @@ export function TemperaTheme(props: LyricThemeProps): ReactNode {
   const rootRef = useRef<HTMLDivElement>(null);
   const clock = usePositionClock(positionMs, playing ?? true);
   const reduced = usePrefersReducedMotion();
-  const { fontScale, fpsCap } = tuningOf(theme);
+  const tuning = tuningOf(theme);
+  const { fontScale, fpsCap } = tuning;
+  /*
+   * **凝彩专属参数（2026-10-30）**：镜头强度 / 逐字动势 / 纹理分辨率 / 后处理。
+   * 与商籁同样走 `stateRef`：改滑杆不重建 Application，下一帧就生效。
+   */
+  const cameraIntensity = tuning.temperaCameraIntensity;
+  const glyphMotion = tuning.temperaGlyphMotion;
+  const textureResolution = tuning.temperaTextureResolution;
+  const filmAmounts = temperaFilmAmounts(tuning);
   const colors = useLiveThemeColors(rootRef, theme);
   const fontFamily = useElementFontFamily(rootRef);
 
@@ -530,6 +571,10 @@ export function TemperaTheme(props: LyricThemeProps): ReactNode {
         ? undefined
         : resolveCssColor(rootRef.current, theme.secondaryColor),
     wordColorOf: (text: string, fallback: string) => wordColorOf(theme, text, fallback),
+    cameraIntensity,
+    glyphMotion,
+    textureResolution,
+    filmAmounts,
   });
   stateRef.current = {
     program,
@@ -554,6 +599,10 @@ export function TemperaTheme(props: LyricThemeProps): ReactNode {
         ? undefined
         : resolveCssColor(rootRef.current, theme.secondaryColor),
     wordColorOf: (text: string, fallback: string) => wordColorOf(theme, text, fallback),
+    cameraIntensity,
+    glyphMotion,
+    textureResolution,
+    filmAmounts,
   };
 
   /*
@@ -585,6 +634,8 @@ export function TemperaTheme(props: LyricThemeProps): ReactNode {
      */
     let glyphLayerEl: Container | null = null;
     let glyphFilterEl: Filter | null = null;
+    /** scene 级后处理链（2026-10-30）：cleanup 时先摘 `stage.filters` 再销毁，纪律同 `glyphFilterEl`。 */
+    let filmEl: LyricFilmChain | null = null;
     /** scene 级转场模糊的句柄（纪律同 `glyphFilterEl`：先解绑再销毁）。 */
     let worldBlurEl: BlurFilter | null = null;
     /**
@@ -670,6 +721,15 @@ export function TemperaTheme(props: LyricThemeProps): ReactNode {
         worldBlurEl.destroy();
         worldBlurEl = null;
       }
+      /*
+       * **后处理链**：先把它从 `stage.filters` 摘掉，再销毁内部滤镜。
+       * 不摘就销毁会刷「纹理已销毁却还绑在着色器上」（与 `glyphFilterEl` 同一条纪律）。
+       */
+      if (filmEl !== null) {
+        app.stage.filters = [];
+        filmEl.destroy();
+        filmEl = null;
+      }
       try {
         app.destroy(true, { children: true });
       } catch {
@@ -682,7 +742,12 @@ export function TemperaTheme(props: LyricThemeProps): ReactNode {
         backgroundAlpha: 0,
         antialias: true,
         resizeTo: host,
-        resolution: Math.min(window.devicePixelRatio || 1, 2),
+        resolution: resolveLyricTextureResolution(
+          host.clientWidth || 1,
+          host.clientHeight || 1,
+          stateRef.current.textureResolution,
+          isLowPerformanceMode(),
+        ),
         autoDensity: true,
         preference: 'webgl',
         /*
@@ -968,67 +1033,35 @@ export function TemperaTheme(props: LyricThemeProps): ReactNode {
         // wipe 覆盖块挂在场景**之上**（上游 overlayContainer 的语义：扫描时压过场景）。
         app.stage.addChild(wipeGraphics);
         /*
-         * **印刷颗粒**（第 639 轮搬到这里）。
+         * **场景级后处理链（2026-10-30）**：胶片颗粒 / 对比度 / 色差 / 暗角 / 镜头，
+         * 由设置页「凝彩 · 色块 → 后处理」那张卡控制（总开关 `temperaPostProcessEnabled`，默认开）。
          *
-         * 第 636~638 轮把它画在 `wash`（纸层）上，而层序里 `panel` 是**满幅**的构图块（alpha 0.92~0.96）
-         * ⇒ 只要这一镜的块铺满，颗粒就被整层盖住，参数怎么调都看不见（第 638 轮的教训）。
-         * 上游是在**整场景**挂 `pixi.NoiseFilter`，所以颗粒落在包括色块在内的每个像素上；
-         * 这里用最接近的等价做法：把颗粒画在一张**直接挂在 `app.stage` 最上层**的 Graphics 上 ——
-         * 全屏、**不跟随镜头**（噪点本来就不该随构图移动）、且盖得住色块。
-         * 仍然是"只在画布尺寸变化时重画"的常驻图形 ⇒ 常态零每帧成本。
+         * 链路顺序照上游 `createSonnetPostProcessFilters`：
+         * lens → grain → contrast → rgbShift → vignette（半调由纸层自己的方点阵负责，这里传 0）。
+         *
+         * 第 639~644 轮这里曾经手画过"全屏颗粒 + 24 圈矩形暗角"（因为当时整条 scene 滤镜链
+         * 均未接线）。现在链真的接上了，那些 Graphics 全部撤掉 —— 否则同一个效果会叠两遍，
+         * 滑杆也分不清在调哪一层。
+         *
+         * ⚠ `filterArea` 必须钉成视口矩形（上游 `:598`）。
+         * ⚠ `resolution` 取 `'inherit'`：文字反色是 `blendRequired` 滤镜，必须与它渲染到的
+         * surface 同分辨率（见 `temperaPassResolution.ts` 的三条约束）。
+         * 第 690~694 轮试过用 colorMatrix 的**负**对比度去压镜间抖动 —— 那条路不通（一压就把
+         * 构图抹平）；但**正**对比度作为用户可选的"增强"完全正常，所以照上游放进链里，默认 0。
          */
-        const grainGraphics = new Graphics();
-        app.stage.addChild(grainGraphics);
-        /*
-         * **镜头畸变（lens）**（第 644 轮）。
-         *
-         * 第 642~643 轮把它接在 `worldFilterScene.baseFilters` 上，可那个对象建在
-         * `worldBlurEl !== null` 的条件里（`:1785`）—— 没有转场模糊时压根不创建，滤镜自然没挂上
-         * （第 643 轮把 `distortion` 提到量表上限 2 都没看出畸变，原因就在这里）。
-         * 现在改成**无条件挂在 `app.stage` 的常驻滤镜**，与颗粒 / 暗角同一条思路：恒在、不听条件。
-         *
-         * ⚠ `filterArea` 必须钉成视口矩形（上游 `:598`）；`resolution` 必须显式设
-         * （上游 `:380~386`：共用工厂不设分辨率会被 Pixi 按容器最低值降到硬 1、整幅变软）。
-         * ⚠ 暂时仍取**量表上限 2** 验证通路，确认看得到桶形畸变后再回到上游凝彩默认的 0.3。
-         */
-        const stageLensEffect = createSonnetLensFilter({ distortion: 0.3, dispersion: 0 });
-        stageLensEffect.filter.resolution = app.renderer.resolution;
+        const film = createLyricFilmChain();
+        filmEl = film;
+        film.setResolution('inherit');
         app.stage.filterArea = new pixiModule.Rectangle(
           0,
           0,
           app.screen.width,
           app.screen.height,
         );
-        /*
-         * **舞台对比度（第 690 轮）**：上游后处理链是 `lens → grain → colorMatrix → printFilters`，
-         * 其中 colorMatrix 一步带 `contrast`（我们此前只做了 lens 与 grain，`contrast` **整个没实现**）。
-         *
-         * 这里用它来做一件上游没让它做的事：**降低整幅画面的对比度**。依据是第 673 / 687 / 688 / 689
-         * 四次过渡尝试全部失败后得到的结论 —— `jumpSum` 不由过渡参数决定，而由"两个构图各自的
-         * 明暗差"决定；既然过渡动不了它，就从**全局色调**上压缩动态范围（这也正是上游把 colorMatrix
-         * 放在后处理链里的用意：统一画面的最终色阶）。
-         * ⚠ 上游 `contrast` 默认 0 ⇒ 我们给它一个负值属于**有意偏离**，要按两个口径验。
-         */
-        /*
-         * **`contrast` 这条路撤掉了**（第 694 轮）。上游后处理链的 colorMatrix 一步确实带 `contrast`
-         * （我方原本整个没实现，第 690 轮才接上），但实测下来它**不能用**：
-         *
-         *     contrast   6fps 每点   亮度宽度   看图
-         *     0         6.36        110        土黄底 / 深棕圆 / 浅灰带，层次清晰（第 679 轮那张）
-         *     -0.15     5.78        93         一整片灰褐，**构图已被抹平**（第 694 轮这张）
-         *     -0.20     2.42        56         同样抹平
-         *     -0.25     2.28        52         同样抹平
-         *
-         * ⇒ 它只在"把画面压成一片"的时候才明显降低 `jumpSum` —— 那个数字是假的收益。
-         * ⇒ 连同第 692 轮的手写矩阵（pixi v8 的 `_loadMatrix` 是 private、`matrix` 不能直接赋值，
-         *   赋值会让画面变白），**后处理这条路已经查到底**：pixi 只提供 `contrast / brightness /
-         *   saturate / hue` 这几个公开调整，其中只有 `contrast` 能压动态范围，而它一压就抹平。
-         *
-         * 于是唯一与第 689 轮结论一致、且还有希望的方向是：**在绘制构图块时收窄明度跨度**
-         * （改内容，不改后处理）。本行恢复成只有 lens —— 与上游的 `lens → grain → colorMatrix`
-         * 相比，我们缺的就是 colorMatrix，但它对我们没有可用档位。
-         */
-        app.stage.filters = [stageLensEffect.filter];
+        /** 只在链的集合变化时重设 `app.stage.filters`（每帧重设会重建整条滤镜栈）。 */
+        const applyStageFilters = (): void => {
+          app.stage.filters = [...film.filters];
+        };
         const panelPool: Graphics[] = [];
         const hatchPool: Graphics[] = [];
         const seamPool: Graphics[] = [];
@@ -1171,8 +1204,6 @@ export function TemperaTheme(props: LyricThemeProps): ReactNode {
         let shotEnterPeak = 0;
         /** 出画侧 alpha 的**历史最小值**（第 621 轮）：证明它真的跟着 `exit` 淡出去过。 */
         let outgoingAlphaMin = 1;
-        /** 全屏颗粒上一次重建用的尺寸键（第 639 轮）。 */
-        let grainKey = '';
         /** 方点阵（scene 级纸层）上一次重建用的尺寸键（第 662 轮）。 */
         let dotsKey = '';
         /**
@@ -1335,11 +1366,18 @@ export function TemperaTheme(props: LyricThemeProps): ReactNode {
             .join(',');
 
           // 相机：x / y 是视口比例 ⇒ 乘视口尺寸；缩放与旋转直接叠在容器上。
+          /*
+           * **镜头运动强度**（设置里的 `temperaCameraIntensity`，0~2，默认 1）。
+           * 照上游 `updateTemperaShot` 的写法：位移整乘、缩放只乘"离开 1 的那部分"、
+           * 旋转整乘 —— 于是 0 就是完全定住（连缩放也回到 1），1 是原样，2 是双倍。
+           * 交接位移不在 `current.camera` 里（它由出画那一侧单独算），所以不受这里影响。
+           */
           const viewW = app.screen.width;
           const viewH = app.screen.height;
-          world.position.set(current.camera.x * viewW, current.camera.y * viewH);
-          world.scale.set(current.camera.scale);
-          world.rotation = current.camera.rotation;
+          const cameraMix = Math.max(0, stateRef.current.cameraIntensity);
+          world.position.set(current.camera.x * viewW * cameraMix, current.camera.y * viewH * cameraMix);
+          world.scale.set(1 + (current.camera.scale - 1) * cameraMix);
+          world.rotation = current.camera.rotation * cameraMix;
 
           /*
            * 池是**按需建**的（`panelNode(index)` 只在该 index 真的用到时创建），所以它们是**稀疏数组**：
@@ -1588,56 +1626,11 @@ export function TemperaTheme(props: LyricThemeProps): ReactNode {
               alpha: 0.09,
             });
             /*
-             * **全屏颗粒**（第 639 轮）：真正要的是这一份 —— 挂在 `app.stage` 最上层，覆盖色块与字，
-             * 不受满幅块遮挡（第 638 轮的架构问题）。亮暗两批，颜色取**色阶两端**
-             * （墨色 = 极值端，保证在任何底色上都拉得开差）。
+             * **全屏颗粒与暗角现在归后处理链**（2026-10-30）：第 639~641 轮在这里手画的
+             * 「全屏颗粒 + 24 圈矩形暗角」已撤掉，改由 `app.stage` 上的 `lyricFilmChain`
+             * 用真的 `NoiseFilter` / 暗角着色器画 —— 否则滑杆会同时调两层，画面叠两遍。
+             * 纸层那批小点（上面这段）留着：它是纸自己的印刷纹理，不随后处理开关走。
              */
-            const nextGrainKey = `${Math.round(viewW)}x${Math.round(viewH)}`;
-            if (grainKey !== nextGrainKey) {
-              grainKey = nextGrainKey;
-              grainGraphics.clear();
-              const fullMarks = buildGrainMarks(9176, viewW, viewH, 40);
-              for (let index = 0; index < fullMarks.length; index += 2) {
-                const mark = fullMarks[index];
-                if (mark === undefined) continue;
-                const half = mark.size / 2;
-                grainGraphics.rect(mark.x - half, mark.y - half, mark.size, mark.size);
-              }
-              grainGraphics.fill({
-                color: pixiColor(stateRef.current.glyph),
-                alpha: 0.05,
-              });
-              for (let index = 1; index < fullMarks.length; index += 2) {
-                const mark = fullMarks[index];
-                if (mark === undefined) continue;
-                const half = mark.size / 2;
-                grainGraphics.rect(mark.x - half, mark.y - half, mark.size, mark.size);
-              }
-              grainGraphics.fill({
-                color: pixiColor(stateRef.current.deep),
-                alpha: 0.09,
-              });
-              /*
-               * **暗角**（第 641 轮）：上游后处理链里 print 那一层带 `vignette: 0.85`
-               * （`temperaSceneBuilder.ts:373~377`，默认 tuning `folia__types.ts:578`）。
-               * 真滤镜那版要处理"与反色滤镜争 backdrop 拷贝"（上游靠 `container.filterArea`，
-               * `:598`），在 context 很紧的当下先上**观感等价、零渲染风险**的做法：
-               * 由外向内描 24 圈矩形、alpha 逐圈递减 ⇒ 边缘自然压暗，与 vignette 同向。
-               * 与颗粒共用同一张"只在尺寸变化时重建"的 Graphics ⇒ 常态零每帧成本。
-               */
-              const vignetteBands = 24;
-              const vignetteDepth = Math.min(viewW, viewH) * 0.34;
-              for (let band = 0; band < vignetteBands; band += 1) {
-                const ratio = band / (vignetteBands - 1);
-                const inset = ratio * vignetteDepth;
-                grainGraphics.rect(inset, inset, viewW - inset * 2, viewH - inset * 2);
-                grainGraphics.stroke({
-                  color: '#000000',
-                  alpha: 0.06 * (1 - ratio),
-                  width: 5,
-                });
-              }
-            }
           }
           host.dataset.temperaScreentone = dotsKey;
 
@@ -1940,7 +1933,13 @@ export function TemperaTheme(props: LyricThemeProps): ReactNode {
               },
               // 注意：这里的 `current` 是**本帧数据**（`TemperaFrame`），时钟在 `stateRef.current` 上。
               stateRef.current.clock.current() / 1000,
-              reduced ? 0 : 1,
+              /*
+               * **逐字动势**（`temperaGlyphMotion`，0~2）：上游 `updateTemperaShot` 里是
+               * `motion = glyphMotion × 动画强度档`，直接乘进运动层的强度参数。
+               * 这里没有"动画强度档"这个输入（主题模板里没有），所以乘数就是它本身；
+               * 减少动效时仍按 0（与旧行为一致：字不动、只淡入）。
+               */
+              reduced ? 0 : stateRef.current.glyphMotion,
             );
             if (!motionFrame.visible) {
               /*
@@ -2059,6 +2058,25 @@ export function TemperaTheme(props: LyricThemeProps): ReactNode {
         const gate = createFrameGate(stateRef.current.fpsCap);
         const tick = (): void => {
           const current = stateRef.current;
+          /*
+           * **后处理链**（2026-10-30）：每帧把设置写进链的 uniform，集合变了才重挂
+           * `app.stage.filters`。链的 pass 分辨率恒为 `'inherit'`（见建链处的注释），
+           * 所以画布分辨率变化时不必再同步它。
+           */
+          if (film.update(current.filmAmounts)) applyStageFilters();
+          /*
+           * **纹理分辨率实时生效**：与商籁同一条做法 —— 设置页松手落盘，这里每帧比一次
+           * 目标值（设置值经 `snapResolutionToTexturePool` 吸附，低性能模式压到 1x）。
+           */
+          const wantResolution = resolveLyricTextureResolution(
+            app.screen.width,
+            app.screen.height,
+            current.textureResolution,
+            isLowPerformanceMode(),
+          );
+          if (Math.abs(app.renderer.resolution - wantResolution) > 0.001) {
+            app.renderer.resize(app.screen.width, app.screen.height, wantResolution);
+          }
           // 帧率上限与其它逐帧主题同一套闸门（`fpsCap` 来自设置页那枚滑杆）。
           if (gate(performance.now())) {
             const timeSec = current.clock.current() / 1000;

@@ -8,6 +8,8 @@ import { applyCachedTheme } from './lib/theme-cache';
 import { applyCachedAccent } from './lib/accent';
 import './styles/tokens.css';
 import './styles/global.css';
+// 「降低性能开销」模式（`[data-perf='low']`）：关装饰层 / 毛玻璃 / 多余合成层。
+import './styles/low-power.css';
 import './styles/search-overlay.css';
 import './styles/liked-wall.css';
 import './styles/lyric-stage.css';
@@ -58,6 +60,22 @@ const container = document.getElementById('root');
 if (!container) {
   throw new Error('找不到 #root 挂载点：index.html 被改坏了？');
 }
+
+/*
+ * 诊断（临时）：生产构建里那条 `Uncaught TypeError: e is not a function` 会被主进程转发成
+ * 一行没有文件名/行号的 message，无从定位。这里把 `error.stack` 拼进 message，转发到
+ * `pi-launch.log` 就能看到压缩后的调用栈位置（配合 build 的 sourcemap 可还原）。
+ * 排查完删掉。
+ */
+window.addEventListener('error', (event) => {
+  const stack = event.error instanceof Error ? event.error.stack : '';
+  console.error(`[pi/renderer:error] ${event.message}${stack ? `\n${stack}` : ''}`);
+});
+window.addEventListener('unhandledrejection', (event) => {
+  const reason: unknown = event.reason;
+  const stack = reason instanceof Error ? reason.stack : String(reason);
+  console.error(`[pi/renderer:error] unhandledrejection: ${stack}`);
+});
 
 /**
  * 没有 preload 桥就**什么都做不了**，所以不要假装没事继续渲染空壳。

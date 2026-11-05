@@ -1,3 +1,4 @@
+import { renderDpr } from '../lib/perf';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -973,7 +974,7 @@ export class RhineScene {
       this.quality,
       width,
       height,
-      window.devicePixelRatio,
+      renderDpr(),
       this.renderer.capabilities.maxTextureSize,
     );
     this.renderer.setSize(width, height);

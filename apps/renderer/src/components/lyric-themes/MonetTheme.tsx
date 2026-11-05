@@ -32,6 +32,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
+import { renderDpr } from '../../lib/perf';
 import {
   HINT_LOOKAHEAD,
   clamp,
@@ -182,7 +183,7 @@ function MonetAudioBar({
 
     const resize = (): void => {
       const rect = canvas.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = renderDpr();
       const nextWidth = Math.max(1, Math.floor(rect.width * dpr));
       const nextHeight = Math.max(1, Math.floor(rect.height * dpr));
       width = rect.width;
@@ -570,10 +571,21 @@ export function MonetTheme(props: LyricThemeProps): ReactNode {
    */
   const [backgroundUrl, setBackgroundUrl] = useState<string | null>(null);
   /** 设置里那张自定义背景（有它就不烤封面底图，见上）。 */
-  const customBackground = useSettings().data?.playerBackground ?? null;
+  const settingsData = useSettings().data;
+  const customBackground = settingsData?.playerBackground ?? null;
+  /**
+   * 封面海报背景（2026-11-01 用户要求，同日补）：开关打开时**不烤这层洗色底图**。
+   *
+   * 莫奈这张 `backgroundUrl` 是「取封面 → 逐像素往主题色洗 → 叠光」烤出来的，
+   * 它会整页铺在歌词层底下，把沉浸式背景那张海报整个盖住 —— 观感就是「一层模糊的遮罩」。
+   * 海报模式要的是「封面原图 + 双色 + 网点」，所以这一支直接不烤、也不渲染；
+   * 关掉开关时一切照旧（仍然烤这张底图），原来的观感一个字都不改。
+   */
+  const coverPoster = settingsData?.coverPosterBackground === true;
   useEffect(() => {
     let alive = true;
     if (
+      coverPoster ||
       customBackground !== null ||
       coverUrl === undefined ||
       coverUrl === null ||
@@ -598,7 +610,7 @@ export function MonetTheme(props: LyricThemeProps): ReactNode {
     return () => {
       alive = false;
     };
-  }, [coverUrl, backgroundGlow, customBackground, colors.surface, colors.primary, colors.accent]);
+  }, [coverUrl, backgroundGlow, customBackground, coverPoster, colors.surface, colors.primary, colors.accent]);
   const artistLabel = (songArtist ?? '').trim() === '' ? 'Monet' : (songArtist as string).trim();
   const titleLabel = (songTitle ?? '').trim() === '' ? 'Monet' : (songTitle as string).trim();
   const albumLabel = (songAlbum ?? '').trim() === '' ? 'Monet' : (songAlbum as string).trim();

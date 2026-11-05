@@ -1,7 +1,7 @@
 import type { AutomixResources, Song } from '@pi/shared';
 import { CH, invoke } from '../../bridge';
 import { analyzeSamples, downmixAndDownsample, type TrackProfileCore } from './analyze';
-import { detectBeatWithModelInWorker, warmUpBeatThis, type BeatGridResult } from './beat-this';
+import { detectBeatWithModelInWorker, type BeatGridResult } from './beat-this';
 import { readProfile, writeProfile } from './profile-cache';
 import { PROFILE_VERSION, type TrackProfile } from './profile';
 import { detectSections } from './structure';
@@ -92,12 +92,14 @@ async function analyze(song: Song, src: string): Promise<TrackProfile | undefine
   const started = performance.now();
   try {
     /*
-     * 先把模型加载**提前**启动：它要 fetch 83MB + 初始化 WASM，约 2.7 秒，
-     * 和下面「下载音频 + 解码」是两件互不依赖的事，并行起来能省掉其中一段。
-     * `warmUpBeatThis` 是 fire-and-forget，`detectBeatWithModel` 会复用同一个 Promise。
+     * **不要在主线程预热模型**。
+     *
+     * 推理实际跑在 Worker 里（`detectBeatWithModelInWorker`），模型 83MB 会被加载进
+     * Worker 自己的 ORT/wasm 堆。以前这里还调了一次 `warmUpBeatThis`，等于主线程
+     * 又建了一份 session + wasm 堆常驻着 —— 纯粹的内存翻倍（实测渲染进程因此多出几百 MB）。
+     * Worker 首次推理时自己加载（约 2.7 秒），预取提前 60 秒开始，完全来得及。
      */
     const resources = await getResources();
-    if (resources) warmUpBeatThis(resources);
     const response = await fetch(src);
     if (!response.ok) {
       console.warn(`[pi/automix] 分析取字节失败：${song.name}（HTTP ${response.status}）`);
@@ -106,7 +108,19 @@ async function analyze(song: Song, src: string): Promise<TrackProfile | undefine
     const bytes = await response.arrayBuffer();
     // decodeAudioData 会 detach 传入的 ArrayBuffer，送一份副本。
     const context = new OfflineAudioContext(1, 1, ANALYZE_SAMPLE_RATE);
-    const buffer = await context.decodeAudioData(bytes.slice(0));
+    let buffer: AudioBuffer;
+    try {
+      buffer = await context.decodeAudioData(bytes.slice(0));
+    } finally {
+      /*
+       * 解码完就关掉这个离屏上下文。AudioBuffer 是独立对象，close 之后照样能读；
+       * 不关的话每分析一首就留一个上下文（连同它的内部线程/缓冲），几百首之后很可观。
+       * 规范里 OfflineAudioContext 有 close()，但 TS 的 DOM 类型没声明，这里断言一下。
+       */
+      const closable = context as unknown as { close?: () => Promise<void> };
+      const result = closable.close?.();
+      if (result && typeof result.catch === 'function') void result.catch(() => {});
+    }
     const samples = downmixAndDownsample(buffer, ANALYZE_SAMPLE_RATE);
     const durationMs = Math.round(buffer.duration * 1000);
     /*
@@ -170,6 +184,16 @@ async function analyze(song: Song, src: string): Promise<TrackProfile | undefine
 }
 
 /**
+ * 串行化同一时刻的分析（2026-11-01 内存排查）。
+ *
+ * 一次分析要「整首取字节 → 解码成 22.05kHz 单声道 → Worker 里跑 Beat This!」，
+ * 其中模型 83MB、ORT 的 wasm 堆还会再涨一两百 MB。两首叠在一起时渲染进程的内存
+ * 会瞬间翻倍（任务管理器里看到的就是「前台播放时内存破 1GB」）。
+ * 串行只影响「下一首的档案什么时候算好」——预取提前 60 秒开始，够用。
+ */
+let analyzeChain: Promise<unknown> = Promise.resolve();
+
+/**
  * 确保这首歌有档案：命中缓存直接返回，正在分析就复用同一个 Promise。
  *
  * 调用方不用 `await`（预取阶段是 fire-and-forget）：分析失败只会让那次过渡回退到固定窗口。
@@ -182,9 +206,13 @@ export function ensureTrackProfile(song: Song, src: string): Promise<TrackProfil
   }
   const running = inflight.get(song.id);
   if (running) return running;
-  const task = analyze(song, src).finally(() => {
-    inflight.delete(song.id);
-  });
+  const task = analyzeChain
+    .catch(() => undefined)
+    .then(() => analyze(song, src))
+    .finally(() => {
+      inflight.delete(song.id);
+    });
+  analyzeChain = task;
   inflight.set(song.id, task);
   return task;
 }

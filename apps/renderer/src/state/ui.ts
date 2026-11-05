@@ -341,7 +341,25 @@ interface UiState {
    * 别的入口想直说也可以直接调 `openSongPage`。
    */
   openedSongPage: SongPageTarget | null;
+  /**
+   * 歌手页 → 专辑页 这一跳留下的**返回栈**（2026-11-04 用户：「专辑页点击某个专辑进去后，
+   * 有退出键回到之前歌手页所在位置」）。
+   *
+   * 还是那个外壳、只换 `target`，所以「从哪儿点进来的」必须单独记一笔：
+   * 栈非空时外壳左上角出现返回键，`backSongPage()` 弹回上一站。
+   * 从播放页名片直接开歌手/专辑时栈是空的（没有上一站，返回键不出现）。
+   */
+  songPageHistory: SongPageTarget[];
+  /**
+   * 这一次 `openedSongPage` 是**返回**回来的（而不是新打开的）。
+   *
+   * 只有它为 true 时歌手页才把「上次滚到哪」放回去：从播放页名片重新打开一个歌手，
+   * 用户会预期从头看起，跳回上次的位置反而像出错了。
+   */
+  songPageReturned: boolean;
   openSongPage: (target: SongPageTarget) => void;
+  /** 回到上一站（栈空时等同关闭）。 */
+  backSongPage: () => void;
   closeSongPage: () => void;
 
   /**
@@ -583,16 +601,34 @@ export const useUi = create<UiState>((set) => ({
   closeSongs: () => set({ openedSongs: null }),
 
   openedSongPage: null,
+  songPageHistory: [],
+  songPageReturned: false,
   openSongPage: (openedSongPage) =>
-    set({
+    set((state) => ({
       openedSongPage,
+      // 已经有页开着 = 在页内往下跳（歌手 → 专辑），把上一站压栈；
+      // 从播放页直接打开（上一站为空）时清空栈，返回键不出现。
+      songPageHistory:
+        state.openedSongPage === null ? [] : [...state.songPageHistory, state.openedSongPage],
+      songPageReturned: false,
       openedSongs: null,
       openedPlaylist: null,
       nav: 'home',
       navOpen: false,
       searchOpen: false,
+    })),
+  backSongPage: () =>
+    set((state) => {
+      const previous = state.songPageHistory.at(-1) ?? null;
+      return {
+        openedSongPage: previous,
+        songPageHistory:
+          previous === null ? [] : state.songPageHistory.slice(0, -1),
+        songPageReturned: previous !== null,
+      };
     }),
-  closeSongPage: () => set({ openedSongPage: null }),
+  closeSongPage: () =>
+    set({ openedSongPage: null, songPageHistory: [], songPageReturned: false }),
 
   navOpen: false,
   // 第十六轮第 6 条：抽屉与那颗 PI 键的卡片互斥（抽屉盖住整页时，飘在前面的卡片要收掉）。

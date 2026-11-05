@@ -236,8 +236,28 @@ export const getMonetBackgroundCacheKey = (options: MonetBackgroundOptions): str
     },
   });
 
-/** 与上游同构的缓存：键 → Promise（**失败的结果也会留在里面**，上游亦如此）。 */
+/**
+ * 与上游同构的缓存：键 → Promise（**失败的结果也会留在里面**，上游亦如此）。
+ *
+ * **但有上限**（2026-11-01 内存排查）：上游这份是不封顶的，而键里带着 `coverUrl`
+ * 与逐歌的主题色，等于「每听一首歌多一条」。每条是 1920×1080 的 JPEG data URL
+ * （字符串 0.3~0.6MB）加上浏览器那份解码后的位图，听一晚上就是几百 MB。
+ * 这里改成**只留最近 8 条**（LRU：命中时重新插到末尾）——播放页最多同时用两条
+ * （沉浸背景 + 莫奈歌词主题各一条），8 条足够覆盖来回切歌。
+ */
+const MONET_BACKGROUND_CACHE_LIMIT = 8;
 const monetBackgroundCache = new Map<string, Promise<string | null>>();
+
+/** 写入缓存并按 LRU 淘汰最旧的键（Map 迭代顺序＝插入顺序）。 */
+const rememberMonetBackground = (key: string, value: Promise<string | null>): void => {
+  monetBackgroundCache.delete(key);
+  monetBackgroundCache.set(key, value);
+  while (monetBackgroundCache.size > MONET_BACKGROUND_CACHE_LIMIT) {
+    const oldest = monetBackgroundCache.keys().next().value;
+    if (oldest === undefined) break;
+    monetBackgroundCache.delete(oldest);
+  }
+};
 
 const loadImage = async (src: string): Promise<HTMLImageElement> => {
   const image = new Image();
@@ -355,23 +375,35 @@ export const buildMonetBackgroundDataUrl = async (
   canvas.height = MONET_BACKGROUND_HEIGHT;
   const context = canvas.getContext('2d');
   if (context === null) return null;
+  try {
+    context.fillStyle = options.theme.backgroundColor;
+    context.fillRect(0, 0, canvas.width, canvas.height);
 
-  context.fillStyle = options.theme.backgroundColor;
-  context.fillRect(0, 0, canvas.width, canvas.height);
+    context.save();
+    const blurPx = clamp(options.tuning.blurPx, 0, 60);
+    if (blurPx > 0) context.filter = `blur(${blurPx}px)`;
+    drawCoverCropped(context, image, canvas.width, canvas.height);
+    context.restore();
 
-  context.save();
-  const blurPx = clamp(options.tuning.blurPx, 0, 60);
-  if (blurPx > 0) context.filter = `blur(${blurPx}px)`;
-  drawCoverCropped(context, image, canvas.width, canvas.height);
-  context.restore();
+    const imageData = context.getImageData(0, 0, canvas.width, canvas.height);
+    applyMonetBackgroundPixels(imageData.data, options.theme, options.tuning);
+    context.putImageData(imageData, 0, 0);
 
-  const imageData = context.getImageData(0, 0, canvas.width, canvas.height);
-  applyMonetBackgroundPixels(imageData.data, options.theme, options.tuning);
-  context.putImageData(imageData, 0, 0);
+    paintMonetBackgroundOverlay(context, canvas.width, canvas.height, options.theme, options.tuning);
 
-  paintMonetBackgroundOverlay(context, canvas.width, canvas.height, options.theme, options.tuning);
-
-  return canvas.toDataURL('image/jpeg', MONET_BACKGROUND_JPEG_QUALITY);
+    return canvas.toDataURL('image/jpeg', MONET_BACKGROUND_JPEG_QUALITY);
+  } finally {
+    /*
+     * 立刻把画布缩到 1×1（2026-11-01 内存排查）。
+     *
+     * canvas 的像素缓冲是**原生内存**，不在 JS 堆里——任务管理器看到的正是它。
+     * 一块 1920×1080 的缓冲约 8MB，而烤图每首歌要跑两次（沉浸背景 + 莫奈歌词主题）。
+     * 只靠 GC 的话这些缓冲会在渲染进程里「锯齿式」堆高（实测一晚上几百 MB）；
+     * 主动缩到 1×1 会立刻把缓冲还给系统，只剩一个空壳对象等 GC。
+     */
+    canvas.width = 1;
+    canvas.height = 1;
+  }
 };
 
 /** 带缓存的入口（上游 `resolveMonetBackgroundDataUrl`，`:351~361`）：**失败结果同样入缓存**。 */
@@ -380,9 +412,13 @@ export const resolveMonetBackgroundDataUrl = (
 ): Promise<string | null> => {
   const cacheKey = getMonetBackgroundCacheKey(options);
   const cached = monetBackgroundCache.get(cacheKey);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined) {
+    // 命中即「最近用过」：重新插一次，别让它成为下一次被淘汰的那条。
+    rememberMonetBackground(cacheKey, cached);
+    return cached;
+  }
   const next = buildMonetBackgroundDataUrl(options).catch(() => null);
-  monetBackgroundCache.set(cacheKey, next);
+  rememberMonetBackground(cacheKey, next);
   return next;
 };
 

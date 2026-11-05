@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useMemo,
   useRef,
@@ -98,6 +99,11 @@ export function HomePage(): ReactNode {
    */
   const settingsQuery = useSettings();
   const rainWindow = settingsQuery.data !== undefined && settingsQuery.data.rainWindow !== false;
+  /*
+   * 「降低性能开销」：雨窗是两块全屏 canvas + SVG 滤镜，是播放页最重的一层装饰。
+   * 开启后直接不挂载（连 canvas 都不建），而不是靠 CSS 隐藏——隐藏了 rAF 还在跑。
+   */
+  const lowPerformance = settingsQuery.data?.lowPerformanceMode === true;
 
   /**
    * 第十六轮第 3 条（用户 m07538）：「去掉切换歌曲的小名片，替代为显示播放页左下角的歌曲名片」。
@@ -250,7 +256,7 @@ export function HomePage(): ReactNode {
             雨上面——玻璃上不该有水珠落在控件文字上。`seed` 用歌曲 id：同一首歌每次
             进来都是同一场雨，切歌才换。
           */}
-          {rainWindow ? <RainWindow seed={song.id} /> : null}
+          {rainWindow && !lowPerformance ? <RainWindow seed={song.id} /> : null}
         </div>
       </div>
 
@@ -459,17 +465,23 @@ function HomeCard({
     };
   }, []);
 
-  const artist = song.artists[0];
+  const artists = song.artists ?? [];
+  const songCoverForArtist = song.album?.coverUrl;
 
-  const onArtist = (): void => {
-    if (!artist) return;
+  /**
+   * 点某一位歌手（2026-11-02 用户要求「多个歌手名显示时可以选择去对应的歌手界面」）。
+   *
+   * 规则与原来整行点击时一致：有真实 id 就开那位歌手的歌曲卡片，没有 id 就退回搜索。
+   * 原来只认 `song.artists[0]`，多歌手时点谁都只去第一位——现在每位各去各的。
+   */
+  const onArtist = (artist: { id: number; name: string }): void => {
     if (artist.id > 0) {
       openSongs({
         kind: 'artist',
         id: artist.id,
         title: artist.name,
         subtitle: '歌手',
-        ...(song.album?.coverUrl ? { coverUrl: song.album.coverUrl } : {}),
+        ...(songCoverForArtist ? { coverUrl: songCoverForArtist } : {}),
       });
       return;
     }
@@ -591,17 +603,40 @@ function HomeCard({
       </div>
       <div className="pi-home__meta">
         <h1 className="pi-home__title">{song.name}</h1>
-        <button
-          type="button"
-          className="pi-home__artists"
-          data-card-artist
-          onClick={(event) => {
-            event.stopPropagation();
-            onArtist();
-          }}
-        >
-          {artistNames(song) || '未知歌手'}
-        </button>
+        {/*
+          歌手行（2026-11-02 用户要求「多个歌手名显示时可以选择去对应的歌手界面」）。
+          原来是**一整颗按钮**、多位歌手用 ` / ` 拼成一串，点哪里都只去第一位。
+          现在外层仍是同一个 `.pi-home__artists`（冒烟读它的 textContent、卡片错峰动画
+          也挂在它身上，都没动），里面改成「一位歌手一颗按钮 + `/` 分隔」，各去各的页面。
+          `data-card-artist` 留在**第一位**身上：冒烟点它就是「打开这首歌的歌手页」，
+          与改之前的行为一致（原来也只认 `song.artists[0]`）。
+        */}
+        <span className="pi-home__artists">
+          {artists.length === 0 ? (
+            <span className="pi-home__artists-empty">未知歌手</span>
+          ) : (
+            artists.map((entry, index) => (
+              <Fragment key={entry.id > 0 ? `a-${entry.id}` : `a-${entry.name}-${index}`}>
+                {index === 0 ? null : (
+                  <span className="pi-home__artist-sep" aria-hidden="true">
+                    {' / '}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="pi-home__artist"
+                  {...(index === 0 ? { 'data-card-artist': true } : {})}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onArtist(entry);
+                  }}
+                >
+                  {entry.name}
+                </button>
+              </Fragment>
+            ))
+          )}
+        </span>
         {song.album ? (
           <button
             type="button"
@@ -1250,6 +1285,18 @@ function StageMood({ song }: { song: Song }): ReactNode {
     return index;
   }, [lines, positionMs]);
 
+  /*
+   * 「降低性能开销」：沉浸背景是一整层模糊封面 + 氛围光，每帧都在合成。
+   * 开启后直接不渲染（返回 null），播放页回落到纯色底。
+   */
+  if (settings.data?.lowPerformanceMode === true) return null;
+
+  /*
+   * 封面海报背景（2026-11-01 用户要求）：设置里那枚开关，开就交给沉浸式背景去做
+   * 「双色网点 + 全程静止」；与歌词主题无关，六套共用。设置没读回来时按关算（默认关）。
+   */
+  const coverPoster = settings.data?.coverPosterBackground === true;
+
   return (
     <ImmersiveBackground
       song={song}
@@ -1257,6 +1304,7 @@ function StageMood({ song }: { song: Song }): ReactNode {
       activeIndex={activeIndex}
       ambientGlow={ambientGlow}
       customBackground={customBackground}
+      coverPoster={coverPoster}
     />
   );
 }

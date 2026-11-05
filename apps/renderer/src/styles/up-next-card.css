@@ -42,6 +42,12 @@
      和接过它的 `global.css` 里 `pi-home-card-morph`（同样以左下角为轴、同样两次过冲）
      说同一种话——两半连起来才是「小名片放大变成歌曲名片」，不再是一张卡消失、另一张另起。 */
   animation: pi-upnext-in 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+  /* 名片出现 / 收起时「压下去 / 浮回来」走过渡，不写 keyframes：
+     过渡是**双向**的，规则一撤就自己倒着走回来；动画得靠「换动画名重播」，
+     一旦写成 `forwards`，名片收起后它只会停在压下去的那一帧（2026-11-05 用户实测反馈）。 */
+  transition:
+    transform 0.3s cubic-bezier(0.5, 0, 0.75, 0.4),
+    opacity 0.26s ease;
 }
 
 @keyframes pi-upnext-in {
@@ -57,6 +63,23 @@
     opacity: 1;
     transform: translateY(0) scale(1);
   }
+}
+
+/*
+ * 名片露脸时，把「接下来播放」压进底部（2026-11-05 用户：「歌曲名片出现时，下一首的提示会隐藏，
+ * 表现是歌曲名片跳出而提示被压入底部。名片消失后，下一首提示可以重新冒出」）。
+ *
+ * 两张卡共用同一个左下角：名片讲的是「这一首」、提示讲的是「下一首」，同时挂着会互相顶。
+ * 这里用 `:has()` 直接跟着名片自己的 `data-reveal`（= 露没露脸）走 —— **不用 JS 传状态**：
+ *   · 名片露出 → 这条规则命中，提示过渡到视口下沿以外；
+ *   · 名片收起 → 规则撤销，过渡自动倒放，提示重新浮回来。
+ */
+.pi-home:has(.pi-home__card[data-reveal='true']) .pi-upnext {
+  /* 压着的时候不播入场动画：否则入场动画会跟这条规则抢 transform。 */
+  animation: none;
+  transform: translateY(150%) scale(0.92);
+  opacity: 0;
+  pointer-events: none;
 }
 
 .pi-upnext__cover {
@@ -117,6 +140,13 @@
 @media (prefers-reduced-motion: reduce) {
   .pi-upnext {
     animation: none;
+    /* 减少动效：不播「压下去 / 浮回来」那段过渡，直接收起、直接回来。 */
+    transition: none;
+  }
+
+  .pi-home:has(.pi-home__card[data-reveal='true']) .pi-upnext {
+    animation: none;
+    opacity: 0;
   }
 }
 

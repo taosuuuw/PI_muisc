@@ -87,6 +87,7 @@
  */
 
 import { useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
+import { renderDpr } from '../../lib/perf';
 import {
   HINT_LOOKAHEAD,
   createFrameGate,
@@ -782,7 +783,7 @@ export function PendoloTheme(props: LyricThemeProps): ReactNode {
     const width = size.width > 0 ? size.width : root.clientWidth;
     const height = size.height > 0 ? size.height : root.clientHeight;
     if (width <= 0 || height <= 0) return undefined;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = renderDpr();
     canvas.width = Math.max(1, Math.round(width * dpr));
     canvas.height = Math.max(1, Math.round(height * dpr));
     canvas.style.width = `${width}px`;

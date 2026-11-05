@@ -141,8 +141,16 @@ export async function detectBeatWithModel(
   };
 }
 
-/** 提前把模型加载起来（可选；预取时调一下，省掉第一次推理的等待）。 */
+/**
+ * 预热模型（**只在 Worker 内部有意义**）。
+ *
+ * 以前主线程也调它，等于让主线程再建一份 session + wasm 堆常驻 —— 纯浪费几百 MB。
+ * 现在主线程不预加载，Worker 首次推理时自己加载（约 2.7 秒，预取提前 60 秒，来得及）。
+ * 这个导出保留给 Worker 侧将来做「提前加载」用，目前没有调用方。
+ */
 export function warmUpBeatThis(resources: AutomixResources): void {
+  // 只在 Worker 环境（有 self 且没有 window）里真正加载模型。
+  if (typeof window !== 'undefined') return;
   void loadSession(resources);
 }
 
@@ -151,13 +159,29 @@ let workerSeq = 0;
 const workerPending = new Map<number, (value: BeatGridResult | undefined) => void>();
 
 /**
+ * 把 Worker 连同它的 wasm 堆一起还给系统。
+ *
+ * 参考 folia 的做法（`electron/analysis/worker.cjs` 的 `STEMS_IDLE_MS` / beat_this **每次请求
+ * 加载、用完释放**）：AutoMix 对一首歌只推理一次（30 秒音频），推理一结束这个 Worker 就只剩
+ * 常驻开销。ORT 的 wasm 线性内存只增不减，模型 83MB + 中间张量会让它挂着几百 MB，
+ * 所以这里**每次分析完就 terminate**——不设空闲计时器。
+ *
+ * 代价：下次分析要重新加载模型（约 2.7 秒）。预取提前 60 秒开始，来得及。
+ */
+function releaseWorker(): void {
+  if (!inferenceWorker) return;
+  inferenceWorker.terminate();
+  inferenceWorker = undefined;
+}
+
+/**
  * 在 Worker 里跑推理（主线程只留解码）。
  *
  * 音频要**复制**一份进去：`samples` 后面还要给 DSP 做尾部/头部静音，不能把所有权 transfer 掉。
  * 30 秒的单声道 22050 也就 2.6MB，复制一次很便宜；换来的是那 5 秒里界面完全不卡。
  *
- * Worker 用 Vite 的 `?worker&inline`（blob URL）：打包态页面是 `file://`，
- * 从磁盘再加载一个 module worker 会撞上同样的跨源限制，内联最稳。
+ * Worker 用 Vite 的 `?worker`（打包态页面是 `file://`，从磁盘再加载一个 module worker
+ * 会撞上跨源限制，所以由 Vite 内联成 blob）。
  */
 export function detectBeatWithModelInWorker(
   samples: Float32Array,
@@ -173,6 +197,8 @@ export function detectBeatWithModelInWorker(
       workerPending.delete(event.data.id);
       if (event.data.error) console.warn('[pi/automix] Worker 推理出错：', event.data.error);
       resolve?.(event.data.result);
+      // 没有排队中任务了 → 这首推理彻底结束，立刻释放（见 `releaseWorker`）。
+      if (workerPending.size === 0) releaseWorker();
     };
     // Worker 脚本本身加载失败（例如 wasm/模块被 CSP 拦）时不会走 onmessage：
     // 不兜底的话调用方会永远等下去，分析链就静默卡死。
@@ -180,8 +206,7 @@ export function detectBeatWithModelInWorker(
       console.warn('[pi/automix] Worker 崩溃：', event.message);
       for (const resolve of workerPending.values()) resolve(undefined);
       workerPending.clear();
-      worker.terminate();
-      inferenceWorker = undefined;
+      releaseWorker();
     };
   }
   const worker = inferenceWorker;
@@ -196,6 +221,7 @@ export function detectBeatWithModelInWorker(
       workerPending.delete(id);
       console.warn('[pi/automix] Worker 推理超时，退回 DSP');
       resolve(undefined);
+      if (workerPending.size === 0) releaseWorker();
     }, 60_000);
     workerPending.set(id, (value) => {
       clearTimeout(timer);

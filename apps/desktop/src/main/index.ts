@@ -773,6 +773,54 @@ function createWindow(): void {
       console.info(`[pi] 渲染进程第 ${renderRelaunchAttempts} 次重试后加载成功`);
       renderRelaunchAttempts = 0;
     }
+    /*
+     * 内存诊断（临时）：启动 5 秒后开始，每 60 秒把一次采样追加到 userData/mem-report.log。
+     * 只看任务管理器分不清「JS 堆 / wasm / Blink 的 Canvas·图片·媒体缓冲」——这里同时采
+     * JS 堆、DOM 节点数、canvas 数量与像素总量、img 数量，用来判断增长落在哪一类。
+     * 排查完删掉这段。
+     */
+    const win = mainWindow;
+    if (!win) return;
+    const sample = async (): Promise<void> => {
+      try {
+        const renderer = await win.webContents.executeJavaScript(
+          `(() => {
+             const mem = performance.memory;
+             const canvases = Array.from(document.querySelectorAll('canvas'));
+             return {
+               heap: mem ? { used: mem.usedJSHeapSize, total: mem.totalJSHeapSize } : null,
+               dom: document.getElementsByTagName('*').length,
+               canvases: canvases.length,
+               canvasPixels: canvases.reduce((sum, c) => sum + c.width * c.height, 0),
+               imgs: document.querySelectorAll('img').length,
+               audios: document.querySelectorAll('audio').length,
+             };
+           })()`,
+        );
+        const report = {
+          at: new Date().toISOString(),
+          main: process.memoryUsage().heapUsed,
+          renderer,
+          metrics: app.getAppMetrics().map((m) => ({
+            type: m.type,
+            pid: m.pid,
+            workingSetKB: m.memory?.workingSetSize ?? 0,
+          })),
+        };
+        appendFileSync(
+          path.join(app.getPath('userData'), 'mem-report.log'),
+          `${JSON.stringify(report)}\n`,
+        );
+      } catch (error) {
+        console.warn('[pi/mem] 内存诊断失败：', error);
+      }
+    };
+    setTimeout(() => {
+      void sample();
+      // 10 秒一次：内存峰值是瞬时的，60 秒的间隔会整段错过它。
+      const timer = setInterval(() => void sample(), 10_000);
+      win.once('closed', () => clearInterval(timer));
+    }, 5000);
   });
 
   // preload 出错时 Electron 只把它咽下去，渲染进程那边只会表现为「桥不可用」。
@@ -21132,6 +21180,15 @@ async function runSettingsSmoke(win: BrowserWindow): Promise<void> {
         const next = ids.find((id) => id !== before) || '';
         const readStored = async () => (await window.pi.invoke('settings:get')).lyricTheme || '';
         const storedBefore = await readStored();
+        /*
+         * 商籁 / 凝彩的「整体后处理滤镜」在下面逐套抄清单时会被临时打开，抄完必须还原。
+         * 这里先记下**跑之前**的两枚值，收尾时与跑完的值比对（冒烟不改用户落盘的偏好）。
+         */
+        const storedTuningBefore = (await window.pi.invoke('settings:get')).lyricTuning || {};
+        const postBefore = {
+          sonnet: Boolean(storedTuningBefore.sonnetPostProcessEnabled),
+          tempera: Boolean(storedTuningBefore.temperaPostProcessEnabled),
+        };
         optionsOf().find((el) => el.dataset.lyricThemeOption === next)?.click();
         await sleep(560);
         const storedAfter = await readStored();
@@ -21164,14 +21221,46 @@ async function runSettingsSmoke(win: BrowserWindow): Promise<void> {
         await sleep(700);
         const spinOff = await readSpin();
         /*
-         * 用户本轮第 3 条：那四张「跟着某一套动效走」的卡只在该动效被选中时才出现
+         * 用户本轮第 3 条：那几张「跟着某一套动效走」的卡只在该动效被选中时才出现
          * （SettingsPage.tsx 里的 LyricThemeCard）。逐套点一遍，把每一套当下页面上
          * **真的**有哪些 data-lyric-tuning 抄下来，判据在主进程那边算。
+         *
+         * 商籁（sonnet）/ 凝彩（tempera）是 2026-10-30 新增的两张卡：后处理滑杆受各自那枚
+         * 「整体后处理滤镜」开关管（关掉时只剩开关本身）。抄清单时先替用户把开关打开
+         * （抄完立刻按存盘值还原），于是这一套的清单是**全部旋钮**；收尾那一页的期望
+         * 再按用户真实的开关状态把后处理滑杆去掉（见主进程的 wantedTuning）。
          */
         const perTheme = {};
-        for (const id of ['classic', 'fume', 'partita', 'pendolo']) {
+        const readTuningStored = async () =>
+          (await window.pi.invoke('settings:get')).lyricTuning || {};
+        for (const id of ['classic', 'fume', 'partita', 'pendolo', 'sonnet', 'tempera']) {
+          /*
+           * 商籁 / 凝彩：**先把用户存着的开关值读下来**，再打开它抄清单，抄完还原成这个值。
+           * （顺序不能反：先点开再读，读到的已经是 true，还原那一步就自己跳过了。）
+           */
+          const isPostTheme = id === 'sonnet' || id === 'tempera';
+          const storedPost = isPostTheme
+            ? Boolean((await readTuningStored())[id + 'PostProcessEnabled'])
+            : false;
           optionsOf().find((el) => el.dataset.lyricThemeOption === id)?.click();
           await sleep(420);
+          if (isPostTheme) {
+            const selector = '[data-lyric-tuning="' + id + 'PostProcessEnabled"]';
+            const toggle = document.querySelector(selector);
+            if (toggle instanceof HTMLInputElement && !toggle.checked) {
+              toggle.click();
+              await sleep(420);
+            }
+            perTheme[id] = [...document.querySelectorAll('[data-lyric-tuning]')].map(
+              (el) => el.dataset.lyricTuning || '',
+            );
+            const after = document.querySelector(selector);
+            if (after instanceof HTMLInputElement && after.checked !== storedPost) {
+              after.click();
+              await sleep(420);
+            }
+            continue;
+          }
           perTheme[id] = [...document.querySelectorAll('[data-lyric-tuning]')].map(
             (el) => el.dataset.lyricTuning || '',
           );
@@ -21190,6 +21279,15 @@ async function runSettingsSmoke(win: BrowserWindow): Promise<void> {
           spinOff,
           tuningIds: tuningEls.map((el) => el.dataset.lyricTuning || ''),
           perTheme,
+          /*
+           * 商籁 / 凝彩「整体后处理滤镜」两枚开关的**用户真实值**：收尾那一页的后处理滑杆
+           * 是否在场由它们决定（关掉时只剩开关本身）。
+           */
+          postOn: {
+            sonnet: Boolean((await readTuningStored()).sonnetPostProcessEnabled),
+            tempera: Boolean((await readTuningStored()).temperaPostProcessEnabled),
+          },
+          postBefore,
           randomOn: Boolean(
             (await window.pi.invoke('settings:get')).lyricTuning?.randomThemePerSong,
           ),
@@ -21219,6 +21317,8 @@ async function runSettingsSmoke(win: BrowserWindow): Promise<void> {
       restored: string;
       tuningIds: string[];
       perTheme: Record<string, string[]>;
+      postOn: { sonnet: boolean; tempera: boolean };
+      postBefore: { sonnet: boolean; tempera: boolean };
       randomOn: boolean;
       tuningReset: boolean;
       tuningCard: boolean;
@@ -21293,13 +21393,40 @@ async function runSettingsSmoke(win: BrowserWindow): Promise<void> {
       'pendoloEscapeForce',
       'pendoloFocusScale',
       'pendoloCoverOnDial',
+      // 2026-10-30：商籁新增 5 个常驻旋钮 + 7 个后处理滑杆（受「整体后处理滤镜」管）。
+      'sonnetTextureResolution',
+      'sonnetCameraIntensity',
+      'sonnetTypographyMotion',
+      'sonnetMgDensity',
+      'sonnetPostProcessEnabled',
+      'sonnetPostProcessGrain',
+      'sonnetPostProcessContrast',
+      'sonnetPostProcessRgbShift',
+      'sonnetPostProcessLensDistortion',
+      'sonnetPostProcessLensDispersion',
+      'sonnetPostProcessHalftone',
+      'sonnetPostProcessVignette',
+      // 2026-10-30：凝彩新增 4 个常驻旋钮 + 5 个后处理滑杆（同样受那枚开关管）。
+      'temperaTextureResolution',
+      'temperaCameraIntensity',
+      'temperaGlyphMotion',
+      'temperaPostProcessEnabled',
+      'temperaPostProcessGrain',
+      'temperaPostProcessContrast',
+      'temperaPostProcessRgbShift',
+      'temperaPostProcessVignette',
+      'temperaPostProcessLensDistortion',
     ];
     /*
      * **用户本轮第 3 条**：「详细设置页里的关于歌词动效的设置，只有选择对应的动效才会出现」。
-     * 于是这些旋钮不再是「任何时候都齐」：通用那七个仍在，另外十一个分成四张专属卡，
-     * 只跟着**当前选中的那一套**出现（「每首歌随机主题」开着时四张都留——播放页会按歌抽）。
-     * 判据因此改成两条：① 收尾（停在用户那套主题上）页面上 = 通用七个 + 那一套的；
+     * 于是这些旋钮不再是「任何时候都齐」：通用那八个仍在，其余按主题分成各自的专属卡，
+     * 只跟着**当前选中的那一套**出现（「每首歌随机主题」开着时所有卡都留——播放页会按歌抽）。
+     * 判据因此改成两条：① 收尾（停在用户那套主题上）页面上 = 通用八个 + 那一套的；
      * ② 逐套点过一遍，每一套页面上**只**看得到自己那一份。
+     *
+     * 商籁 / 凝彩的后处理滑杆还要再分一层：它们只在该主题的「整体后处理滤镜」开着时渲染
+     * （SettingsPage.tsx 里那个三元），所以单独放进 `THEME_POST_TUNING`：
+     * 逐套抄清单时冒烟会把开关临时打开（抄完还原），收尾那一页再按用户真实开关算。
      */
     const GLOBAL_TUNING = [
       'lyricMinMatch',
@@ -21311,7 +21438,7 @@ async function runSettingsSmoke(win: BrowserWindow): Promise<void> {
       'fpsCap',
       'randomThemePerSong',
     ];
-    const PER_THEME_TUNING: Record<string, string[]> = {
+    const THEME_TUNING_BASE: Record<string, string[]> = {
       classic: ['classicWordSpin'],
       fume: ['fumeCameraFollow', 'fumeCameraSpeed'],
       partita: ['partitaGuides', 'partitaStaggerMin', 'partitaStaggerMax'],
@@ -21322,36 +21449,99 @@ async function runSettingsSmoke(win: BrowserWindow): Promise<void> {
         'pendoloFocusScale',
         'pendoloCoverOnDial',
       ],
+      sonnet: [
+        'sonnetTextureResolution',
+        'sonnetCameraIntensity',
+        'sonnetTypographyMotion',
+        'sonnetMgDensity',
+        'sonnetPostProcessEnabled',
+      ],
+      tempera: [
+        'temperaTextureResolution',
+        'temperaCameraIntensity',
+        'temperaGlyphMotion',
+        'temperaPostProcessEnabled',
+      ],
+    };
+    const THEME_POST_TUNING: Record<string, string[]> = {
+      sonnet: [
+        'sonnetPostProcessGrain',
+        'sonnetPostProcessContrast',
+        'sonnetPostProcessRgbShift',
+        'sonnetPostProcessLensDistortion',
+        'sonnetPostProcessLensDispersion',
+        'sonnetPostProcessHalftone',
+        'sonnetPostProcessVignette',
+      ],
+      tempera: [
+        'temperaPostProcessGrain',
+        'temperaPostProcessContrast',
+        'temperaPostProcessRgbShift',
+        'temperaPostProcessVignette',
+        'temperaPostProcessLensDistortion',
+      ],
     };
     const sameTuningSet = (seen: readonly string[], want: readonly string[]): boolean =>
       seen.length === want.length && want.every((key) => seen.includes(key));
     /*
-     * 探针自己的两张清单必须与上面那张总表**对得上**（通用 + 四套专属 = 全量、不重不漏）。
-     * 这条不是量应用的，是量探针自己：将来谁再加一个旋钮、只改了总表却没归到
-     * 「通用 / 某套专属」里，这条会先红，免得判据悄悄漏掉一个新旋钮。
+     * 探针自己的两张清单必须与上面那张总表**对得上**（通用 + 各套常驻 + 各套后处理 = 全量、
+     * 不重不漏）。这条不是量应用的，是量探针自己：将来谁再加一个旋钮、只改了总表却没归到
+     * 「通用 / 某套」里，这条会先红，免得判据悄悄漏掉一个新旋钮。
      */
-    const allTuning = [...GLOBAL_TUNING, ...Object.values(PER_THEME_TUNING).flat()];
+    const allTuning = [
+      ...GLOBAL_TUNING,
+      ...Object.values(THEME_TUNING_BASE).flat(),
+      ...Object.values(THEME_POST_TUNING).flat(),
+    ];
     const tuningListOk =
       allTuning.length === EXPECTED_TUNING.length &&
       EXPECTED_TUNING.every((key) => allTuning.includes(key));
-    const wantedTuning = (theme: string): string[] =>
-      themeReport.randomOn
-        ? [...GLOBAL_TUNING, ...Object.values(PER_THEME_TUNING).flat()]
-        : [...GLOBAL_TUNING, ...(PER_THEME_TUNING[theme] ?? [])];
+    /** 这一套的后处理滑杆此刻在不在页面上：只有商籁 / 凝彩有，且看各自那枚开关。 */
+    const postTuningOn = (theme: string): boolean =>
+      theme === 'sonnet'
+        ? themeReport.postOn.sonnet
+        : theme === 'tempera'
+          ? themeReport.postOn.tempera
+          : false;
+    const wantedTuning = (theme: string, options?: { forcePost?: boolean }): string[] => {
+      const forcePost = options?.forcePost === true;
+      const post = (id: string): string[] =>
+        forcePost || postTuningOn(id) ? (THEME_POST_TUNING[id] ?? []) : [];
+      if (themeReport.randomOn) {
+        return [
+          ...GLOBAL_TUNING,
+          ...Object.keys(THEME_TUNING_BASE).flatMap((id) => [
+            ...(THEME_TUNING_BASE[id] ?? []),
+            ...post(id),
+          ]),
+        ];
+      }
+      return [...GLOBAL_TUNING, ...(THEME_TUNING_BASE[theme] ?? []), ...post(theme)];
+    };
+    /*
+     * 冒烟不该改掉用户落盘的开关：逐套抄清单时临时打开的那两枚「整体后处理滤镜」，
+     * 收尾必须回到跑之前的值（与主题「点回原来那套」是同一条纪律）。
+     */
+    const postRestored =
+      themeReport.postOn.sonnet === themeReport.postBefore.sonnet &&
+      themeReport.postOn.tempera === themeReport.postBefore.tempera;
     const tuningOk =
       themeReport.tuningCard &&
       themeReport.tuningReset &&
       tuningListOk &&
+      postRestored &&
       sameTuningSet(themeReport.tuningIds, wantedTuning(themeReport.before)) &&
-      Object.keys(PER_THEME_TUNING).every((theme) =>
-        sameTuningSet(themeReport.perTheme[theme] ?? [], wantedTuning(theme)),
+      Object.keys(THEME_TUNING_BASE).every((theme) =>
+        sameTuningSet(themeReport.perTheme[theme] ?? [], wantedTuning(theme, { forcePost: true })),
       );
     console.info(
       `[pi/smoke] 设置页「歌词动效参数」卡：卡面=${themeReport.tuningCard}｜旋钮=${themeReport.tuningIds.join('/')}` +
-        `｜专属卡逐套点过=${Object.keys(PER_THEME_TUNING)
+        `｜专属卡逐套点过=${Object.keys(THEME_TUNING_BASE)
           .map((theme) => `${theme}:${(themeReport.perTheme[theme] ?? []).join('+') || '空'}`)
           .join('｜')}` +
-        `｜每首歌随机主题=${themeReport.randomOn ? '开（四套都留）' : '关（只留选中那套）'}` +
+        `｜每首歌随机主题=${themeReport.randomOn ? '开（所有卡都留）' : '关（只留选中那套）'}` +
+        `｜后处理开关（商籁/凝彩）=${themeReport.postOn.sonnet ? '开' : '关'}/${themeReport.postOn.tempera ? '开' : '关'}` +
+        `（跑前=${themeReport.postBefore.sonnet ? '开' : '关'}/${themeReport.postBefore.tempera ? '开' : '关'} 还原=${postRestored ? '✓' : '✗'}）` +
         `｜复位键=${themeReport.tuningReset} → ${tuningOk ? '✓' : '✗'}`,
     );
     /*
