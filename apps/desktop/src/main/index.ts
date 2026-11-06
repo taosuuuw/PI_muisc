@@ -48,7 +48,7 @@ import {
 import { mouseForwardRunning, mouseForwardStats, resetMouseForwardStats } from './mouse-forward.js';
 import { buildThumbarGlyph, describeThumbar, thumbarSpecs } from './thumbar.js';
 import { EVT, type MediaStateReport } from '@pi/ipc';
-import type { Settings, Song } from '@pi/shared';
+import { DEFAULT_SETTINGS, type GlobalShortcuts, type Settings, type Song } from '@pi/shared';
 
 /** 连续播放冒烟默认抽查几首（M2 验收要求「能连续播放 3 首」）。 */
 const PLAYBACK_SMOKE_SIZE = 3;
@@ -420,6 +420,58 @@ function applyMediaStatus(next: MediaStateReport['status']): void {
 }
 
 /* ------------------------------------------------------------------ *
+ * 听歌时长记账（主人本轮：快捷设置页的账号分页里那块热点图）
+ * ------------------------------------------------------------------ */
+
+/*
+ * 数据是**本地记的**：网易云内嵌 API 里跟听歌时长有关的只有「累计总时长 / 年度足迹」这类
+ * 汇总，没有按天的序列（热点图要每天的数字）。所以主进程每 30 秒结一次账 ——
+ * 判定依据是渲染层回报的播放状态（`mediaStatus`，就是缩略图工具栏那枚键用的同一个事实源）。
+ *
+ * 为什么放在主进程：窗口收进托盘、播放页铺到桌面上、渲染层崩溃重载，这几种情况下播放都还在，
+ * 账不能断。
+ */
+
+/** 结账周期：30 秒一次，够细、又不至于让日志和写盘变得很吵。 */
+const LISTENING_TICK_MS = 30_000;
+
+/** 一次最多记多久：机器休眠 / 卡顿之后 `elapsed` 会很大，不能整段算成听歌。 */
+const LISTENING_MAX_TICK_SECONDS = 120;
+
+let listeningTimer: NodeJS.Timeout | null = null;
+let lastListeningTick = 0;
+
+function startListeningMeter(services: Services): void {
+  if (listeningTimer !== null) return;
+  lastListeningTick = Date.now();
+  listeningTimer = setInterval(() => {
+    const now = Date.now();
+    const elapsed = (now - lastListeningTick) / 1000;
+    lastListeningTick = now;
+    if (mediaStatus !== 'playing') return;
+    void services.listening
+      .record(Math.min(elapsed, LISTENING_MAX_TICK_SECONDS))
+      .catch((error: unknown) => {
+        console.warn('[pi/listening] 记账失败：', error);
+      });
+  }, LISTENING_TICK_MS);
+  // 别让这个定时器拖着进程不退出（应用退出由窗口 / 托盘控制）。
+  listeningTimer.unref?.();
+  console.info('[pi/listening] 听歌时长记账已启动（每 30 秒结一次账，按本地日期分桶）');
+}
+
+function stopListeningMeter(services: Services): void {
+  if (listeningTimer !== null) {
+    clearInterval(listeningTimer);
+    listeningTimer = null;
+  }
+  // 退出前把最后一段账落盘（失败也只是少几秒，不阻断退出）。
+  void services.listening.flush().catch((error: unknown) => {
+    console.warn('[pi/listening] 退出前落盘失败：', error);
+  });
+}
+
+/* ------------------------------------------------------------------ *
  * 退出到后台（主人本轮第 4 条）
  * ------------------------------------------------------------------ */
 
@@ -443,7 +495,6 @@ let tray: Tray | null = null;
 function showMainWindow(): void {
   const win = mainWindow;
   if (!win) return;
-  disarmBackgroundHotkey();
   /*
    * 桌面封面挂着时，「点托盘图标 / 显示主窗口」的意思是「把它从桌面上拿回来」——
    * 它在桌面层里能被鼠标点到，但被别的应用盖住时就够不着了，所以这条（和快捷键）
@@ -452,7 +503,6 @@ function showMainWindow(): void {
   if (desktopCoverEnabled()) {
     if (win.isDestroyed()) return;
     void disableDesktopCover(win).then(() => {
-      syncDesktopCoverHotkey(false);
       refreshTrayMenu();
       notifyDesktopCover(false);
     });
@@ -463,42 +513,161 @@ function showMainWindow(): void {
   win.focus();
 }
 
-/**
- * 「退到后台」的**全局快捷键兜底**（主人反馈「托盘里看不到图标」之后补的）。
- *
- * 为什么需要：托盘图标在有些机器上就是看不见（Windows 11 默认把新出现的图标收进「隐藏的图标」抽屉；
- * 更糟的是从受限启动上下文启动、或权限级别与调用者不一致时，Explorer 会在 `Shell_NotifyIcon`
- * 那一步直接拒绝，而进程侧一声不响）。
- * 归因尺度：本轮实测到「同一个构建、权限级别不同 → 一个被系统拒绝、一个登记成功」，
- * 所以权限差异是**实证影响因素**；但这不足以断定它是所有机器上 Medium 必然失败的唯一根因，
- * 本条只当作兜底理由：托盘不可靠时，窗口藏起来必须还有别的入口。
- * 这条快捷键与托盘无关：**只在与窗口藏起来的那段时间注册**，窗口一露头就注销，平时不占热键。
- * `Ctrl+Alt+P`：和常见编辑器 / 输入法热键不冲突，也不用单键。
- */
-const BACKGROUND_HOTKEY = 'CommandOrControl+Alt+P';
+/* ------------------------------------------------------------------ *
+ * 全局快捷键（主人本轮：详情设置页里可改）
+ * ------------------------------------------------------------------ */
 
-function armBackgroundHotkey(): boolean {
-  if (globalShortcut.isRegistered(BACKGROUND_HOTKEY)) return true;
+/*
+ * 两条系统级快捷键，值是 Electron 加速键（`'Ctrl+D'` / `'Alt+Q'`），存在 Settings 里、
+ * 由主进程 `globalShortcut` 注册 —— 必须这样：窗口藏进托盘、播放页铺在桌面上时，
+ * 渲染层收不到任何键盘，那两条就是这时候唯一能把应用叫回来的入口。
+ *
+ * 主人本轮原话：「在详情设置页加入切换托盘/前台 和 切换背景播放页模式的快捷键设置，
+ * 分别是 Ctrl+D 和 Alt+Q」。
+ */
+
+/** 当前设置里的键位（设置页改完会同步刷新；托盘菜单也显示它）。 */
+let globalShortcutKeys: GlobalShortcuts = { ...DEFAULT_SETTINGS.globalShortcuts };
+
+/** 已经注册上的加速键（改设置时先注销这些）。 */
+const registeredGlobalShortcuts = new Set<string>();
+
+/** 「切换托盘/前台」这一条注册成功了吗（关窗到后台要把它当恢复路径）。 */
+let toggleWindowHotkeyReady = false;
+
+/** 托盘菜单里那一截括号：没配置就什么都不显示。 */
+function hotkeySuffix(accelerator: string): string {
+  const text = accelerator.trim();
+  return text === '' ? '' : `（${text}）`;
+}
+
+/** 收进托盘（与关窗键走同一条“藏窗”路径）。 */
+function hideToTray(): void {
+  const win = mainWindow;
+  if (win === null || win.isDestroyed()) return;
   try {
-    const ok = globalShortcut.register(BACKGROUND_HOTKEY, showMainWindow);
+    ensureTray();
+  } catch (error) {
+    console.error('[pi/tray] 收进托盘时确保图标失败：', error);
+  }
+  win.hide();
+  console.info('[pi] 全局快捷键 → 已收进托盘（再按一次回到前台）');
+}
+
+/**
+ * 「切换托盘 / 前台」：可见就藏、藏着（或在桌面封面里）就拿到前台。
+ *
+ * 桌面封面挂着时不能只 `show()`：窗口在桌面层里，得先摘回来 —— 那正是
+ * `showMainWindow()` 干的事。
+ */
+function toggleTrayForeground(): void {
+  const win = mainWindow;
+  if (win === null || win.isDestroyed()) return;
+  if (desktopCoverEnabled()) {
+    showMainWindow();
+    return;
+  }
+  // 在前台就收进托盘；只是「看得见但没在最前」（被别的窗口盖住）就先拿到前台。
+  if (win.isVisible() && win.isFocused() && !win.isMinimized()) {
+    hideToTray();
+    return;
+  }
+  showMainWindow();
+}
+
+/** 注册一条；失败只记日志（被别的程序占了也还能用另一条 / 托盘菜单）。 */
+function registerGlobalShortcut(accelerator: string, handler: () => void, label: string): boolean {
+  const text = accelerator.trim();
+  if (text === '') {
+    console.info(`[pi] 全局快捷键「${label}」没有配置：跳过`);
+    return false;
+  }
+  try {
+    const ok = globalShortcut.register(text, handler);
+    if (ok) registeredGlobalShortcuts.add(text);
     console.info(
-      `[pi] 取回后台窗口的快捷键 ${BACKGROUND_HOTKEY}：${ok ? '已注册' : '注册失败（可能被别的程序占了）'}`,
+      `[pi] 全局快捷键「${label}」${text}：${ok ? '已注册' : '注册失败（可能被别的程序占了）'}`,
     );
     return ok;
   } catch (error) {
-    /* 注册抛异常也必须给回 false —— 调用方（close 钩子）靠它决定「这次能不能藏窗口」。 */
-    console.error(`[pi] 注册快捷键 ${BACKGROUND_HOTKEY} 时抛异常：`, error);
+    console.error(`[pi] 注册全局快捷键「${label}」${text} 时抛异常：`, error);
     return false;
   }
 }
 
-function disarmBackgroundHotkey(): void {
-  try {
-    if (globalShortcut.isRegistered(BACKGROUND_HOTKEY))
-      globalShortcut.unregister(BACKGROUND_HOTKEY);
-  } catch (error) {
-    console.error(`[pi] 注销快捷键 ${BACKGROUND_HOTKEY} 时抛异常：`, error);
+/**
+ * 按当前设置重新注册两条全局快捷键（启动时一次、设置里改完一次）。
+ *
+ * 先全注销旧的再注册新的：改键位时不能留着旧的那条继续吃按键。
+ * 两条配成同一个组合时只注册前一条 —— 后一条本来也会被系统拒绝，显式跳过能让日志
+ * 说清是“配置重复”而不是“被别的程序占了”。
+ */
+function applyGlobalShortcuts(next: GlobalShortcuts): void {
+  for (const accelerator of registeredGlobalShortcuts) {
+    try {
+      globalShortcut.unregister(accelerator);
+    } catch (error) {
+      console.error(`[pi] 注销全局快捷键 ${accelerator} 时抛异常：`, error);
+    }
   }
+  registeredGlobalShortcuts.clear();
+  toggleWindowHotkeyReady = false;
+  globalShortcutKeys = {
+    toggleWindow: next.toggleWindow,
+    toggleDesktopCover: next.toggleDesktopCover,
+  };
+  toggleWindowHotkeyReady = registerGlobalShortcut(
+    next.toggleWindow,
+    toggleTrayForeground,
+    '切换托盘/前台',
+  );
+  if (next.toggleDesktopCover.trim() === next.toggleWindow.trim()) {
+    console.warn('[pi] 两条全局快捷键配成了同一个组合：只注册「切换托盘/前台」，请在设置页改一个');
+  } else {
+    registerGlobalShortcut(
+      next.toggleDesktopCover,
+      () => {
+        void toggleDesktopCover().catch((error: unknown) => {
+          console.error('[pi/desktop-cover] 快捷键切换失败：', error);
+        });
+      },
+      '背景播放页模式',
+    );
+  }
+  refreshTrayMenu();
+}
+
+/**
+ * 设置页捕获全局快捷键的那几秒：把系统热键临时摘掉（`CH.windowSuspendGlobalShortcuts`）。
+ *
+ * 不摘的话，「按一下想用的新键」很可能正好是当前那两条（Ctrl+D / Alt+Q）—— 系统级热键
+ * 在窗口之前生效，会把窗口收进托盘、或者把播放页一下铺到桌面上。恢复时按当前设置重注册。
+ */
+function suspendGlobalShortcuts(suspended: boolean): void {
+  if (!suspended) {
+    applyGlobalShortcuts(globalShortcutKeys);
+    return;
+  }
+  for (const accelerator of registeredGlobalShortcuts) {
+    try {
+      globalShortcut.unregister(accelerator);
+    } catch (error) {
+      console.error(`[pi] 捕获快捷键时注销 ${accelerator} 失败：`, error);
+    }
+  }
+  registeredGlobalShortcuts.clear();
+  toggleWindowHotkeyReady = false;
+  console.info('[pi] 设置页正在捕获全局快捷键：系统热键已临时摘掉');
+}
+
+/**
+ * 关窗到后台前的恢复路径检查（沿用旧名：`decideBackgroundAction()` 只关心“有没有一条”）。
+ *
+ * 以前这是一条只在后台期间注册的 `Ctrl+Alt+P`；现在「切换托盘/前台」是常驻快捷键，
+ * 它注册上了就等于有恢复路径。
+ */
+function armBackgroundHotkey(): boolean {
+  return toggleWindowHotkeyReady;
 }
 
 /* ------------------------------------------------------------------ *
@@ -510,13 +679,13 @@ function disarmBackgroundHotkey(): void {
  * 作为桌面保留原有的所有功能。」随后主人又补了一句关键澄清：「我要保留的是应用功能，不是桌面。」
  *
  * 挂载/摘回本身在 `desktop-cover.ts`（Win32 + PowerShell）。这里只负责**编排**：
- * 托盘菜单、退出快捷键、给渲染层推状态。页面在图标层下面、鼠标靠转发器喂进来
- * （`mouse-forward.ts`），所以右上角那颗键点得到；托盘菜单与 Ctrl+Alt+D 是兜底
+ * 托盘菜单、全局快捷键、给渲染层推状态。页面在图标层下面、鼠标靠转发器喂进来
+ * （`mouse-forward.ts`），所以右上角那颗键点得到；托盘菜单与全局快捷键是兜底
  * ——转发器挂了、或者光标失灵时，总得有条路把它收回来。
+ *
+ * 快捷键本身可配（主人本轮：设置页里改，「切换托盘/前台」与「切换背景播放页模式」），
+ * 注册逻辑统一在下面 `applyGlobalShortcuts()`。
  */
-
-/** 桌面上唤回窗口的快捷键：与「取回后台窗口」的 Ctrl+Alt+P 同一个命名风格。 */
-const DESKTOP_COVER_HOTKEY = 'CommandOrControl+Alt+D';
 
 /** 防抖：开关一次要起一个 PowerShell 子进程，连点两下别叠两次挂载。 */
 let desktopCoverBusy = false;
@@ -538,7 +707,6 @@ async function toggleDesktopCover(): Promise<{ enabled: boolean }> {
   if (desktopCoverEnabled()) {
     const win = mainWindow;
     if (win !== null && !win.isDestroyed()) await disableDesktopCover(win);
-    syncDesktopCoverHotkey(false);
     refreshTrayMenu();
     notifyDesktopCover(false);
     return { enabled: false };
@@ -553,7 +721,6 @@ async function toggleDesktopCover(): Promise<{ enabled: boolean }> {
   } finally {
     desktopCoverBusy = false;
   }
-  syncDesktopCoverHotkey(true);
   refreshTrayMenu();
   notifyDesktopCover(true);
   return { enabled: true };
@@ -572,8 +739,8 @@ function trayMenuTemplate(): Electron.MenuItemConstructorOptions[] {
     { type: 'separator' },
     {
       label: cover
-        ? `退出桌面封面（${DESKTOP_COVER_HOTKEY.replace('CommandOrControl', 'Ctrl')}）`
-        : '桌面封面：播放页设为桌面',
+        ? `退出桌面封面${hotkeySuffix(globalShortcutKeys.toggleDesktopCover)}`
+        : `桌面封面：播放页设为桌面${hotkeySuffix(globalShortcutKeys.toggleDesktopCover)}`,
       click: () => {
         void toggleDesktopCover().catch((error: unknown) => {
           console.error('[pi/desktop-cover] 托盘菜单切换失败：', error);
@@ -600,30 +767,6 @@ function refreshTrayMenu(): void {
     tray.setContextMenu(Menu.buildFromTemplate(trayMenuTemplate()));
   } catch (error) {
     console.error('[pi/tray] 重建托盘菜单失败：', error);
-  }
-}
-
-/** 桌面封面挂着时才注册退出快捷键，平时不占这个组合键。 */
-function syncDesktopCoverHotkey(enabled: boolean): void {
-  try {
-    if (enabled) {
-      if (globalShortcut.isRegistered(DESKTOP_COVER_HOTKEY)) return;
-      const ok = globalShortcut.register(DESKTOP_COVER_HOTKEY, () => {
-        void toggleDesktopCover().catch((error: unknown) => {
-          console.error('[pi/desktop-cover] 快捷键切换失败：', error);
-        });
-      });
-      console.info(
-        `[pi/desktop-cover] 退出桌面封面的快捷键 ${DESKTOP_COVER_HOTKEY}：` +
-          `${ok ? '已注册' : '注册失败（可能被别的程序占了，请用托盘菜单）'}`,
-      );
-      return;
-    }
-    if (globalShortcut.isRegistered(DESKTOP_COVER_HOTKEY)) {
-      globalShortcut.unregister(DESKTOP_COVER_HOTKEY);
-    }
-  } catch (error) {
-    console.error('[pi/desktop-cover] 同步桌面封面快捷键时抛异常：', error);
   }
 }
 
@@ -750,7 +893,7 @@ function createTrayOrNull(image: NativeImage): Tray | null {
  * 曾经这里有一条「已退到后台」的系统通知（Windows 11 会把**新出现**的托盘图标收进
  * 「隐藏的图标」抽屉，于是补一句话告诉用户"它还在放、图标在哪儿"）。
  * **已按主人要求移除**：退到后台时不再弹右下角提示。托盘图标本身仍然常驻，
- * Ctrl+Alt+P 与「再点一次快捷方式」两条兜底也都还在（见下面的 BACKGROUND_HOTKEY），
+ * 「切换托盘/前台」的全局快捷键与「再点一次快捷方式」两条兜底也都还在（见 applyGlobalShortcuts），
  * 所以"窗口藏起来叫不回来"的风险仍然被 `notifyBackgroundUnavailable()` 把着关。
  */
 
@@ -758,7 +901,7 @@ function createTrayOrNull(image: NativeImage): Tray | null {
  * 连托盘和热键都没有时，通知用户「这次没退到后台」，免得他以为关掉就完事了。
  *
  * 触发条件是 `decideBackgroundAction()` 返回 `keep-visible`（见 close 钩子）：
- * 托盘没造出来、Ctrl+Alt+P 也被别的程序占着——这时候把窗口藏起来，
+ * 托盘没造出来、「切换托盘/前台」的全局快捷键也被别的程序占着——这时候把窗口藏起来，
  * 用户就再也没有入口能把它叫回来（任务栏上也没有），所以宁可不藏。
  */
 function notifyBackgroundUnavailable(): void {
@@ -766,7 +909,7 @@ function notifyBackgroundUnavailable(): void {
   new Notification({
     title: 'π 音乐这次没有退到后台',
     body:
-      '托盘图标没能挂上，Ctrl+Alt+P 也被别的程序占用，窗口先留在屏幕上——' +
+      '托盘图标没能挂上，全局快捷键也被别的程序占用，窗口先留在屏幕上——' +
       '藏起来就没办法叫回来了。可以在设置页把「关闭时」改成直接退出。',
   }).show();
 }
@@ -891,7 +1034,7 @@ function createWindow(): void {
    *
    * 藏之前先确认**至少有一条恢复路径**（用户要求：不能让窗口藏起来就没法恢复）：
    *   ① 托盘图标（`ensureTray()`；托盘退出/显示主窗口都在它的菜单里）；
-   *   ② 全局快捷键 Ctrl+Alt+P（`armBackgroundHotkey()`，只在这段时间注册）。
+   *   ② 全局快捷键「切换托盘/前台」（`armBackgroundHotkey()` 现在就是查它注册上没有）。
    * 两条都没有（极端情况：托盘造不出来 + 热键被占）就**不藏**，窗口留在屏幕上并弹一条通知说明。
    * 判定本身是纯函数（`decideBackgroundAction`），`tray.test.ts` 里锁了四种组合。
    */
@@ -22258,27 +22401,49 @@ void app.whenReady().then(async () => {
     console.error('[pi] 服务初始化失败：', err);
   }
 
+  startListeningMeter(services);
+
   /*
    * 「退出到后台」这一档要在**同步**的窗口 `close` 事件里就能拿到（那个事件里不能 await），
    * 所以启动时把设置读进缓存；之后每次设置变更都会经 `registerIpc` 的第三个参数刷回来。
    * 读失败就按默认值「直接退出」——宁可多关一次窗，也不要出现关不掉的窗口。
    */
+  /*
+   * 全局快捷键也要在启动时就注册：窗口藏进托盘之后，渲染层收不到键盘，
+   * 「切换托盘/前台」是唯一的入口。读不到设置就退回出厂键位（Ctrl+D / Alt+Q）。
+   */
+  let shortcutSettings: GlobalShortcuts = { ...DEFAULT_SETTINGS.globalShortcuts };
   try {
-    closeAction = (await services.getSettings()).closeAction ?? 'quit';
+    const storedSettings = await services.getSettings();
+    closeAction = storedSettings.closeAction ?? 'quit';
+    shortcutSettings = {
+      toggleWindow: storedSettings.globalShortcuts.toggleWindow,
+      toggleDesktopCover: storedSettings.globalShortcuts.toggleDesktopCover,
+    };
   } catch {
     closeAction = 'quit';
   }
+  applyGlobalShortcuts(shortcutSettings);
 
   registerIpc(
     services,
     () => mainWindow,
     (next) => {
       closeAction = next.closeAction;
+      // 只有键位真的变了才重注册：设置页改音量、开关也会走这个回调。
+      if (
+        next.globalShortcuts.toggleWindow !== globalShortcutKeys.toggleWindow ||
+        next.globalShortcuts.toggleDesktopCover !== globalShortcutKeys.toggleDesktopCover
+      ) {
+        applyGlobalShortcuts(next.globalShortcuts);
+      }
     },
     // 缩略图工具栏中间那枚键的字形跟着渲染层的真实播放状态走（主人本轮第 3 条）。
     applyMediaStatus,
     // 桌面封面（本轮）：右上角那颗键走这里，主进程挂载 / 摘回后把真实状态带回去。
     toggleDesktopCover,
+    // 设置页捕获全局快捷键时临时摘掉系统热键（见 suspendGlobalShortcuts）。
+    suspendGlobalShortcuts,
   );
 
   // 自动验收模式：跑完即退出，不创建窗口。
@@ -22355,10 +22520,10 @@ app.on('before-quit', () => {
   quitting = true;
   dropTray();
   // 全局快捷键是进程级资源，退出前显式放开（没注册过也不会报错）。
-  disarmBackgroundHotkey();
   // 桌面封面的退出快捷键与可能还在跑的 PowerShell 子进程一并收掉（别留孤儿进程）。
-  syncDesktopCoverHotkey(false);
   killDesktopCoverChild();
+  // 听歌时长记账：先停表、把最后一段账落盘，再走服务层的收尾。
+  stopListeningMeter(services);
   // 退出前把去抖中的写入落盘，避免丢最后几秒的播放记录。
   void services.dispose();
 });

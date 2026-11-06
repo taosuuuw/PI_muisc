@@ -10,6 +10,7 @@ import {
   OUTPUT_SCHEMAS,
   type BackgroundCommitRequest,
   type BackgroundPickResult,
+  type ListeningStats,
   type BackgroundReadResult,
   type CacheClearRequest,
   type CommentLikeRequest,
@@ -146,6 +147,7 @@ export function registerIpc(
   onSettingsPatched?: (next: Settings) => void,
   onMediaState?: (status: MediaStateReport['status']) => void,
   onToggleDesktopCover?: () => Promise<{ enabled: boolean }>,
+  onSuspendGlobalShortcuts?: (suspended: boolean) => void,
 ): void {
   /** 需要联网的通道统一先等内嵌服务就绪，失败时给一句人能看懂的话。 */
   const requireNcm = async (): Promise<void> => {
@@ -544,6 +546,14 @@ export function registerIpc(
   register<void, { enabled: boolean }>(CH.windowToggleDesktopCover, async () => {
     if (!onToggleDesktopCover) throw new Error('桌面封面没有接上主进程（registerIpc 少了回调）');
     return onToggleDesktopCover();
+  });
+
+  // 听歌时长热点图（主人本轮）：主进程按天记账，这里只给快照。
+  register<void, ListeningStats>(CH.listeningStats, async () => services.listening.snapshot());
+
+  // 设置页捕获全局快捷键的那几秒：先把系统热键摘掉，免得按到 Ctrl+D / Alt+Q 直接触发旧动作。
+  register<{ suspended: boolean }, void>(CH.windowSuspendGlobalShortcuts, (payload) => {
+    onSuspendGlobalShortcuts?.(payload.suspended === true);
   });
 
   /* ---------------- 任务栏缩略图工具栏（主人本轮第 3 条） ---------------- */

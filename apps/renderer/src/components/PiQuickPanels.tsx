@@ -5,6 +5,7 @@ import type { LyricTheme, Quality, ThemeMode } from '@pi/shared';
 import { LYRIC_SOURCE_INFO } from '@pi/ipc';
 import { AccentPicker } from './AccentPicker';
 import { Icon } from './Icons';
+import { ListeningHeatmap } from './ListeningHeatmap';
 import type { IconName } from './Icons';
 import { LyricSourcePicker } from './LyricSourcePicker';
 import type { AccentMode } from '../lib/accent';
@@ -774,6 +775,8 @@ export function PiQuickSettingsCard({
                 {loggedIn ? '切换账号' : '去登录'}
               </button>
             </div>
+            {/* 主人本轮：账号行下面的听歌时长热点图（数据由主进程按天记账）。 */}
+            <ListeningHeatmap enabled={tab === 'account'} />
           </section>
         </div>
       ) : (

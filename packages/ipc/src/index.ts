@@ -399,6 +399,35 @@ export const BackgroundPickResultSchema = z.object({
 });
 export type BackgroundPickResult = z.infer<typeof BackgroundPickResultSchema>;
 
+/* ------------------------------------------------------------------ *
+ * 听歌时长热点图（主人本轮）
+ * ------------------------------------------------------------------ */
+
+/**
+ * 一天的听歌时长。
+ *
+ * 数据是**本地记的**：网易云内嵌 API 只有「累计总时长 / 年度足迹」这种汇总，
+ * 没有按天的序列，画不出热点图（详见 apps/desktop/src/main/listening-stats-pure.ts 的说明）。
+ */
+export const ListeningDaySchema = z.object({
+  /** 本地日期（`YYYY-MM-DD`）。 */
+  date: z.string(),
+  /** 当天听了多少秒（可能带小数，渲染层只取整显示）。 */
+  seconds: z.number(),
+});
+
+/** 最近 N 周（默认 26）的窗口：按天补齐、带窗口内总计与单日峰值。 */
+export const ListeningStatsSchema = z.object({
+  days: z.array(ListeningDaySchema),
+  totalSeconds: z.number(),
+  maxSeconds: z.number(),
+  firstDate: z.string(),
+  weeks: z.number(),
+});
+
+export type ListeningDay = z.infer<typeof ListeningDaySchema>;
+export type ListeningStats = z.infer<typeof ListeningStatsSchema>;
+
 export const BackgroundCommitRequestSchema = z.object({
   name: z.string().min(1).max(200),
   ext: z.string().min(1).max(8),
@@ -917,6 +946,11 @@ export const SettingsSchema = z.object({
   songTransition: z.enum(['off', 'crossfade', 'automix']),
   /** 降低性能开销：装饰层不渲染、canvas 按 1x 渲染、合成层削减。 */
   lowPerformanceMode: z.boolean(),
+  /** 全局快捷键（本轮）：Electron 加速键字符串，主进程据此注册 globalShortcut。 */
+  globalShortcuts: z.object({
+    toggleWindow: z.string().max(64),
+    toggleDesktopCover: z.string().max(64),
+  }),
 });
 
 export const SettingsPatchSchema = SettingsSchema.partial();
@@ -1142,6 +1176,15 @@ export const CH = {
   /** 桌面封面（本轮）：把播放页挂到桌面壁纸层 / 摘回普通窗口。 */
   windowToggleDesktopCover: 'window:toggle-desktop-cover',
   /**
+   * 设置页正在捕获全局快捷键时，临时把系统热键摘掉。
+   *
+   * 否则「按一下想用的新键」很可能正好按到当前那两条（Ctrl+D / Alt+Q）：系统级热键
+   * 在窗口之前就生效，会把窗口收进托盘、或者把播放页一下铺到桌面上。
+   */
+  windowSuspendGlobalShortcuts: 'window:suspend-global-shortcuts',
+  /** 听歌时长热点图：主进程按天记账，渲染层取快照。 */
+  listeningStats: 'stats:listening',
+  /**
    * 任务栏缩略图工具栏（主人本轮第 3 条）：渲染层把播放状态报给主进程。
    *
    * 方向是**渲染层 → 主进程**（所以走 CH 而不是 EVT）：play/pause 那个字形必须由
@@ -1343,6 +1386,10 @@ export interface RouteMap {
   [CH.windowClose]: { input: void; output: void };
   /** 桌面封面开关：主进程真把窗口挂上去 / 摘下来了才返回 `enabled`。 */
   [CH.windowToggleDesktopCover]: { input: void; output: { enabled: boolean } };
+  /** 挂起 / 恢复两条全局快捷键（设置页捕获键位的那几秒用）。 */
+  [CH.windowSuspendGlobalShortcuts]: { input: { suspended: boolean }; output: void };
+  /** 听歌时长：最近 26 周、按天补齐的快照。 */
+  [CH.listeningStats]: { input: void; output: ListeningStats };
   /** 渲染层 → 主进程：播放状态变了（只影响缩略图工具栏中间那枚键的字形与是否置灰）。 */
   [CH.mediaState]: { input: z.input<typeof MediaStateReportSchema>; output: void };
   /** 打开系统文件对话框挑一张背景图；成功时把字节一并用 data: 地址带回渲染层。 */
@@ -1401,6 +1448,7 @@ export const INPUT_SCHEMAS: Record<string, z.ZodType> = {
   [CH.sourcesImportPlugin]: LxPluginImportRequestSchema,
   [CH.sourcesTogglePlugin]: LxPluginToggleRequestSchema,
   [CH.sourcesRemovePlugin]: LxPluginRemoveRequestSchema,
+  [CH.windowSuspendGlobalShortcuts]: z.object({ suspended: z.boolean() }),
 };
 
 /** 出参校验器，用于开发期契约测试。 */

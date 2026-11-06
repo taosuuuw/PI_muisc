@@ -9,9 +9,11 @@ import { useQueryClient, useQuery } from '@tanstack/react-query';
 import { MODE_LABEL, PLAYLIST_MODES } from '@pi/player-core';
 import {
   DEFAULT_LYRIC_TUNING,
+  DEFAULT_SETTINGS,
   QUALITY_LABEL,
   type LyricFpsCap,
   type LyricTheme,
+  type GlobalShortcuts,
   type LyricTuning,
   type PlayerBackground,
   type Quality,
@@ -27,6 +29,7 @@ import { LyricSourcePicker } from '../components/LyricSourcePicker';
 import { DataStorageSection } from '../components/DataStorageSection';
 import { CH, errorMessage, invoke } from '../bridge';
 import { SHORTCUT_DEFINITIONS, findConflict, formatBinding, shortcutLabel } from '../lib/shortcuts';
+import { acceleratorFromKeyEvent, acceleratorLabel } from '../lib/global-shortcuts';
 import {
   playerBackgroundStyle,
   useImportPlugin,
@@ -801,7 +804,6 @@ function PlayerBackgroundSection(): ReactNode {
           </p>
         )}
       </div>
-
     </section>
   );
 }
@@ -1078,7 +1080,9 @@ function UiTab(): ReactNode {
             >
               降低性能开销
             </span>
-            <span className="pi-setting__hint">关掉氛围特效与毛玻璃，省显存；画布改动重启后生效</span>
+            <span className="pi-setting__hint">
+              关掉氛围特效与毛玻璃，省显存；画布改动重启后生效
+            </span>
           </span>
           <Segmented
             ariaLabel="降低性能开销"
@@ -1209,6 +1213,9 @@ function UiTab(): ReactNode {
 
       <ShortcutSettingsCard />
 
+      {/* 主人本轮：两条系统级快捷键（窗口藏进托盘 / 播放页铺在桌面上时也要生效）。 */}
+      <GlobalShortcutSettingsCard />
+
       {/* 主人本轮第 1 条：从本地文件夹导入一张图当播放页背景（带裁切）。 */}
       <PlayerBackgroundSection />
 
@@ -1249,6 +1256,159 @@ function GuideSettingsCard(): ReactNode {
 /* ------------------------------------------------------------------ *
  * 快捷键（用户 m00001 第 5 条）
  * ------------------------------------------------------------------ */
+
+/**
+ * 两条**全局**快捷键（主人本轮：「在详情设置页加入切换托盘/前台 和 切换背景播放页模式的
+ * 快捷键设置，分别是 Ctrl+D 和 Alt+Q」）。
+ *
+ * 与上面九条的区别：它们不是窗口内监听，而是主进程 `globalShortcut` 注册的系统热键 ——
+ * 窗口藏进托盘、播放页铺在桌面上时，渲染层根本收不到键盘，只有系统级热键能把应用叫回来。
+ * 所以值存在 `Settings.globalShortcuts` 里（主进程读得到），不走 localStorage。
+ *
+ * 捕获：点右侧键位 → 记下 `globalCapturing`（`ShortcutLayer` 据此让路，不让九条绑定先吃掉），
+ * 下一个带 Ctrl / Alt / Win 的键就是新键位；Esc 取消。
+ */
+function GlobalShortcutSettingsCard(): ReactNode {
+  const settings = useSettings();
+  const patch = usePatchSettings();
+  const setGlobalCapturing = useShortcuts((state) => state.setGlobalCapturing);
+  const [capturing, setCapturing] = useState<keyof GlobalShortcuts | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const value = settings.data?.globalShortcuts ?? DEFAULT_SETTINGS.globalShortcuts;
+
+  useEffect(() => {
+    if (capturing === null) return;
+    setGlobalCapturing(true);
+    /*
+     * 先把系统热键临时摘掉：否则「按一下想用的新键」很容易正好是当前那两条
+     * （Ctrl+D 会把窗口收进托盘、Alt+Q 会把播放页铺到桌面上），在捕获途中触发旧动作。
+     * 退出捕获时按当前设置重新注册（主进程那边会读最新键位）。
+     */
+    void invoke(CH.windowSuspendGlobalShortcuts, { suspended: true }).catch((error: unknown) => {
+      console.warn('[pi/settings] 临时摘掉全局快捷键失败：', error);
+    });
+    const onKeyDown = (event: KeyboardEvent): void => {
+      // 捕获态的按键既不能触发九条绑定，也不能触发浏览器的 Ctrl+D 书签 / 地址栏。
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      if (event.key === 'Escape') {
+        setCapturing(null);
+        setNotice(null);
+        return;
+      }
+      const accelerator = acceleratorFromKeyEvent(event);
+      if (accelerator === null) {
+        // 纯修饰键：继续等；只有 Shift：说清楚为什么不收。
+        if (!event.ctrlKey && !event.altKey && !event.metaKey) {
+          setNotice('全局快捷键至少要带 Ctrl / Alt / Win 之一');
+        }
+        return;
+      }
+      const other = capturing === 'toggleWindow' ? value.toggleDesktopCover : value.toggleWindow;
+      if (accelerator.toLowerCase() === other.trim().toLowerCase()) {
+        setNotice('两条全局快捷键不能是同一个组合');
+        return;
+      }
+      setNotice(null);
+      setCapturing(null);
+      patch.mutate({ globalShortcuts: { ...value, [capturing]: accelerator } });
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      setGlobalCapturing(false);
+      void invoke(CH.windowSuspendGlobalShortcuts, { suspended: false }).catch((error: unknown) => {
+        console.warn('[pi/settings] 恢复全局快捷键失败：', error);
+      });
+    };
+  }, [capturing, value, patch, setGlobalCapturing]);
+
+  const rows: ReadonlyArray<{
+    key: keyof GlobalShortcuts;
+    label: string;
+    hint: string;
+  }> = [
+    {
+      key: 'toggleWindow',
+      label: '切换托盘 / 前台',
+      hint: '窗口看得见时收进托盘，再按一次拿回前台；窗口藏在后台或铺在桌面上时也生效。',
+    },
+    {
+      key: 'toggleDesktopCover',
+      label: '切换背景播放页模式',
+      hint: '把歌曲播放页铺成桌面（桌面封面），再按一次收回来。',
+    },
+  ];
+
+  return (
+    <section className="pi-card pi-scut" data-global-shortcut-card="true">
+      <div className="pi-sectionhead">
+        <span className="pi-setting__title">全局快捷键</span>
+        <button
+          type="button"
+          className="pi-btn pi-btn--ghost"
+          data-global-shortcut-reset="all"
+          title="把两条全局快捷键还原成出厂设置（Ctrl+D / Alt+Q）。"
+          disabled={patch.isPending}
+          onClick={() => {
+            setNotice(null);
+            patch.mutate({ globalShortcuts: { ...DEFAULT_SETTINGS.globalShortcuts } });
+          }}
+        >
+          <Icon name="refresh" size={13} /> 恢复默认
+        </button>
+      </div>
+
+      <p className="pi-scut__note">
+        点右侧键位就能改：按下想用的新键立即生效，按 Esc 取消。必须带 Ctrl / Alt / Win 之一；
+        窗口藏进托盘、或播放页铺在桌面上时，这两条也能用。
+      </p>
+
+      {rows.map((row) => {
+        const active = capturing === row.key;
+        const accelerator = value[row.key];
+        return (
+          <div
+            className="pi-scut__row"
+            key={row.key}
+            data-global-shortcut-row={row.key}
+            data-global-shortcut-capturing={active ? 'true' : 'false'}
+          >
+            <span className="pi-scut__meta">
+              <span className="pi-setting__title">{row.label}</span>
+              <span className="pi-setting__hint">{row.hint}</span>
+            </span>
+            <button
+              type="button"
+              className="pi-scut__key"
+              data-global-shortcut-key={row.key}
+              data-global-shortcut-binding={accelerator}
+              aria-label={`修改「${row.label}」的全局快捷键，当前是 ${acceleratorLabel(accelerator)}`}
+              onClick={() => {
+                setNotice(null);
+                setCapturing(active ? null : row.key);
+              }}
+            >
+              {active ? '按下新键…' : acceleratorLabel(accelerator)}
+            </button>
+          </div>
+        );
+      })}
+
+      {notice === null ? null : (
+        <p
+          className="pi-setting__hint"
+          data-global-shortcut-notice="true"
+          style={{ color: '#e5484d' }}
+        >
+          {notice}
+        </p>
+      )}
+    </section>
+  );
+}
 
 /**
  * 九条快捷键逐条改绑。
@@ -2136,9 +2296,7 @@ function LyricTab(): ReactNode {
             aria-label="整体后处理滤镜"
             checked={tuning.sonnetPostProcessEnabled}
             disabled={patch.isPending}
-            onChange={(event) =>
-              writeTuning({ sonnetPostProcessEnabled: event.target.checked })
-            }
+            onChange={(event) => writeTuning({ sonnetPostProcessEnabled: event.target.checked })}
           />
         </div>
 
@@ -2324,9 +2482,7 @@ function LyricTab(): ReactNode {
             aria-label="整体后处理滤镜"
             checked={tuning.temperaPostProcessEnabled}
             disabled={patch.isPending}
-            onChange={(event) =>
-              writeTuning({ temperaPostProcessEnabled: event.target.checked })
-            }
+            onChange={(event) => writeTuning({ temperaPostProcessEnabled: event.target.checked })}
           />
         </div>
 

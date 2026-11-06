@@ -186,7 +186,7 @@ export function WindowControls(): ReactNode {
   const hideTimer = useRef<number | null>(null);
 
   /*
-   * 桌面封面（本轮）：状态由**主进程**说了算 —— 托盘菜单与 Ctrl+Alt+D 也能切换它，
+   * 桌面封面（本轮）：状态由**主进程**说了算 —— 托盘菜单与全局快捷键也能切换它，
    * 所以这里订阅推送、不做乐观翻转。`busy` 只挡连点：挂载要起一个 PowerShell 子进程，
    * 连续两次点击会叠出两次挂载。
    */
@@ -411,13 +411,13 @@ export function WindowControls(): ReactNode {
         onPointerLeave={scheduleHide}
       >
         {/* 桌面封面（本轮）：换到「播放页铺满桌面」的那颗开关，放在窗口三键的左边。
-            壁纸层里点不到窗口，所以挂着时这颗键只是个状态指示 —— 退出走托盘 / Ctrl+Alt+D。 */}
+            壁纸层里点不到窗口，所以挂着时这颗键只是个状态指示 —— 退出走托盘 / 全局快捷键。 */}
         <button
           type="button"
           className="pi-windowcontrols__btn pi-windowcontrols__btn--cover"
           data-window-btn="desktop-cover"
           data-cover-on={desktopCover ? 'true' : 'false'}
-          title={desktopCover ? '退出桌面封面（Ctrl+Alt+D）' : '设为桌面封面：把播放页铺到桌面上'}
+          title={desktopCover ? '退出桌面封面' : '设为桌面封面：把播放页铺到桌面上'}
           aria-label={desktopCover ? '退出桌面封面' : '设为桌面封面'}
           aria-pressed={desktopCover}
           aria-busy={desktopCoverBusy}

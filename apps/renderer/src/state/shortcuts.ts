@@ -60,6 +60,14 @@ export interface ShortcutsState {
   readonly bindings: Record<ShortcutAction, KeyBinding>;
   /** 正在等用户「按下新键」的动作；null = 不在捕获态。 */
   readonly capturing: ShortcutAction | null;
+  /**
+   * 设置页正在捕获一条**全局**快捷键（切换托盘/前台、背景播放页模式）时的标记。
+   *
+   * 那两条不属于窗口内的九条绑定（它们存在 Settings 里、由主进程注册），但捕获时必须
+   * 让 `ShortcutLayer` 让路，否则按键盘会被九条绑定先吃掉（比如按空格会顺手放 / 暂停）。
+   */
+  readonly globalCapturing: boolean;
+  readonly setGlobalCapturing: (active: boolean) => void;
   readonly setBinding: (action: ShortcutAction, binding: KeyBinding) => void;
   readonly beginCapture: (action: ShortcutAction) => void;
   readonly cancelCapture: () => void;
@@ -69,6 +77,7 @@ export interface ShortcutsState {
 export const useShortcuts = create<ShortcutsState>((set, get) => ({
   bindings: readStoredBindings(),
   capturing: null,
+  globalCapturing: false,
 
   setBinding: (action, binding) => {
     const bindings = { ...get().bindings };
@@ -79,6 +88,7 @@ export const useShortcuts = create<ShortcutsState>((set, get) => ({
 
   beginCapture: (action) => set({ capturing: action }),
   cancelCapture: () => set({ capturing: null }),
+  setGlobalCapturing: (active) => set({ globalCapturing: active }),
 
   resetBindings: () => {
     const bindings: Record<ShortcutAction, KeyBinding> = { ...DEFAULT_BINDINGS };

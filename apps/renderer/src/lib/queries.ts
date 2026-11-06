@@ -215,6 +215,21 @@ export function useSettings() {
 }
 
 /**
+ * 听歌时长热点图（主人本轮）：「快捷设置 → 账号」里那块方格阵的数据。
+ *
+ * 数据是主进程按天记的（见 `apps/desktop/src/main/listening-stats.ts`），
+ * 每 30 秒结一次账，所以这里 60 秒内不重复问；打开账号分页时才会启用。
+ */
+export function useListeningStats(enabled: boolean) {
+  return useQuery({
+    queryKey: ['listening-stats'],
+    queryFn: () => invoke(CH.listeningStats),
+    enabled,
+    staleTime: 60_000,
+  });
+}
+
+/**
  * 播放页自定义背景（主人本轮第 1 条）。
  *
  * 设置里存的是**文件名**（`playerBackground.id`），图本身的字节在主进程那边
@@ -385,9 +400,11 @@ export function useComments(songId: number | null | undefined, limit = 20) {
   const ready = typeof songId === 'number' && songId > 0;
   return useInfiniteQuery({
     queryKey: ['comments', songId, limit],
-    queryFn: ({ pageParam }) => invoke(CH.ncmComments, { songId: songId as number, offset: pageParam, limit }),
+    queryFn: ({ pageParam }) =>
+      invoke(CH.ncmComments, { songId: songId as number, offset: pageParam, limit }),
     initialPageParam: 0,
-    getNextPageParam: (lastPage, allPages) => (lastPage.hasMore ? allPages.length * limit : undefined),
+    getNextPageParam: (lastPage, allPages) =>
+      lastPage.hasMore ? allPages.length * limit : undefined,
     enabled: ready,
   });
 }
@@ -455,12 +472,8 @@ export function usePostComment() {
 export function useLikeComment() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (args: {
-      songId: number;
-      commentId: number;
-      like: boolean;
-      likedCount?: number;
-    }) => invoke(CH.ncmCommentLike, args),
+    mutationFn: (args: { songId: number; commentId: number; like: boolean; likedCount?: number }) =>
+      invoke(CH.ncmCommentLike, args),
     onMutate: (args) => {
       /*
        * ⚠ **必须用前缀过滤（`{ queryKey: ['comments', songId] }`），不能用精确 key**。
@@ -586,12 +599,8 @@ export function useLyricImports() {
 export function useImportLyric() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (args: {
-      songId: number;
-      fileName: string;
-      content: string;
-      base64?: boolean;
-    }) => invoke(CH.lyricsImport, { base64: false, ...args }),
+    mutationFn: (args: { songId: number; fileName: string; content: string; base64?: boolean }) =>
+      invoke(CH.lyricsImport, { base64: false, ...args }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['lyric-imports'] });
       void queryClient.invalidateQueries({ queryKey: ['lyric'] });
@@ -634,7 +643,6 @@ export function useClearCache() {
     },
   });
 }
-
 
 /* ------------------------------------------------------------------ *
  * M5：下载与本地库（渲染层这一半）
@@ -738,4 +746,3 @@ export function useLocalLibrary() {
     queryFn: () => invoke(CH.libraryList),
   });
 }
-
