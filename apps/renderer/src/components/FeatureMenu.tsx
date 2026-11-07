@@ -8,7 +8,7 @@
  * - 槽位由网格分配（`styles/feature-menu.css`），卡片 100% 填满自己的槽 ——
  *   张数一变，槽位跟着变，卡片自然变大变小，正好把菜单页填满；
  * - 拖动＝**换位**：拖起一张卡跟着指针走，松手时按指针落在哪个槽，把那张卡挪过去；
- * - 面板右上角那颗「＋」是增删入口：点开一列功能目录，逐项添加 / 移除，最多 4 个。
+ * - 面板右上角那颗「＋」是增删入口：点开一列功能目录，逐项添加 / 移除，最多 6 个。
  *
  * 状态都在 `state/feature-menu.ts`（localStorage 只存顺序）；真正的动作（搜索、换背景、
  * 改设置）走的还是既有的 store 与 `settings:patch`，这里不新造能力。
@@ -53,28 +53,35 @@ const ROW_ARRIVE_MS = 620;
  * 每张卡上那行「当前值」。
  *
  * 都是已经存在的设置项，没有新造字段：
- * - 背景样式 = `coverPosterBackground`（false 莫奈 / true 漫游，见设置页 COVER_BACKGROUND_OPTIONS）；
- * - 明暗 = `theme`；
  * - 雨窗 = `rainWindow`（默认开，所以判 `!== false`）；
- * - 排版 = renderer 的 `uiStyle`。
+ * - 退出方式 = `closeAction`（'quit' 直接退出 / 'background' 切到后台）；
+ * - 开场动画 = `startupIntro`；
+ * - 降低性能开销 = `lowPerformanceMode`；
+ * - 封面背景 = `coverPosterBackground`（false 莫奈 / true 漫游）。
  */
 function featureValue(
   id: FeatureId,
-  context: { dark: boolean; poster: boolean; rainOn: boolean; avant: boolean },
+  context: {
+    rainOn: boolean;
+    closeToBackground: boolean;
+    introOn: boolean;
+    lowPerfOn: boolean;
+    poster: boolean;
+  },
 ): string {
   switch (id) {
     case 'search':
       return '找歌 / 歌手 / 歌单';
-    case 'background':
-      return context.poster ? '漫游' : '莫奈';
-    case 'theme':
-      return context.dark ? '深色' : '浅色';
-    case 'uiStyle':
-      return context.avant ? '先锋' : '平凡';
     case 'rain':
       return context.rainOn ? '开' : '关';
-    case 'settings':
-      return '音质 · 歌词 · 账号';
+    case 'close':
+      return context.closeToBackground ? '切到后台' : '直接退出';
+    case 'intro':
+      return context.introOn ? '开' : '关';
+    case 'performance':
+      return context.lowPerfOn ? '已降低' : '全效';
+    case 'background':
+      return context.poster ? '漫游' : '莫奈';
     default:
       return '';
   }
@@ -92,10 +99,7 @@ export function FeatureMenu(): ReactNode {
 
   const settings = useSettings();
   const patch = usePatchSettings();
-  const uiStyle = useUi((state) => state.uiStyle);
-  const toggleUiStyle = useUi((state) => state.toggleUiStyle);
   const openSearch = useUi((state) => state.openSearch);
-  const openSettings = useUi((state) => state.openSettings);
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const pickerRef = useRef(pickerOpen);
@@ -217,11 +221,12 @@ export function FeatureMenu(): ReactNode {
   /** Esc 的 effect 注册得比 `requestClose` 早（它在 open 判断之后才定义），用 ref 兜过去。 */
   const requestCloseRef = useRef<(after?: () => void) => void>(() => {});
 
-  const dark = settings.data?.theme === 'dark';
   const poster = settings.data?.coverPosterBackground === true;
   const rainOn = settings.data?.rainWindow !== false;
-  const avant = uiStyle === 'avant';
-  const context = { dark, poster, rainOn, avant };
+  const closeToBackground = settings.data?.closeAction === 'background';
+  const introOn = settings.data?.startupIntro !== false;
+  const lowPerfOn = settings.data?.lowPerformanceMode === true;
+  const context = { rainOn, closeToBackground, introOn, lowPerfOn, poster };
   /*
    * 目录里只列**还没进菜单**的功能（主人本轮：已经加进左边的就不用在右边再显示了）。
    * 顺序按目录定义来，所以从菜单拖回来的那项会回到它的原位。
@@ -413,20 +418,20 @@ export function FeatureMenu(): ReactNode {
       case 'search':
         requestClose(openSearch);
         return;
-      case 'settings':
-        requestClose(openSettings);
-        return;
-      case 'background':
-        patch.mutate({ coverPosterBackground: !poster });
-        return;
-      case 'theme':
-        patch.mutate({ theme: dark ? 'light' : 'dark' });
-        return;
       case 'rain':
         patch.mutate({ rainWindow: !rainOn });
         return;
-      case 'uiStyle':
-        toggleUiStyle();
+      case 'close':
+        patch.mutate({ closeAction: closeToBackground ? 'quit' : 'background' });
+        return;
+      case 'intro':
+        patch.mutate({ startupIntro: !introOn });
+        return;
+      case 'performance':
+        patch.mutate({ lowPerformanceMode: !lowPerfOn });
+        return;
+      case 'background':
+        patch.mutate({ coverPosterBackground: !poster });
         return;
       default:
         return;
@@ -705,24 +710,62 @@ export function FeatureMenu(): ReactNode {
     });
     return shifts;
   };
-  /** 拖进来的卡插到第几位。
+  /**
+   * 拖进来的卡插到第几位（按阅读顺序：先看落在第几行，再看落在这一行的哪一格）。
    *
    * 用**拖动开始时量好的槽位矩形**（`rowSlotsRef`），不用实时矩形：
    * 预览会把卡片搬走，按实时矩形算的话插槽会跟着卡片一起跑、来回抖。
-   * 判定也很朴素——数「中心点在指针上方」的卡有几张，就插到第几位（最多 4 张，必然是竖排）。
+   *
+   * 5~6 张时是 2 行 3 列，只按 Y 数「中心点在指针上方」会永远插到末尾，
+   * 所以要先按行分组、行内再按 X 判前后。
    */
-  const insertIndexAt = (clientY: number): number => {
+  const insertIndexAt = (clientX: number, clientY: number): number => {
     const rects =
       rowSlotsRef.current.length > 0
         ? rowSlotsRef.current
         : features
             .map((id) => cardsRef.current.get(id)?.getBoundingClientRect() ?? null)
             .filter((rect): rect is DOMRect => rect !== null);
-    let index = 0;
-    for (const rect of rects) {
-      if (clientY > rect.top + rect.height / 2) index += 1;
+    if (rects.length === 0) return 0;
+
+    // 按「上沿接近」把槽位切成行（同一行的 top 差不超过一半高度）。
+    const rows: { indices: number[]; top: number; bottom: number }[] = [];
+    rects.forEach((rect, index) => {
+      const row = rows.find((item) => Math.abs(item.top - rect.top) <= rect.height / 2);
+      if (row === undefined) {
+        rows.push({ indices: [index], top: rect.top, bottom: rect.bottom });
+      } else {
+        row.indices.push(index);
+        row.bottom = Math.max(row.bottom, rect.bottom);
+      }
+    });
+
+    const hit = rows.find((row) => clientY >= row.top && clientY <= row.bottom);
+    const row =
+      hit ??
+      rows.reduce((best, item) =>
+        Math.abs((item.top + item.bottom) / 2 - clientY) <
+        Math.abs((best.top + best.bottom) / 2 - clientY)
+          ? item
+          : best,
+      );
+    const start = row.indices[0] ?? rects.length;
+
+    // 竖排（每行只有一格）：按上下半区判「插在它前面还是后面」，和以前的手感一致。
+    if (row.indices.length === 1) {
+      const rect = rects[row.indices[0] ?? 0];
+      const middle = rect === undefined ? row.top : rect.top + rect.height / 2;
+      return clientY > middle ? start + 1 : start;
     }
-    return index;
+    // 指针整行上方 / 下方：直接贴到这一行的头 / 尾。
+    if (clientY < row.top) return start;
+    if (clientY > row.bottom) return start + row.indices.length;
+    // 行内按 X：指针落在某一格中线左边，就插到这一格前面。
+    const column = row.indices.findIndex((index) => {
+      const rect = rects[index];
+      return rect !== undefined && clientX < rect.left + rect.width / 2;
+    });
+    return start + (column < 0 ? row.indices.length : column);
   };
   const onRowPointerDown = (event: ReactPointerEvent<HTMLElement>, id: FeatureId): void => {
     if (event.button !== 0) return;
@@ -779,7 +822,7 @@ export function FeatureMenu(): ReactNode {
         setCatalogMove(null);
         setCatalogShifts(new Map());
       }
-      const index = insertIndexAt(event.clientY);
+      const index = insertIndexAt(event.clientX, event.clientY);
       if (insertPreview === null || insertPreview.id !== id || insertPreview.index !== index) {
         previewRectsRef.current = snapshotCardRects();
         setInsertPreview({ id, index });
@@ -833,7 +876,7 @@ export function FeatureMenu(): ReactNode {
     }
     if (willAdd) {
       setCatalogShifts(new Map());
-      addFeature(id, previewIndex ?? insertIndexAt(event.clientY));
+      addFeature(id, previewIndex ?? insertIndexAt(event.clientX, event.clientY));
       return;
     }
     // 没落在菜单上：就在目录里换位（第 drag.index 项挪到第 moveTarget 位）。
@@ -899,9 +942,11 @@ export function FeatureMenu(): ReactNode {
               className="pi-fmenu__close"
               data-fmenu-dismiss="true"
               aria-label="收起"
+              title="收起菜单"
               onClick={() => requestClose()}
             >
-              <Icon name="close" size={15} />
+              {/* 下划打开的面板，收起用「向下箭头」，不再和左上那颗「＋」撞脸。 */}
+              <Icon name="chevronDown" size={15} />
             </button>
           </header>
 
@@ -909,10 +954,10 @@ export function FeatureMenu(): ReactNode {
             {features.length === 0 && insertPreview === null ? (
               <p className="pi-fmenu__empty" data-fmenu-empty="true">
                 {pickerOpen ? (
-                  '把右边的功能卡拖进来，或者点一下它（最多 4 个）。'
+                  '把右边的功能卡拖进来，或者点一下它（最多 6 个）。'
                 ) : (
                   <>
-                    菜单是空的。点右上角 <Icon name="plus" size={12} /> 挑几样功能放进来（最多 4
+                    菜单是空的。点右上角 <Icon name="plus" size={12} /> 挑几样功能放进来（最多 6
                     个）。
                   </>
                 )}
@@ -1034,6 +1079,11 @@ export function FeatureMenu(): ReactNode {
               </span>
             </header>
             <div className="pi-fmenu__catalog-list">
+              {available.length === 0 ? (
+                <p className="pi-fmenu__catalog-empty" data-fmenu-catalog-empty="true">
+                  六项功能都在菜单里了。把左边某张卡拖过来，就能把它放回这里。
+                </p>
+              ) : null}
               {available.map((definition, index) => {
                 const full = features.length >= FEATURE_MENU_MAX;
                 const offset =
@@ -1070,7 +1120,7 @@ export function FeatureMenu(): ReactNode {
                     style={rowStyle}
                     role="button"
                     tabIndex={0}
-                    title={full ? '已经放满 4 个功能了，先移除一个' : definition.hint}
+                    title={full ? '已经放满 6 个功能了，先移除一个' : definition.hint}
                     aria-label={`${definition.label}：${full ? '已放满 4 个' : '点一下加入菜单'}`}
                     onPointerDown={(event) => onRowPointerDown(event, definition.id)}
                     onPointerMove={(event) => onRowPointerMove(event, definition.id)}

@@ -1101,7 +1101,7 @@ function QuickDock(): ReactNode {
         return;
       case 'down':
         // 主人本轮：下滑不再直接开搜索，而是打开「功能菜单」（`components/FeatureMenu.tsx`）——
-        // 里面放哪些功能由用户自己增删（搜索是其中一项，最多 4 个）。
+        // 里面放哪些功能由用户自己增删（搜索是其中一项，最多 6 个）。
         dismissNow();
         useFeatureMenu.getState().openMenu();
         return;

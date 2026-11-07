@@ -1213,9 +1213,6 @@ function UiTab(): ReactNode {
 
       <ShortcutSettingsCard />
 
-      {/* 主人本轮：两条系统级快捷键（窗口藏进托盘 / 播放页铺在桌面上时也要生效）。 */}
-      <GlobalShortcutSettingsCard />
-
       {/* 主人本轮第 1 条：从本地文件夹导入一张图当播放页背景（带裁切）。 */}
       <PlayerBackgroundSection />
 
@@ -1261,14 +1258,17 @@ function GuideSettingsCard(): ReactNode {
  * 两条**全局**快捷键（主人本轮：「在详情设置页加入切换托盘/前台 和 切换背景播放页模式的
  * 快捷键设置，分别是 Ctrl+D 和 Alt+Q」）。
  *
- * 与上面九条的区别：它们不是窗口内监听，而是主进程 `globalShortcut` 注册的系统热键 ——
+ * 与九条窗口内绑定的区别：它们是主进程 `globalShortcut` 注册的系统热键 ——
  * 窗口藏进托盘、播放页铺在桌面上时，渲染层根本收不到键盘，只有系统级热键能把应用叫回来。
  * 所以值存在 `Settings.globalShortcuts` 里（主进程读得到），不走 localStorage。
+ *
+ * 主人最新一条：把这两行**并进上面的「快捷键」一栏**，原来的「全局快捷键」标题、说明和
+ * 恢复默认按钮都删掉 —— 所以这里只返回行本身，不再有自己的 section。
  *
  * 捕获：点右侧键位 → 记下 `globalCapturing`（`ShortcutLayer` 据此让路，不让九条绑定先吃掉），
  * 下一个带 Ctrl / Alt / Win 的键就是新键位；Esc 取消。
  */
-function GlobalShortcutSettingsCard(): ReactNode {
+function GlobalShortcutRows(): ReactNode {
   const settings = useSettings();
   const patch = usePatchSettings();
   const setGlobalCapturing = useShortcuts((state) => state.setGlobalCapturing);
@@ -1343,29 +1343,7 @@ function GlobalShortcutSettingsCard(): ReactNode {
   ];
 
   return (
-    <section className="pi-card pi-scut" data-global-shortcut-card="true">
-      <div className="pi-sectionhead">
-        <span className="pi-setting__title">全局快捷键</span>
-        <button
-          type="button"
-          className="pi-btn pi-btn--ghost"
-          data-global-shortcut-reset="all"
-          title="把两条全局快捷键还原成出厂设置（Ctrl+D / Alt+Q）。"
-          disabled={patch.isPending}
-          onClick={() => {
-            setNotice(null);
-            patch.mutate({ globalShortcuts: { ...DEFAULT_SETTINGS.globalShortcuts } });
-          }}
-        >
-          <Icon name="refresh" size={13} /> 恢复默认
-        </button>
-      </div>
-
-      <p className="pi-scut__note">
-        点右侧键位就能改：按下想用的新键立即生效，按 Esc 取消。必须带 Ctrl / Alt / Win 之一；
-        窗口藏进托盘、或播放页铺在桌面上时，这两条也能用。
-      </p>
-
+    <>
       {rows.map((row) => {
         const active = capturing === row.key;
         const accelerator = value[row.key];
@@ -1406,7 +1384,7 @@ function GlobalShortcutSettingsCard(): ReactNode {
           {notice}
         </p>
       )}
-    </section>
+    </>
   );
 }
 
@@ -1478,6 +1456,9 @@ function ShortcutSettingsCard(): ReactNode {
           </div>
         );
       })}
+
+      {/* 主人最新一条：两条系统级快捷键并进这一栏，不再单独占一张卡。 */}
+      <GlobalShortcutRows />
     </section>
   );
 }

@@ -66,8 +66,13 @@ function readStoredMenu(): MenuLayout {
     const record = parsed as { features?: unknown; catalogOrder?: unknown };
     // 没存过 `features` 字段要退回默认；存过「空菜单」是合法的用户选择。
     if (!Array.isArray(record.features)) return fallback;
+    const stored = normalizeFeatures(record.features.map(String));
+    // 上一版存的是已经被删掉的功能（主题 / 排版 / 详细设置）：洗完之后空了就当没存过，
+    // 回落到默认那一个「搜索」，别让用户打开菜单看到一片空白。
+    const features =
+      record.features.length > 0 && stored.length === 0 ? [...DEFAULT_FEATURES] : stored;
     return {
-      features: normalizeFeatures(record.features.map(String)),
+      features,
       catalogOrder: Array.isArray(record.catalogOrder)
         ? normalizeCatalogOrder(record.catalogOrder.map(String))
         : [...DEFAULT_CATALOG_ORDER],

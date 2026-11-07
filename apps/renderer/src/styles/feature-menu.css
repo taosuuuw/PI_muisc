@@ -114,6 +114,10 @@
 .pi-fmenu[data-fmenu-count='4'] .pi-fmenu__board {
   height: 396px;
 }
+.pi-fmenu[data-fmenu-count='5'] .pi-fmenu__board,
+.pi-fmenu[data-fmenu-count='6'] .pi-fmenu__board {
+  height: 340px;
+}
 
 .pi-fmenu__head {
   display: flex;
@@ -159,9 +163,14 @@
 .pi-fmenu__close:hover {
   background: color-mix(in srgb, var(--pi-primary) 16%, var(--pi-surface));
 }
+/*
+ * 目录打开时只换底色，**不把「＋」转成「×」** —— 主人报过：它和右边的关闭键
+ * 看起来一模一样，分不清哪个是「收起菜单」。
+ */
 .pi-fmenu__manage[data-active='true'] {
-  transform: rotate(45deg);
+  border-color: color-mix(in srgb, var(--pi-primary) 55%, transparent);
   background: color-mix(in srgb, var(--pi-primary) 26%, var(--pi-surface));
+  color: var(--pi-primary-deep);
 }
 .pi-fmenu__manage:focus-visible,
 .pi-fmenu__close:focus-visible {
@@ -170,11 +179,12 @@
 }
 
 /*
- * 卡片活动区：按张数分槽（主人本轮：「一到三个竖排排列，四个井字这样排列」）。
+ * 卡片活动区：按张数分槽（主人本轮：「一到三个竖排排列，四个井字，六个 2 行 3 列」）。
  *
  * - 1 张：单槽，占满整块；
  * - 2 / 3 张：单列 + `grid-auto-rows: 1fr`，自动排成等高的竖排；
- * - 4 张：显式 2×2。
+ * - 4 张：显式 2×2；
+ * - 5 / 6 张：2 行 3 列（6 张正好铺满，5 张最后一格留空）。
  * 卡片都是槽里的普通网格项（不再是绝对定位），所以「铺满页面」是布局保证的，
  * 不靠手调像素 —— 张数一变，槽位跟着变，卡片自然变大变小。
  */
@@ -190,6 +200,11 @@
 }
 .pi-fmenu[data-fmenu-count='4'] .pi-fmenu__area {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+.pi-fmenu[data-fmenu-count='5'] .pi-fmenu__area,
+.pi-fmenu[data-fmenu-count='6'] .pi-fmenu__area {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   grid-template-rows: repeat(2, minmax(0, 1fr));
 }
 /* 空菜单：不摆槽，把那句提示居中。 */
@@ -354,6 +369,28 @@
   font-size: 12.5px;
 }
 
+/* 五、六张（2 行 3 列）：格子更窄，紧凑档再收一点，别让标题挤成两行半。 */
+.pi-fmenu[data-fmenu-count='5'] .pi-fmenu__card[data-tier='compact'],
+.pi-fmenu[data-fmenu-count='6'] .pi-fmenu__card[data-tier='compact'] {
+  row-gap: 4px;
+  padding: 10px 12px;
+  border-radius: 14px;
+}
+.pi-fmenu[data-fmenu-count='5'] .pi-fmenu__card[data-tier='compact'] .pi-fmenu__icon,
+.pi-fmenu[data-fmenu-count='6'] .pi-fmenu__card[data-tier='compact'] .pi-fmenu__icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+}
+.pi-fmenu[data-fmenu-count='5'] .pi-fmenu__card[data-tier='compact'] .pi-fmenu__label,
+.pi-fmenu[data-fmenu-count='6'] .pi-fmenu__card[data-tier='compact'] .pi-fmenu__label {
+  font-size: 14.5px;
+}
+.pi-fmenu[data-fmenu-count='5'] .pi-fmenu__card[data-tier='compact'] .pi-fmenu__value,
+.pi-fmenu[data-fmenu-count='6'] .pi-fmenu__card[data-tier='compact'] .pi-fmenu__value {
+  font-size: 11px;
+}
+
 /* 四张（井字）：竖版小方块。 */
 .pi-fmenu__card[data-tier='compact'] {
   grid-template-columns: minmax(0, 1fr);
@@ -482,6 +519,14 @@
     box-shadow 0.18s ease;
 }
 /*
+ * 悬停：**只动图标，行本身不动**（主人本轮：「整行朝左边轻推不太好，只有图标的动画就好」）。
+ * 图标抬起来歪一点点，底色 / 描边 / 阴影 / 行的位置一律不动。
+ */
+.pi-fmenu__row:hover .pi-fmenu__pick-icon {
+  transform: translateY(-2px) rotate(-5deg) scale(1.1);
+}
+
+/*
  * 一开始拖动（或出现插入槽），目录行的入场动画就全部停掉。
  * 行入场是「opacity: 0 起步 + 错峰延迟」，一旦某行被重挂载就整个重播 —— 看起来就是闪烁。
  * 停掉之后即使发生重挂载也不会再闪。
@@ -529,7 +574,18 @@
   border-radius: 10px;
   background: color-mix(in srgb, var(--pi-text) 6%, transparent);
   color: var(--pi-text-dim);
+  /* 悬停时图标抬一下：过渡曲线带一点回弹，别是硬切。 */
+  transition: transform 0.22s cubic-bezier(0.34, 1.4, 0.64, 1);
 }
+/* 目录里一个可加的都不剩（六项全在菜单里）时的一句说明。 */
+.pi-fmenu__catalog-empty {
+  margin: 0;
+  padding: 8px 2px;
+  color: var(--pi-text-dim);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 .pi-fmenu__pick-text {
   display: grid;
   gap: 1px;
@@ -630,5 +686,11 @@
   .pi-fmenu__card:hover,
   .pi-fmenu__card:active {
     transform: none;
+  }
+  .pi-fmenu__row:hover .pi-fmenu__pick-icon {
+    transform: none;
+  }
+  .pi-fmenu__pick-icon {
+    transition: none;
   }
 }

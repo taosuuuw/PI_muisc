@@ -8,7 +8,6 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_FEATURES,
   FEATURE_CATALOG,
-  FEATURE_MENU_MAX,
   cardTierFor,
   featureDefinition,
   nextInCycle,
@@ -16,16 +15,15 @@ import {
 } from './feature-menu';
 
 describe('目录', () => {
-  it('id 唯一，且主人点名的「搜索 / 背景样式」都在', () => {
+  it('id 唯一，且主人本轮点名的六项都在', () => {
     const ids = FEATURE_CATALOG.map((definition) => definition.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids).toContain('search');
-    expect(ids).toContain('background');
+    expect(ids).toEqual(['search', 'rain', 'close', 'intro', 'performance', 'background']);
   });
 
-  it('默认选区是合法子集，且不超过上限', () => {
+  it('默认只有搜索', () => {
+    expect([...DEFAULT_FEATURES]).toEqual(['search']);
     expect(normalizeFeatures(DEFAULT_FEATURES)).toEqual([...DEFAULT_FEATURES]);
-    expect(DEFAULT_FEATURES.length).toBeLessThanOrEqual(FEATURE_MENU_MAX);
   });
 
   it('featureDefinition 认 id、不认别的', () => {
@@ -35,22 +33,24 @@ describe('目录', () => {
 });
 
 describe('cardTierFor', () => {
-  it('1 张是大卡、2~3 张竖排、4 张井字', () => {
+  it('1 张是大卡、2~3 张竖排、4 张起是紧凑小方块（5~6 张排 2 行 3 列）', () => {
     expect(cardTierFor(0)).toBe('hero');
     expect(cardTierFor(1)).toBe('hero');
     expect(cardTierFor(2)).toBe('row');
     expect(cardTierFor(3)).toBe('row');
     expect(cardTierFor(4)).toBe('compact');
+    expect(cardTierFor(5)).toBe('compact');
+    expect(cardTierFor(6)).toBe('compact');
     expect(cardTierFor(9)).toBe('compact');
   });
 });
 
 describe('normalizeFeatures', () => {
   it('去重、丢掉认不出的、截到上限', () => {
+    // 老配置里可能有已经下线的 theme / uiStyle：读取时应当被丢掉。
     const raw = ['search', 'search', 'nope', 'background', 'theme', 'uiStyle', 'rain'];
     const picked = normalizeFeatures(raw);
-    expect(picked).toEqual(['search', 'background', 'theme', 'uiStyle']);
-    expect(picked.length).toBe(FEATURE_MENU_MAX);
+    expect(picked).toEqual(['search', 'background', 'rain']);
   });
 
   it('空数组就是空菜单', () => {

@@ -25,8 +25,26 @@ export function ListeningHeatmap({ enabled }: { enabled: boolean }): ReactNode {
     columns.push(days.slice(index, index + 7));
   }
 
+  /*
+   * 主人报过：账号这一栏「出现时会折一下」。
+   *
+   * 根因是这块图**加载前后高度不一样**：没拿到数据时只渲染一行提示，拿到了才铺出
+   * 26 列 × 7 行的方格 —— 卡片高度会突然长一截；而切分页那一刻卡片正被 FLIP 钉着
+   * 旧高度（`overflow: hidden`），于是先看到被裁掉一半的内容，钉子松开再「啪」地展开。
+   *
+   * 所以没数据时也画**同样尺寸的空格子**（等级 0），只有颜色等信息陆续填进来，
+   * 高度从头到尾不变；「还没有记录」写在右上角那行小字里。
+   */
+  const weekCount = data !== undefined && data.weeks > 0 ? data.weeks : 26;
+  const empty = days.length === 0;
+
   return (
-    <div className="pi-heatmap" data-heatmap="true" data-heatmap-weeks={data?.weeks ?? 0}>
+    <div
+      className="pi-heatmap"
+      data-heatmap="true"
+      data-heatmap-weeks={data?.weeks ?? 0}
+      data-heatmap-empty={empty ? 'true' : 'false'}
+    >
       <div className="pi-heatmap__head">
         <span className="pi-quick-head__label">听歌时长</span>
         <span className="pi-heatmap__total" data-heatmap-total={data?.totalSeconds ?? 0}>
@@ -38,12 +56,16 @@ export function ListeningHeatmap({ enabled }: { enabled: boolean }): ReactNode {
         </span>
       </div>
 
-      {days.length === 0 ? (
-        <p className="pi-heatmap__hint">还没有数据：开始播放后就会按天记账。</p>
-      ) : (
-        <>
-          <div className="pi-heatmap__grid" data-heatmap-grid="true">
-            {columns.map((week, columnIndex) => (
+      <div className="pi-heatmap__grid" data-heatmap-grid="true">
+        {empty
+          ? Array.from({ length: weekCount }, (_, columnIndex) => (
+              <div className="pi-heatmap__col" key={`empty-${columnIndex}`} aria-hidden="true">
+                {Array.from({ length: 7 }, (_, dayIndex) => (
+                  <span className="pi-heatmap__cell" data-level={0} key={dayIndex} />
+                ))}
+              </div>
+            ))
+          : columns.map((week, columnIndex) => (
               <div className="pi-heatmap__col" key={week[0]?.date ?? columnIndex}>
                 {week.map((day) => {
                   const level = heatLevel(day.seconds, maxSeconds);
@@ -63,17 +85,17 @@ export function ListeningHeatmap({ enabled }: { enabled: boolean }): ReactNode {
                 })}
               </div>
             ))}
-          </div>
-          <div className="pi-heatmap__legend" aria-hidden="true">
-            <span className="pi-heatmap__legend-label">少</span>
-            {[1, 2, 3, 4].map((level) => (
-              <span key={level} className="pi-heatmap__cell" data-level={level} />
-            ))}
-            <span className="pi-heatmap__legend-label">多</span>
-            <span className="pi-heatmap__hint">每天听了多久</span>
-          </div>
-        </>
-      )}
+      </div>
+      <div className="pi-heatmap__legend" aria-hidden="true">
+        <span className="pi-heatmap__legend-label">少</span>
+        {[1, 2, 3, 4].map((level) => (
+          <span key={level} className="pi-heatmap__cell" data-level={level} />
+        ))}
+        <span className="pi-heatmap__legend-label">多</span>
+        <span className="pi-heatmap__hint">
+          {empty ? '开始播放后就会按天记账' : '每天听了多久'}
+        </span>
+      </div>
     </div>
   );
 }

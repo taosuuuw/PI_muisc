@@ -14,21 +14,21 @@
  */
 import type { IconName } from '../components/Icons';
 
-/** 菜单里最多能放几个功能（主人：暂时只允许 4 个）。 */
-export const FEATURE_MENU_MAX = 4;
+/** 菜单里最多能放几个功能（主人本轮：不再限制 4 个，放到 6 个 —— 正好 2 行 3 列）。 */
+export const FEATURE_MENU_MAX = 6;
 
 export type FeatureId =
   | 'search'
-  /** 背景样式：莫奈 ↔ 漫游（`Settings.coverPosterBackground`）。 */
-  | 'background'
-  /** 明暗主题。 */
-  | 'theme'
-  /** 排版风格：平凡 ↔ 先锋。 */
-  | 'uiStyle'
   /** 雨窗特效开关（`Settings.rainWindow`）。 */
   | 'rain'
-  /** 详细设置页。 */
-  | 'settings';
+  /** 关闭窗口时干什么（`Settings.closeAction`：直接退出 / 切到后台）。 */
+  | 'close'
+  /** 启动时的品牌开场动画（`Settings.startupIntro`）。 */
+  | 'intro'
+  /** 降低性能开销（`Settings.lowPerformanceMode`）。 */
+  | 'performance'
+  /** 封面海报背景（`Settings.coverPosterBackground`：莫奈 / 漫游）。 */
+  | 'background';
 
 export interface FeatureDefinition {
   id: FeatureId;
@@ -47,8 +47,9 @@ export interface FeatureDefinition {
 /**
  * 可选功能目录。
  *
- * 挑的都是**已经存在、点一下就有确定结果**的能力，不新造设置项：
- * 搜索、封面背景（莫奈/漫游）、明暗、平凡/先锋、雨窗、详细设置。
+ * 主人本轮点名的五项（加上一直有的搜索）：
+ * 雨窗、直接退出 / 切换后台、开场动画、降低性能开销、封面背景。
+ * 全部是**已经存在于 `Settings` 里的开关**，不新造字段。
  */
 export const FEATURE_CATALOG: readonly FeatureDefinition[] = [
   {
@@ -59,27 +60,6 @@ export const FEATURE_CATALOG: readonly FeatureDefinition[] = [
     navigates: true,
   },
   {
-    id: 'background',
-    label: '背景样式',
-    hint: '封面背景：莫奈 / 漫游',
-    icon: 'album',
-    navigates: false,
-  },
-  {
-    id: 'theme',
-    label: '明暗主题',
-    hint: '浅色 / 深色',
-    icon: 'contrast',
-    navigates: false,
-  },
-  {
-    id: 'uiStyle',
-    label: '排版风格',
-    hint: '平凡 / 先锋',
-    icon: 'grid',
-    navigates: false,
-  },
-  {
     id: 'rain',
     label: '雨窗',
     hint: '播放页的雨滴特效',
@@ -87,16 +67,37 @@ export const FEATURE_CATALOG: readonly FeatureDefinition[] = [
     navigates: false,
   },
   {
-    id: 'settings',
-    label: '详细设置',
-    hint: '音质 · 歌词 · 账号',
-    icon: 'settings',
-    navigates: true,
+    id: 'close',
+    label: '退出方式',
+    hint: '直接退出 / 切到后台',
+    icon: 'logout',
+    navigates: false,
+  },
+  {
+    id: 'intro',
+    label: '开场动画',
+    hint: '启动时播一次品牌片',
+    icon: 'star',
+    navigates: false,
+  },
+  {
+    id: 'performance',
+    label: '降低性能开销',
+    hint: '关掉装饰层与高分屏渲染',
+    icon: 'signal',
+    navigates: false,
+  },
+  {
+    id: 'background',
+    label: '封面背景',
+    hint: '封面海报：莫奈 / 漫游',
+    icon: 'album',
+    navigates: false,
   },
 ];
 
-/** 第一次打开（没存过配置）时菜单里放什么：搜索 + 背景样式（正好对应主人点名的两个）。 */
-export const DEFAULT_FEATURES: readonly FeatureId[] = ['search', 'background'];
+/** 第一次打开（没存过配置）时菜单里放什么：只有搜索（主人本轮：「默认只有搜索」）。 */
+export const DEFAULT_FEATURES: readonly FeatureId[] = ['search'];
 
 /** 按 id 取定义；id 不认识就返回 null（存盘数据可能是旧版本的）。 */
 export function featureDefinition(id: string): FeatureDefinition | null {
@@ -108,7 +109,8 @@ export function featureDefinition(id: string): FeatureDefinition | null {
  *
  * - 1 张：独占整个内容区，一整条横卡（图标在左、文字在右，字号比多张时大一号）；
  * - 2 / 3 张：**竖排**，每张是一整条横卡，高度均分；
- * - 4 张：**「井」字 2×2**，每张是竖版小方块。
+ * - 4 张：**「井」字 2×2**；
+ * - 5 / 6 张：**2 行 3 列**（6 张正好铺满，5 张最后一格留空）。
  *
  * 所以这里不再有像素宽高 —— 尺寸由 CSS 网格分给槽位，卡片 100% 填满自己的槽；
  * 张数变了，槽位跟着变，卡片自然跟着变大变小，正好把菜单页填满。
@@ -122,7 +124,7 @@ export function cardTierFor(count: number): FeatureCardTier {
 }
 
 /**
- * 存盘的选区归一化：只留目录里认识的 id、去重、最多 4 个。
+ * 存盘的选区归一化：只留目录里认识的 id、去重、最多 `FEATURE_MENU_MAX` 个。
  *
  * 为什么不直接信任 localStorage：配置是上一版写的、也可能是手改的 —— 多出来的第 5 个
  * 会让布局溢出，认不出的 id 会渲染成空白卡。
