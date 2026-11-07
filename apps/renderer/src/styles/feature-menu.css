@@ -1,0 +1,634 @@
+/*
+ * 「功能菜单」（主人本轮：下滑打开的菜单界面）。
+ *
+ * 和快捷拍立得卡是同一套材质（液态玻璃：半透明底 + 背景模糊 + 内高光 + 冷色细边），
+ * 但尺寸是「一整块面板」而不是小卡片：里面是用户自己挑的功能卡片，可以拖动。
+ *
+ * 卡片定位用「自由空间比例」：`left = x * (100% - 卡片宽)`。好处是任何窗口尺寸下
+ * 卡片都不会飞出菜单区，也不用在 JS 里量像素（拖动时也只用同一套比例）。
+ *
+ * 颜色一律走 tokens.css 的 `--pi-*`，暗档自动跟着变。
+ */
+
+.pi-fmenu {
+  position: fixed;
+  inset: 0;
+  z-index: 47;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.pi-fmenu__backdrop {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--pi-text) 24%, transparent);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  animation: pi-fmenu-fade 0.18s ease;
+}
+
+@keyframes pi-fmenu-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.pi-fmenu__board {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  /*
+   * 宽度跟右滑那张快捷卡一档（`.pi-quick-card--settings` 是 min(400px, 92vw)），
+   * 高度按张数给：1 张时是张小卡，4 张时才抻到 508 —— 主人原话「应该和右滑界面差不多大」。
+   */
+  width: min(400px, 92vw);
+  height: 508px;
+  max-height: calc(100vh - 48px);
+  padding: 18px 22px 16px;
+  border: 1px solid var(--pi-glass-border);
+  border-radius: var(--pi-glass-radius);
+  background: var(--pi-glass-bg-strong);
+  backdrop-filter: var(--pi-glass-blur-strong);
+  -webkit-backdrop-filter: var(--pi-glass-blur-strong);
+  box-shadow: var(--pi-glass-highlight), var(--pi-glass-shadow);
+  outline: none;
+  /* 入场保持原来的样子：原地轻轻上浮 + 放大（高度变化另有 height 过渡）。 */
+  animation: pi-fmenu-in 0.26s cubic-bezier(0.34, 1.4, 0.64, 1);
+  transition: height 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes pi-fmenu-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 退场：原地缩小淡出。时长要和组件里的 EXIT_MS(180ms) 对齐。 */
+@keyframes pi-fmenu-out {
+  to {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+}
+.pi-fmenu[data-leaving='true'] .pi-fmenu__board {
+  animation: pi-fmenu-out 0.18s cubic-bezier(0.4, 0, 1, 1) forwards;
+  pointer-events: none;
+}
+.pi-fmenu[data-leaving='true'] .pi-fmenu__backdrop,
+.pi-fmenu[data-leaving='true'] .pi-fmenu__catalog {
+  /* 主人本轮：左边功能页和右边目录作为一整块一起淡出，不再「先收目录再退菜单」。 */
+  animation: pi-fmenu-fade-out 0.18s ease forwards;
+  pointer-events: none;
+}
+@keyframes pi-fmenu-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+/*
+ * 高度按「卡片内容」倒推，不再一味铺满：一张卡里就是图标 + 标题 + 一行值（约 64px），
+ * 留一点呼吸给到 84~110 就够了。2 张 300 高时单卡约 104、3 张约 84、4 张井字每格约 152。
+ */
+.pi-fmenu[data-fmenu-count='0'] .pi-fmenu__board {
+  height: 196px;
+}
+.pi-fmenu[data-fmenu-count='1'] .pi-fmenu__board {
+  height: 186px;
+}
+.pi-fmenu[data-fmenu-count='2'] .pi-fmenu__board {
+  height: 300px;
+}
+.pi-fmenu[data-fmenu-count='3'] .pi-fmenu__board {
+  height: 356px;
+}
+.pi-fmenu[data-fmenu-count='4'] .pi-fmenu__board {
+  height: 396px;
+}
+
+.pi-fmenu__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pi-fmenu__kicker {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--pi-text-dim);
+}
+.pi-fmenu__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--pi-text);
+}
+.pi-fmenu__count {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--pi-text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 右上那两颗圆键：＋（增删功能）与 ×（收起）。 */
+.pi-fmenu__manage,
+.pi-fmenu__close {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--pi-text) 10%, transparent);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--pi-surface) 60%, transparent);
+  color: var(--pi-text);
+  cursor: pointer;
+  transition:
+    transform 0.18s ease,
+    background 0.18s ease;
+}
+.pi-fmenu__manage:hover,
+.pi-fmenu__close:hover {
+  background: color-mix(in srgb, var(--pi-primary) 16%, var(--pi-surface));
+}
+.pi-fmenu__manage[data-active='true'] {
+  transform: rotate(45deg);
+  background: color-mix(in srgb, var(--pi-primary) 26%, var(--pi-surface));
+}
+.pi-fmenu__manage:focus-visible,
+.pi-fmenu__close:focus-visible {
+  outline: 2px solid var(--pi-primary);
+  outline-offset: 2px;
+}
+
+/*
+ * 卡片活动区：按张数分槽（主人本轮：「一到三个竖排排列，四个井字这样排列」）。
+ *
+ * - 1 张：单槽，占满整块；
+ * - 2 / 3 张：单列 + `grid-auto-rows: 1fr`，自动排成等高的竖排；
+ * - 4 张：显式 2×2。
+ * 卡片都是槽里的普通网格项（不再是绝对定位），所以「铺满页面」是布局保证的，
+ * 不靠手调像素 —— 张数一变，槽位跟着变，卡片自然变大变小。
+ */
+.pi-fmenu__area {
+  position: relative;
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 12px;
+  min-height: 0;
+  margin: 12px 0 4px;
+}
+.pi-fmenu[data-fmenu-count='4'] .pi-fmenu__area {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+/* 空菜单：不摆槽，把那句提示居中。 */
+.pi-fmenu[data-fmenu-count='0'] .pi-fmenu__area {
+  place-items: center;
+  grid-auto-rows: auto;
+}
+
+.pi-fmenu__empty {
+  max-width: 320px;
+  margin: 0;
+  color: var(--pi-text-dim);
+  font-size: 13px;
+  line-height: 1.7;
+  text-align: center;
+}
+
+/*
+ * 一张功能卡：**填满自己的槽**（宽高 100%），内部排法按 `data-tier` 分三种：
+ * - `row`（2~3 张）：横条，图标在左、「标题 / 当前值」在右；
+ * - `hero`（只有 1 张）：竖版大卡，图标在上、标题最大；
+ * - `compact`（4 张井字）：竖版小方块。
+ * 拖动是「换位」：拖起来时只加一个 `transform`（不动布局），松手按指针落点换槽。
+ */
+.pi-fmenu__card {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-content: center;
+  align-items: center;
+  column-gap: 12px;
+  row-gap: 1px;
+  min-width: 0;
+  min-height: 0;
+  padding: 10px 16px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--pi-text) 8%, transparent);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--pi-surface) 78%, transparent);
+  box-shadow:
+    var(--pi-glass-edge),
+    0 12px 28px rgba(20, 30, 45, 0.12);
+  color: var(--pi-text);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  transition:
+    transform 0.22s cubic-bezier(0.34, 1.4, 0.64, 1),
+    box-shadow 0.16s ease,
+    background 0.16s ease;
+}
+/* 悬停：抬起一点、阴影加深。 */
+.pi-fmenu__card:hover {
+  box-shadow:
+    var(--pi-glass-edge),
+    0 18px 34px rgba(20, 30, 45, 0.16);
+  transform: translateY(-2px);
+}
+
+/* 换位落定的那一帧：DOM 已经落在新槽，卡片不该再补一段过渡（会错位闪一下）。 */
+.pi-fmenu[data-settling='true'] .pi-fmenu__card,
+.pi-fmenu[data-settling='true'] .pi-fmenu__row {
+  transition: none;
+}
+
+/* 按下：轻微回弹，点得「有手感」。 */
+.pi-fmenu__card:active {
+  transform: scale(0.985);
+  transition-duration: 0.08s;
+}
+
+/* 值变了（切换开关）：新文字弹一下 —— key 换了 ⇒ 重新挂载 ⇒ 动画重播。 */
+@keyframes pi-fmenu-value-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+.pi-fmenu__value {
+  animation: pi-fmenu-value-pop 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.pi-fmenu__card:focus-visible {
+  outline: 2px solid var(--pi-primary);
+  outline-offset: 3px;
+}
+@keyframes pi-fmenu-lift {
+  from {
+    box-shadow:
+      var(--pi-glass-edge),
+      0 12px 28px rgba(20, 30, 45, 0.12);
+  }
+  to {
+    box-shadow:
+      var(--pi-glass-edge),
+      0 24px 44px rgba(20, 30, 45, 0.22);
+  }
+}
+.pi-fmenu__card[data-dragging='true'] {
+  cursor: grabbing;
+  z-index: 3;
+  box-shadow:
+    var(--pi-glass-edge),
+    0 24px 44px rgba(20, 30, 45, 0.22);
+  /* 位移由 JS 写在行内 transform 上，这里只切断「跟手」的过渡，免得拖起来追不上指针。 */
+  transition: none;
+  /* 「拎起来」那一下只动阴影：动 transform 会和跟手位移打架。 */
+  animation: pi-fmenu-lift 0.18s ease;
+}
+
+.pi-fmenu__grip {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  color: color-mix(in srgb, var(--pi-text) 26%, transparent);
+}
+.pi-fmenu__icon {
+  grid-row: 1 / span 2;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--pi-primary) 14%, transparent);
+  color: var(--pi-primary);
+}
+
+.pi-fmenu__label {
+  align-self: end;
+  font-size: 16px;
+  font-weight: 600;
+}
+.pi-fmenu__value {
+  align-self: start;
+  font-size: 12px;
+  color: var(--pi-text-dim);
+}
+
+/*
+ * 只有一张：**横版大一号的行卡**（主人本轮：文字要放到图标右边，上下还要更短）。
+ * 排法和 2~4 张完全一致（图标左、「标题 / 当前值」右），只是图标和字号各放大一档。
+ */
+.pi-fmenu__card[data-tier='hero'] {
+  column-gap: 14px;
+  padding: 12px 16px;
+}
+.pi-fmenu__card[data-tier='hero'] .pi-fmenu__icon {
+  width: 50px;
+  height: 50px;
+  border-radius: 15px;
+}
+.pi-fmenu__card[data-tier='hero'] .pi-fmenu__label {
+  font-size: 19px;
+}
+.pi-fmenu__card[data-tier='hero'] .pi-fmenu__value {
+  font-size: 12.5px;
+}
+
+/* 四张（井字）：竖版小方块。 */
+.pi-fmenu__card[data-tier='compact'] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto auto;
+  justify-items: start;
+  row-gap: 5px;
+  padding: 12px 15px;
+  border-radius: 16px;
+}
+.pi-fmenu__card[data-tier='compact'] .pi-fmenu__icon {
+  grid-row: auto;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+}
+.pi-fmenu__card[data-tier='compact'] .pi-fmenu__label {
+  font-size: 16px;
+}
+.pi-fmenu__card[data-tier='compact'] .pi-fmenu__value {
+  font-size: 12px;
+}
+
+/* 左边功能页 + 右边功能目录：两块并排居中（目录不再盖在卡片上）。 */
+.pi-fmenu__stage {
+  /*
+   * 必须自己叠一层定位：背板是 `position: absolute` 的兄弟节点，
+   * 按 CSS 绘制顺序「定位元素」会盖在**非定位**的普通块上 —— 之前目录（和它的卡片）
+   * 没定位，于是整块被背板压住：看得见一点点（背板是半透明的），但点下去的指针全被背板吃掉，
+   * 点一下就走 `onClick → requestClose`，表现就是「拖不动、一点就退出菜单」。
+   */
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+/*
+ * 右侧「功能目录」：一列**统一的横向卡片**。
+ * 点一下＝加/移；也可以直接按住拖进左边菜单，按落点插进去。
+ */
+/*
+ * 高度**跟内容走**（主人本轮：和左边一样按卡片数量变高变矮）；
+ * 只有选项多到放不下时才封顶滚动。
+ */
+.pi-fmenu__catalog {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 10px;
+  width: 296px;
+  height: auto;
+  max-height: min(436px, calc(100vh - 96px));
+  padding: 14px;
+  overflow: hidden;
+  border: 1px solid var(--pi-glass-border);
+  border-radius: var(--pi-glass-radius);
+  background: var(--pi-glass-bg);
+  backdrop-filter: var(--pi-glass-blur);
+  -webkit-backdrop-filter: var(--pi-glass-blur);
+  box-shadow: var(--pi-glass-highlight), var(--pi-glass-shadow);
+  animation: pi-fmenu-catalog-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes pi-fmenu-catalog-in {
+  from {
+    opacity: 0;
+    transform: translateX(-12px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.pi-fmenu__catalog-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0 4px;
+  color: var(--pi-text-dim);
+  font-size: 11px;
+}
+.pi-fmenu__picker-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.pi-fmenu__catalog-list {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-height: 0;
+  overflow: auto;
+}
+
+@keyframes pi-fmenu-pick-in {
+  from {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.pi-fmenu__row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--pi-text) 8%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--pi-surface) 72%, transparent);
+  color: var(--pi-text);
+  text-align: left;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  animation: pi-fmenu-pick-in 0.22s ease backwards;
+  animation-delay: calc(var(--pi-fmenu-i, 0) * 26ms);
+  transition:
+    transform 0.18s ease,
+    background 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+/*
+ * 一开始拖动（或出现插入槽），目录行的入场动画就全部停掉。
+ * 行入场是「opacity: 0 起步 + 错峰延迟」，一旦某行被重挂载就整个重播 —— 看起来就是闪烁。
+ * 停掉之后即使发生重挂载也不会再闪。
+ */
+.pi-fmenu__catalog[data-interacting='true'] .pi-fmenu__row {
+  animation: none;
+}
+
+.pi-fmenu__row[data-disabled='true'] {
+  /* 放满 4 个时不能再「加」，但拖去换位还是允许的 —— 所以只变淡，不动光标。 */
+  opacity: 0.42;
+}
+/* 拖起来时行本身只变淡（跟手的是下面那张浮起的小卡）。 */
+.pi-fmenu__row[data-dragging='true'] {
+  opacity: 0.4;
+  cursor: grabbing;
+}
+
+/* 从目录拖出来的小卡：fixed 跟着指针，不被目录的滚动容器裁掉。 */
+.pi-fmenu__ghost {
+  position: fixed;
+  z-index: 8;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  border: 1px solid color-mix(in srgb, var(--pi-primary) 45%, transparent);
+  border-radius: 14px;
+  /* 不用 backdrop-filter：它在拖动时每帧重算背景，还会和目录那层玻璃叠出闪烁。 */
+  background: var(--pi-glass-bg-strong);
+  box-shadow:
+    var(--pi-glass-highlight),
+    0 18px 40px rgba(20, 30, 45, 0.28);
+  color: var(--pi-text);
+  pointer-events: none;
+  transform: translate(-14px, -50%) rotate(-2deg);
+}
+
+.pi-fmenu__pick-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--pi-text) 6%, transparent);
+  color: var(--pi-text-dim);
+}
+.pi-fmenu__pick-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.pi-fmenu__pick-text strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.pi-fmenu__pick-text em {
+  overflow: hidden;
+  color: var(--pi-text-dim);
+  font-size: 11px;
+  font-style: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * 插入预览的「空位」：只占住网格里那一格，**不画任何提示**（主人不要虚线）。
+ * 卡片按新张数挪开让出的空档本身就是反馈。
+ */
+.pi-fmenu__placeholder {
+  display: block;
+}
+
+/* 目录里的插入占位行：高度按一行卡算，只占位、不画样式。 */
+.pi-fmenu__placeholder--row {
+  height: 56px;
+}
+
+/* 刚被拖进目录的那一项：底色闪一下（位移交给 JS 的 FLIP，别和它抢 transform）。 */
+.pi-fmenu__row[data-arrived='true'] {
+  animation: pi-fmenu-row-arrived 0.55s ease;
+}
+@keyframes pi-fmenu-row-arrived {
+  0% {
+    background: color-mix(in srgb, var(--pi-primary) 26%, var(--pi-surface));
+  }
+  100% {
+    background: color-mix(in srgb, var(--pi-surface) 72%, transparent);
+  }
+}
+@keyframes pi-fmenu-row-arrived {
+  0% {
+    transform: scale(1.07);
+    background: color-mix(in srgb, var(--pi-primary) 26%, var(--pi-surface));
+  }
+  100% {
+    transform: none;
+  }
+}
+
+/* 被拖进目录的卡片：朝目录方向缩小淡出，播完才真的从菜单删掉。 */
+.pi-fmenu__card[data-removing='true'] {
+  opacity: 0;
+  transform: translateX(26px) scale(0.88);
+  transition:
+    transform 0.18s ease-in,
+    opacity 0.18s ease-in;
+  pointer-events: none;
+}
+
+/* 窗口窄的时候上下堆：目录在下面，别把功能页挤没。 */
+@media (max-width: 820px) {
+  .pi-fmenu__stage {
+    flex-direction: column;
+    align-items: center;
+  }
+  .pi-fmenu__catalog {
+    width: min(400px, 92vw);
+    max-height: 40vh;
+  }
+}
+
+/* 「降低性能开销」档不铺背景模糊（和快捷卡片同一处理）。 */
+.pi-app[data-perf='low'] .pi-fmenu__board,
+.pi-app[data-perf='low'] .pi-fmenu__catalog,
+.pi-app[data-perf='low'] .pi-fmenu__backdrop {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pi-fmenu__board,
+  .pi-fmenu__catalog,
+  .pi-fmenu__backdrop,
+  .pi-fmenu__card,
+  .pi-fmenu__value,
+  .pi-fmenu__row {
+    animation: none;
+  }
+  .pi-fmenu__card,
+  .pi-fmenu__icon,
+  .pi-fmenu__board {
+    transition: none;
+  }
+  .pi-fmenu__card:hover,
+  .pi-fmenu__card:active {
+    transform: none;
+  }
+}

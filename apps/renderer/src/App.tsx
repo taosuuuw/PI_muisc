@@ -5,6 +5,7 @@ import { NavDrawer, type NavId } from './components/NavDrawer';
 import { WindowControls } from './components/WindowControls';
 import { AudioEngine } from './components/AudioEngine';
 import { LoginDialog } from './components/LoginDialog';
+import { FeatureMenu } from './components/FeatureMenu';
 import { SearchOverlay } from './components/SearchOverlay';
 import { SettingsOverlay } from './components/SettingsOverlay';
 import { GuideOverlay } from './components/GuideOverlay';
@@ -486,6 +487,9 @@ export function App(): ReactNode {
       <NavDrawer />
       <LoginDialog />
       <SearchOverlay />
+      {/* 主人本轮：下滑不再直接开搜索，而是打开这个可自定义的功能菜单（z-index 比快捷卡高一档，
+          比搜索浮层低一档——菜单里点「搜索」会把搜索浮层盖在它上面）。 */}
+      <FeatureMenu />
       {/* 第八轮第 6 条：歌单曲目不再跳页，改成盖在播放页上的磨砂卡片列表浮层。
           莱茵风那一档把「歌单曲目」与「当前播放」两路交给 `RhineLayer`（图 2 / 图 3），
           所以这两路在这个皮肤下不渲染这一层；每日推荐 / 歌手 / 专辑那几档照旧。 */}

@@ -3681,6 +3681,75 @@ async function swipeQuickOrb(win: BrowserWindow, dx: number, dy: number): Promis
   return true;
 }
 
+/**
+ * 打开「功能菜单」（主人本轮：下滑不再直接开搜索，而是揭开这个菜单）。
+ *
+ * 走和用户一样的手势：点空白冒出 PI 键 → 下划 → 菜单出现。返回菜单真的出现了没有。
+ */
+async function openFeatureMenu(win: BrowserWindow): Promise<boolean> {
+  const orb = await tapQuickOrb(win);
+  if (orb === null) return false;
+  await swipeQuickOrb(win, 0, 90);
+  const deadline = Date.now() + 2500;
+  while (Date.now() < deadline) {
+    await delay(120);
+    const open = (await win.webContents.executeJavaScript(
+      `document.querySelector('[data-fmenu]') !== null`,
+      true,
+    )) as boolean;
+    if (open) return true;
+  }
+  return false;
+}
+
+/**
+ * 点功能菜单里的一张卡。
+ *
+ * 卡片自己收回 `pointerup` 才执行（单击和拖动靠位移区分），所以这里必须派发 pointer 事件，
+ * 不能用 `el.click()`。合成的 pointer 事件没有真实 pointerId，组件那边已把
+ * `setPointerCapture` 兜在 try/catch 里。
+ */
+async function clickFeatureCard(win: BrowserWindow, id: string): Promise<boolean> {
+  return (await win.webContents.executeJavaScript(
+    `(() => {
+      const card = document.querySelector('[data-fmenu-card="${id}"]');
+      if (card === null || !(card instanceof HTMLElement)) return false;
+      const rect = card.getBoundingClientRect();
+      const init = {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientX: Math.round(rect.left + rect.width / 2),
+        clientY: Math.round(rect.top + rect.height / 2),
+        pointerId: 1,
+        pointerType: 'mouse',
+        isPrimary: true,
+      };
+      card.dispatchEvent(new PointerEvent('pointerdown', init));
+      card.dispatchEvent(new PointerEvent('pointerup', init));
+      return true;
+    })()`,
+    true,
+  )) as boolean;
+}
+
+/** 打开搜索浮层：先进功能菜单，再点菜单里的「搜索」卡（下滑本身只开菜单）。 */
+async function openSearchViaMenu(win: BrowserWindow): Promise<boolean> {
+  if (!(await openFeatureMenu(win))) return false;
+  await delay(200);
+  if (!(await clickFeatureCard(win, 'search'))) return false;
+  const deadline = Date.now() + 2500;
+  while (Date.now() < deadline) {
+    await delay(150);
+    const open = (await win.webContents.executeJavaScript(
+      `document.querySelector('.pi-searchoverlay[data-open="true"]') !== null`,
+      true,
+    )) as boolean;
+    if (open) return true;
+  }
+  return false;
+}
+
 /** 点六块按键里的某一块（走 DOM click：这一步只要「点得开」，不验指针路径）。 */
 async function clickQuickItem(win: BrowserWindow, id: string): Promise<boolean> {
   return (await win.webContents.executeJavaScript(
@@ -16364,20 +16433,11 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
      * 打开的是**搜索页**，不是这个 `.pi-searchoverlay` 浮层（父代理 2026 实测踩到：
      * `搜索浮层：输入=失败｜卡片=0`），所以这里必须和探针④走同一条路。
      */
+    // 本轮改法：下滑打开的是「功能菜单」，搜索是菜单里的一张卡 —— 两步都要走。
     const openedSearchOverlay = await (async (): Promise<boolean> => {
-      const orb = await tapQuickOrb(win);
-      if (orb === null) return false;
-      await swipeQuickOrb(win, 0, 90);
-      const deadline = Date.now() + 2000;
-      while (Date.now() < deadline) {
-        await delay(200);
-        const open = (await win.webContents.executeJavaScript(
-          `Boolean(document.querySelector('.pi-searchoverlay[data-open="true"]'))`,
-          true,
-        )) as boolean;
-        if (open) return true;
-      }
-      return false;
+      if (await openSearchViaMenu(win)) return true;
+      // 上一次手势可能被判成点击而收起了球：再来一次。
+      return openSearchViaMenu(win);
     })();
     if (openedSearchOverlay) {
       await delay(460);
@@ -17401,32 +17461,50 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
     }
     console.info(`[pi/smoke] 十六轮③右划迷你设置卡：${r16RightInfo} ${r16RightOk ? '✓' : '✗'}`);
 
-    // ④ 下划 → 搜索浮层（认 `[data-open='true']`，不看文案）；Esc 关掉。
+    /*
+     * ④ 下划 → 功能菜单（主人本轮改法）：认 `[data-fmenu]` 不看文案。
+     * 顺带验三件事：卡片的张数、右上角 ＋ 能开增删面板、Esc 关得掉。
+     */
     let r16DownOk = false;
     let r16DownInfo = '没点出球';
     {
       await clickNav(win, '播放器主页');
       await delay(760);
-      const orb = await tapQuickOrb(win, 0);
-      if (orb !== null) {
-        await swipeQuickOrb(win, 0, 90);
-        await delay(560);
-        const opened = (await win.webContents.executeJavaScript(
-          `document.querySelector('.pi-searchoverlay')?.dataset.open === 'true'`,
+      const opened = await openFeatureMenu(win);
+      let cards = 0;
+      let picker = false;
+      if (opened) {
+        cards = (await win.webContents.executeJavaScript(
+          `document.querySelectorAll('[data-fmenu-card]').length`,
+          true,
+        )) as number;
+        await win.webContents.executeJavaScript(
+          `document.querySelector('[data-fmenu-manage]')?.click()`,
+          true,
+        );
+        await delay(260);
+        picker = (await win.webContents.executeJavaScript(
+          `document.querySelector('[data-fmenu-picker]') !== null`,
           true,
         )) as boolean;
-        await win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
-        await win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
-        await delay(560);
-        const stillOpen = (await win.webContents.executeJavaScript(
-          `document.querySelector('.pi-searchoverlay')?.dataset.open === 'true'`,
+        // 收起增删面板，再单独验 Esc 关的是整个菜单。
+        await win.webContents.executeJavaScript(
+          `document.querySelector('[data-fmenu-manage]')?.click()`,
           true,
-        )) as boolean;
-        r16DownOk = opened && !stillOpen;
-        r16DownInfo = `下划后 data-open=${opened}｜Esc 之后仍打开=${stillOpen}`;
+        );
+        await delay(200);
       }
+      await win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+      await win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+      await delay(420);
+      const stillOpen = (await win.webContents.executeJavaScript(
+        `document.querySelector('[data-fmenu]') !== null`,
+        true,
+      )) as boolean;
+      r16DownOk = opened && cards > 0 && picker && !stillOpen;
+      r16DownInfo = `下划后菜单=${opened} 卡=${cards} ＋面板=${picker}｜Esc 之后仍在=${stillOpen}`;
     }
-    console.info(`[pi/smoke] 十六轮④下划开搜索浮层：${r16DownInfo} ${r16DownOk ? '✓' : '✗'}`);
+    console.info(`[pi/smoke] 十六轮④下划开功能菜单：${r16DownInfo} ${r16DownOk ? '✓' : '✗'}`);
 
     // ⑤ 切歌时播放页那张常驻名片自己弹一下（`data-reveal`），3.4s 后落回 false。
     let r16RevealOk = false;
@@ -18236,30 +18314,8 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
         orb8 = await tapQuickOrb(win, 1);
       }
       if (orb8 !== null) {
-        await swipeQuickOrb(win, 0, 90);
-        const deadline8 = Date.now() + 2500;
-        while (Date.now() < deadline8) {
-          await delay(200);
-          overlay8 = (await win.webContents.executeJavaScript(
-            `Boolean(document.querySelector('.pi-searchoverlay[data-open="true"]'))`,
-            true,
-          )) as boolean;
-          if (overlay8) break;
-        }
-        if (!overlay8) {
-          // 下划没开出来：先把球点回来（上一次下划可能已经被判成点击而收起了球）再划一次。
-          await tapQuickOrb(win);
-          await swipeQuickOrb(win, 0, 90);
-          const retry8 = Date.now() + 2500;
-          while (Date.now() < retry8) {
-            await delay(200);
-            overlay8 = (await win.webContents.executeJavaScript(
-              `Boolean(document.querySelector('.pi-searchoverlay[data-open="true"]'))`,
-              true,
-            )) as boolean;
-            if (overlay8) break;
-          }
-        }
+        // 本轮改法：下滑只开「功能菜单」，搜索是菜单里的一张卡（两次都走同一条路兜底）。
+        overlay8 = (await openSearchViaMenu(win)) || (await openSearchViaMenu(win));
         if (overlay8) {
           overlayTyped = await typeIntoSearch(win, '周杰伦');
           const overlayDeadline = Date.now() + 3000;

@@ -99,7 +99,7 @@ function useEscapeToDismiss(onDismiss?: () => void): void {
  *
  * 说明条（`caption`）是**可选**的（用户 m02898 第 2 条）：设置卡底部那行灰字
  * 「右划改动即时生效 ·『详细设置』进完整设置页」要整条删掉，而歌单卡底下的
- * 「上划选歌单 · 下划搜索 · 右划设置」照旧留着。所以这里不传 `caption` 就不渲染
+ * 「上划选歌单 · 下划功能菜单 · 右划设置」照旧留着。所以这里不传 `caption` 就不渲染
  * `<footer>`，而不是给设置卡传空串——空串会留下一条只有虚线分隔线的空条。
  */
 function QuickCardShell({
@@ -183,7 +183,7 @@ export function PiQuickPlaylistCard({
     <QuickCardShell
       kind="playlists"
       title={title}
-      caption="上划选歌单 · 下划搜索 · 右划设置"
+      caption="上划选歌单 · 下划功能菜单 · 右划设置"
       onDismiss={onDismiss}
       leaving={leaving}
     >

@@ -55,6 +55,9 @@ import './styles/playlist-picker.css';
 // 波浪流动式 CD 盒阵列的外壳与三层浮层（列名牌 / 右侧详情栏 / 完整曲目单）。
 // 放在最后：它自带 `.pi-rhine*` 前缀（没有历史取值要盖），排末尾只为顺序稳定。
 import './styles/rhine.css';
+// 主人本轮：下滑打开的功能菜单（）——
+// 一块磨砂面板 + 可拖动的功能卡片 + 右上角增删功能的小面板。
+import './styles/feature-menu.css';
 
 const container = document.getElementById('root');
 if (!container) {

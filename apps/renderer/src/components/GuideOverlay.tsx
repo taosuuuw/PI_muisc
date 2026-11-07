@@ -35,7 +35,10 @@ interface GuideStep {
   /** 挖孔的目标（CSS 选择器）；找不到只居中显示。 */
   target?: string;
   /** 手势示意（要画那四支箭头的步骤才给）。 */
-  gestures?: readonly { icon: 'chevronUp' | 'chevronDown' | 'chevronLeft' | 'chevronRight'; label: string }[];
+  gestures?: readonly {
+    icon: 'chevronUp' | 'chevronDown' | 'chevronLeft' | 'chevronRight';
+    label: string;
+  }[];
 }
 
 const GUIDE_STEPS: readonly GuideStep[] = [
@@ -47,7 +50,7 @@ const GUIDE_STEPS: readonly GuideStep[] = [
   {
     kicker: '第 1 步 · 核心手势',
     title: '点空白处，PI 键就在指尖',
-    body: '在播放页任意空白处按一下，那一处就会冒出一颗 PI 圆键。按住它往四个方向划到底再松手：上划去歌单、下划搜索、右划快速设置、左划切换「平凡 / 先锋」两套排版。没划到底就松手＝什么都不做。',
+    body: '在播放页任意空白处按一下，那一处就会冒出一颗 PI 圆键。按住它往四个方向划到底再松手：上划去歌单、下划功能菜单（里面放什么、怎么摆都能自己调）、右划快速设置、左划切换「平凡 / 先锋」两套排版。没划到底就松手＝什么都不做。',
     target: '[data-guide-orb="true"]',
     gestures: [
       { icon: 'chevronUp', label: '上划 · 歌单' },
@@ -132,7 +135,10 @@ function demoOrbStyle(): CSSProperties {
   const width = typeof window === 'undefined' ? 0 : window.innerWidth;
   const height = typeof window === 'undefined' ? 0 : window.innerHeight;
   const left = Math.max(width - DEMO_ORB_RADIUS * 2, DEMO_ORB_RADIUS);
-  const top = Math.min(Math.max(Math.round(height / 2), DEMO_ORB_RADIUS), Math.max(DEMO_ORB_RADIUS, height - DEMO_ORB_RADIUS));
+  const top = Math.min(
+    Math.max(Math.round(height / 2), DEMO_ORB_RADIUS),
+    Math.max(DEMO_ORB_RADIUS, height - DEMO_ORB_RADIUS),
+  );
   return {
     left: `${left - DEMO_ORB_RADIUS}px`,
     top: `${top - DEMO_ORB_RADIUS}px`,
@@ -220,7 +226,12 @@ export function GuideOverlay(): ReactNode {
       {/* 手势那一步指一颗**演示球**：真正的球只在按下时出现，指引却要能一直指着它。
           这个球不可交互（`pointer-events: none`），也不写进任何业务状态。 */}
       {current.target === '[data-guide-orb="true"]' ? (
-        <span className="pi-guide__orb" data-guide-orb="true" style={demoOrbStyle()} aria-hidden="true">
+        <span
+          className="pi-guide__orb"
+          data-guide-orb="true"
+          style={demoOrbStyle()}
+          aria-hidden="true"
+        >
           PI
         </span>
       ) : null}
@@ -288,7 +299,12 @@ export function GuideOverlay(): ReactNode {
             ))}
           </div>
           <div className="pi-guide__actions">
-            <button type="button" className="pi-btn pi-btn--ghost" data-guide-skip="true" onClick={close}>
+            <button
+              type="button"
+              className="pi-btn pi-btn--ghost"
+              data-guide-skip="true"
+              onClick={close}
+            >
               跳过
             </button>
             {step > 0 ? (
