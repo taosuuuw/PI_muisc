@@ -394,6 +394,13 @@ export class RhineScene {
   private last = 0;
   private raf = 0;
   private active = false;
+  /**
+   * 窗口被收进托盘 / 最小化时挂起：`tick()` 直接不排下一帧。
+   *
+   * 不用 `setActive(false)` 代替：那会把这一层淡出、并在回来时重播开场镜头。
+   * 挂起只停渲染，不动 reveal / intro 这些状态。
+   */
+  private suspended = false;
   private frameCount = 0;
   private fpsWindow = 0;
   private fps = 0;
@@ -1675,7 +1682,33 @@ export class RhineScene {
     this.raf = requestAnimationFrame(this.tick);
   }
 
+  /**
+   * 挂起 / 恢复渲染（主进程推的窗口可见性）。
+   *
+   * 挂起时立即取消已排的那一帧，并让 `tick()` 拒绝再排——托盘里不再出帧、不再烘封面。
+   * 恢复时走 `wake()`：它会按时间戳判断旧句柄是否已死，必要时重新点火。
+   */
+  setSuspended(suspended: boolean): void {
+    if (suspended === this.suspended) return;
+    this.suspended = suspended;
+    if (suspended) {
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+      return;
+    }
+    this.wake();
+  }
+
+  /** 现在是不是挂起状态（冒烟 / 诊断用）。 */
+  isSuspended(): boolean {
+    return this.suspended;
+  }
+
   private tick = (time: number): void => {
+    if (this.suspended) {
+      this.raf = 0;
+      return;
+    }
     this.lastTickMs = performance.now();
     const seconds = time / 1000;
     const dt = this.last === 0 ? 0.016 : Math.min(Math.max(seconds - this.last, 0), 0.05);

@@ -726,6 +726,65 @@ async function toggleDesktopCover(): Promise<{ enabled: boolean }> {
   return { enabled: true };
 }
 
+/** 把「窗口露在屏幕上没有」推给渲染层（收进托盘 / 最小化 = false）。 */
+function notifyWindowVisibility(visible: boolean): void {
+  const win = mainWindow;
+  if (win === null || win.isDestroyed()) return;
+  win.webContents.send(EVT.windowVisibility, { visible });
+}
+
+/**
+ * 给渲染进程发一次「内存吃紧」信号（Chromium 自己的内存压力通知）。
+ *
+ * 为什么需要它：实测播放页的内存会一路涨到 1.3GB，等动画全停了（连一条 CSS 动画都不剩、
+ * DOM 只有 173 个节点）也**不退**——那部分不是 JS 泄漏（堆一直 42MB 不动），而是渲染进程里
+ * 可以回收的缓存：解码后的封面位图、Skia 的栅格缓存、合成层表面。Chromium 平时不主动还给
+ * 系统，只在**收到内存压力**（Windows 内存不足、或页面被隐藏）时才整片清掉。
+ *
+ * 用 DevTools 协议里的 `Memory.simulatePressureNotification` 手动触发同一个回收路径：
+ * - `moderate`：温和回收，界面不闪（定时用这个）；
+ * - `critical`：狠一点，收进托盘/最小化时用，反正人看不见。
+ *
+ * 调试器被别的东西占着（比如开着 DevTools）时直接跳过，不能因为省内存把开发工具弄坏。
+ */
+/** 让渲染进程立刻跑一次 GC（内存压力管不到 V8 的堆，得单独说一声）。 */
+function purgeJavaScriptMemory(): void {
+  const win = mainWindow;
+  if (win === null || win.isDestroyed()) return;
+  const debugger_ = win.webContents.debugger;
+  try {
+    if (!debugger_.isAttached()) debugger_.attach('1.3');
+    void debugger_.sendCommand('HeapProfiler.collectGarbage').catch(() => undefined);
+  } catch {
+    // 通道不可用就算了，GC 只是锦上添花。
+  }
+}
+
+let memoryTrimCount = 0;
+let memoryTrimState = 'unknown';
+
+function notifyMemoryPressure(level: 'moderate' | 'critical'): void {
+  const win = mainWindow;
+  if (win === null || win.isDestroyed()) return;
+  const debugger_ = win.webContents.debugger;
+  memoryTrimCount += 1;
+  try {
+    if (!debugger_.isAttached()) debugger_.attach('1.3');
+    void debugger_
+      .sendCommand('Memory.simulatePressureNotification', { level })
+      .then(() => {
+        memoryTrimState = 'ok:' + level;
+      })
+      .catch((error: unknown) => {
+        memoryTrimState =
+          'send-failed:' + (error instanceof Error ? error.message : String(error));
+      });
+  } catch (error) {
+    // 已被占用 / 协议版本不支持：记下来，下一次窗口隐藏时还有一次机会。
+    memoryTrimState = 'attach-failed:' + (error instanceof Error ? error.message : String(error));
+  }
+}
+
 /**
  * 托盘菜单内容。
  *
@@ -746,6 +805,18 @@ function trayMenuTemplate(): Electron.MenuItemConstructorOptions[] {
           console.error('[pi/desktop-cover] 托盘菜单切换失败：', error);
           refreshTrayMenu();
         });
+      },
+    },
+    { type: 'separator' },
+    {
+      /*
+       * 手动回收：点一下任务管理器里的占用应当当场掉一截。
+       * 既给主人自己验效果，也方便对比「自动回收到底有没有在工作」。
+       */
+      label: '清理内存',
+      click: () => {
+        notifyMemoryPressure('critical');
+        purgeJavaScriptMemory();
       },
     },
     { type: 'separator' },
@@ -987,6 +1058,36 @@ function createWindow(): void {
     },
   });
 
+  /*
+   * 窗口可见性（省内存的第一道闸）：
+   *
+   * 收进托盘之后，Electron **不会**把页面置成 hidden（`visibilityState` 仍是 'visible'），
+   * 渲染层那些「靠 visibilityState 判后台」的组件就照常跑定时器、烘 3D 封面、重绘雨窗。
+   * 主进程这里据实推送，渲染层收到后停掉重活（见 `state/app-visibility.ts`）。
+   */
+  mainWindow.on('hide', () => {
+    notifyWindowVisibility(false);
+    // 藏起来时把缓存整片还给系统（实测能退回 200MB 上下）。
+    notifyMemoryPressure('critical');
+  });
+  mainWindow.on('show', () => notifyWindowVisibility(true));
+  mainWindow.on('minimize', () => notifyWindowVisibility(false));
+  mainWindow.on('restore', () => notifyWindowVisibility(true));
+
+  /*
+   * 定时温和回收：Chromium 只在「内存吃紧」时才还缓存，桌面端长时间播放没人给它这个信号，
+   * 于是那 1GB 会一直攥着。每 60 秒发一次 moderate，缓存里的东西真要用时再解码一遍，
+   * 代价只有一次图片重解码，换来内存不再单调爬升。窗口不可见时跳过（隐藏时已经有 critical）。
+   */
+  const memoryTrimTimer = setInterval(() => {
+    if (mainWindow === null || mainWindow.isDestroyed()) return;
+    if (!mainWindow.isVisible()) return;
+    notifyMemoryPressure('moderate');
+    // 顺带把 V8 的堆也收一次（歌词/列表那些短命对象），内存压力管不到这一块。
+    purgeJavaScriptMemory();
+  }, 45_000);
+  mainWindow.once('closed', () => clearInterval(memoryTrimTimer));
+
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show();
     /*
@@ -1086,6 +1187,7 @@ function createWindow(): void {
 
   /** 页面加载成功就把「渲染进程重试」的计数清零（见上面 `render-process-gone` 那段自愈）。 */
   mainWindow.webContents.on('did-finish-load', () => {
+    notifyWindowVisibility(mainWindow?.isVisible() === true);
     if (renderRelaunchAttempts > 0) {
       console.info(`[pi] 渲染进程第 ${renderRelaunchAttempts} 次重试后加载成功`);
       renderRelaunchAttempts = 0;
@@ -1098,6 +1200,12 @@ function createWindow(): void {
      */
     const win = mainWindow;
     if (!win) return;
+    /*
+     * 上一个采样点的渲染进程占用。切歌这类瞬时动作会在一个采样间隔里凭空多出几百兆
+     * （实测 584MB → 1408MB → 403MB，前后两个采样点都正常），既然只活几秒，
+     * 就在发现的那一下立刻发一次内存压力，把它按回去，而不是等 60 秒的定时器。
+     */
+    let lastTabMb = 0;
     const sample = async (): Promise<void> => {
       try {
         const renderer = await win.webContents.executeJavaScript(
@@ -1105,6 +1213,53 @@ function createWindow(): void {
              const mem = performance.memory;
              const canvases = Array.from(document.querySelectorAll('canvas'));
              return {
+               // 后台（收进托盘）时这里应当是 hidden / 采样到的内存也应明显回落 —— 用来验证省内存的效果。
+               pageHidden: document.visibilityState === 'hidden',
+               appHidden: document.documentElement.dataset.appHidden === 'true',
+               rhine: window.__piRhine !== undefined,
+               /*
+                * 雨窗的动态折射场：每批都要分配一块像素数组、转给 worker 编码 PNG、再换 SVG 贴图。
+                * frames 是 rAF 帧数、writes 是编码提交次数 —— 用它和 tab 内存对照，
+                * 就能看出「增长到底是雨窗在喂，还是别处」。
+                */
+               /*
+                * 正在跑的 CSS 动画条数、沉浸背景在不在、歌词字素数量 —— 用来把「内存涨」和
+                * 「谁在逐帧重绘/重栅格」对起来看（隐藏窗口时 Chromium 会回收这些缓存，
+                * 所以只要对比可见/隐藏两段就能判断是不是合成层在喂）。
+                */
+               anims:
+                 typeof document.getAnimations === 'function'
+                   ? document.getAnimations().filter((a) => a.playState === 'running').length
+                   : null,
+               /*
+                * 按动画名分组，并区分「目标元素真的在渲染」（display:none 的元素上动画仍在跑，
+                * 但不出帧）。这样一眼就能看出那几十条动画到底是谁的、是不是装饰层。
+                */
+               animsBy: (() => {
+                 const names = {};
+                 if (typeof document.getAnimations !== 'function') return names;
+                 for (const animation of document.getAnimations()) {
+                   if (animation.playState !== 'running') continue;
+                   const target = animation.effect && animation.effect.target;
+                   const rendered =
+                     target instanceof Element && target.getClientRects().length > 0;
+                   const name =
+                     animation.animationName || animation.transitionProperty || 'other';
+                   const key = rendered ? name : name + ':hidden';
+                   names[key] = (names[key] || 0) + 1;
+                 }
+                 return names;
+               })(),
+               perf: document.querySelector('.pi-app')?.dataset.perf ?? null,
+               immersive: document.querySelector('.pi-immersive')?.dataset.base ?? null,
+               lyricWords: document.querySelectorAll('.pi-lyricstage__word').length,
+               rain: window.__PI_RAIN_PROBE__
+                 ? {
+                     frames: window.__PI_RAIN_PROBE__.frames,
+                     writes: window.__PI_RAIN_PROBE__.lensWrites,
+                     drops: window.__PI_RAIN_PROBE__.drops,
+                   }
+                 : null,
                heap: mem ? { used: mem.usedJSHeapSize, total: mem.totalJSHeapSize } : null,
                dom: document.getElementsByTagName('*').length,
                canvases: canvases.length,
@@ -1114,8 +1269,25 @@ function createWindow(): void {
              };
            })()`,
         );
+        const tabMb = (() => {
+          const tab = app.getAppMetrics().find((metric) => metric.type === 'Tab');
+          return tab ? tab.memory.workingSetSize / 1024 : 0;
+        })();
+        const spiking = lastTabMb > 0 && tabMb - lastTabMb > 400;
+        lastTabMb = tabMb;
+        /*
+         * 两条触发：一次跳变超过 400MB（切歌那种瞬时峰），或者**绝对水位已经超过 800MB**。
+         * 后者针对「已经涨上去就下不来」：光靠 60 秒定时器追不上每秒几十兆的分配速度，
+         * 所以每个采样点都看一眼绝对水位，超了就当场回收。
+         */
+        if (spiking || tabMb > 800) notifyMemoryPressure('critical');
+
         const report = {
           at: new Date().toISOString(),
+          // 主进程眼里的窗口状态：收进托盘时是 false。和渲染层自己报的 pageHidden 对着看。
+          windowVisible: win.isVisible(),
+          trims: memoryTrimCount,
+          trimState: memoryTrimState,
           main: process.memoryUsage().heapUsed,
           renderer,
           metrics: app.getAppMetrics().map((m) => ({

@@ -51,6 +51,20 @@ input {
   background: transparent;
 }
 
+/*
+ * 窗口被收进托盘 / 最小化（主进程推的可见性，见 state/app-visibility.ts）：
+ * 把整棵树的动画就地暂停。
+ *
+ * rAF 驱动的动画在隐藏窗口里本来就不出帧，但 CSS animation 的计时器仍会跑，
+ * 那些逐字、辉光、雨丝的关键帧白白推进、还可能触发样式重算。暂停之后托盘里既不重绘
+ * 也不推进，回来时从原处继续（不是重新开始）。
+ */
+html[data-app-hidden='true'] *,
+html[data-app-hidden='true'] *::before,
+html[data-app-hidden='true'] *::after {
+  animation-play-state: paused !important;
+}
+
 /* ---------------------------------------------------------------- *
  * 应用骨架：标题栏 / 侧边栏 / 主区 / 播放条
  * ---------------------------------------------------------------- */

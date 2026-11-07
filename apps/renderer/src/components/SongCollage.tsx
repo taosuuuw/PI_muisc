@@ -1241,9 +1241,14 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
           // folia 的封面按 `max(rect) × 相机缩放 × DPR` 取图：小片别拉原图，大片别糊。
           // 取 64 的整数倍，避免同一张卡因为四舍五入反复换 URL 重新下载。
           const wanted = Math.max(item.width, item.height) * pixelScale;
+          /*
+           * 峰值的大头是**封面的解码位图**：一张 768px 的封面解码后约 2.3MB 显存/内存，
+           * 512px 只要 1MB。整面墙同时在 DOM 里的封面可能有几百张，所以上限压到 512 ——
+           * 墙上的卡片最大也就 808px 世界像素、再乘相机与 DPR 才需要 768，实际观感差别很小。
+           */
           const cover = coverAt(
             song.album?.coverUrl,
-            Math.min(768, Math.max(192, Math.round(wanted / 64) * 64)),
+            Math.min(512, Math.max(192, Math.round(wanted / 64) * 64)),
           );
           // 标题字号跟着卡片走（folia 的 `LatticeTitle` 是按卡片宽度缩字号的）；歌手沿用 folia 的固定小号字。
           const copySize = isCenter

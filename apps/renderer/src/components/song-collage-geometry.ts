@@ -94,8 +94,14 @@ export const EXPANSION_SIZE = EXPANSION_COLS * COLLAGE_PITCH - COLLAGE_GAP;
 
 /** folia `layout.ts`：`FIELD_ASPECT = 2.2` / `MAX_RENDERED_INSTANCES = 400` / 剔除 `OVERSCAN = 500`。 */
 export const FIELD_ASPECT = 2.2;
-export const MAX_RENDERED_SLOTS = 400;
-export const OVERSCAN = 500;
+/*
+ * 上限从 400 收到 280（内存优化）：视口里同时存在的封面图片直接决定解码位图的总量，
+ * 峰值那条 1.9GB 的样本里同时挂着 701 张图。280 张在 1080p 上仍然比视口能看到的槽多得多，
+ * 只有把相机拉到极远（世界缩到很小）时才会触发截断。
+ */
+export const MAX_RENDERED_SLOTS = 280;
+/* 预取外扩同样收一档（500 → 360）：视野外的槽只用来避免拖动时露白，360 已够。 */
+export const OVERSCAN = 360;
 
 /**
  * 世界至少要比视口大出这么多**屏幕**像素（居中后两侧各一半）。

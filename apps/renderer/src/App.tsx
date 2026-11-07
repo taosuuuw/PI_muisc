@@ -17,6 +17,7 @@ import { ShortcutLayer } from './components/ShortcutLayer';
 import { StyleToast } from './components/StyleToast';
 import { DynamicIsland } from './components/DynamicIsland';
 import { StartupIntro } from './components/StartupIntro';
+import { EVT, subscribeEvent } from './bridge';
 import { applyAccentToRoot } from './lib/accent';
 import { useIdle } from './lib/idle';
 import { useLastPlayed } from './lib/last-played';
@@ -27,6 +28,7 @@ import { HomePage } from './pages/HomePage';
 import { MinePage } from './pages/MinePage';
 import { PlaylistPage } from './pages/PlaylistPage';
 import { SearchPage } from './pages/SearchPage';
+import { useAppVisibility } from './state/app-visibility';
 import { useUi, type AvantStyle, type UiStyle } from './state/ui';
 
 /**
@@ -157,6 +159,36 @@ function useAccent(scheme: 'light' | 'dark'): void {
   useEffect(() => {
     applyAccentToRoot(document.documentElement, mode, color, scheme === 'dark');
   }, [mode, color, scheme]);
+}
+
+/**
+ * 窗口可见性（省内存的第一道闸）。
+ *
+ * 两个来源**同时看**：
+ * - 主进程推的 `EVT.windowVisibility`：收进托盘（`BrowserWindow.hide()`）时 Electron
+ *   不会把页面置成 hidden，只有主进程知道「人已经看不见它了」；
+ * - 页面自己的 `visibilitychange`：被别的窗口完全盖住 / 最小化时 Chromium 会置 hidden。
+ *
+ * 结果落到两处：`state/app-visibility.ts`（重活组件订阅它停手）与
+ * `<html data-app-hidden>`（CSS 把重动画就地暂停）。
+ */
+function useWindowVisibility(): void {
+  useEffect(() => {
+    const apply = (visible: boolean): void => {
+      const next = visible && document.visibilityState !== 'hidden';
+      useAppVisibility.getState().setVisible(next);
+      document.documentElement.dataset.appHidden = next ? 'false' : 'true';
+    };
+    const off = subscribeEvent(EVT.windowVisibility, ({ visible }) => apply(visible));
+    const onChange = (): void => apply(useAppVisibility.getState().visible);
+    document.addEventListener('visibilitychange', onChange);
+    apply(true);
+    return () => {
+      off();
+      document.removeEventListener('visibilitychange', onChange);
+      delete document.documentElement.dataset.appHidden;
+    };
+  }, []);
 }
 
 /**
@@ -335,6 +367,24 @@ const PAGE_LEAVE_MS = 640;
  */
 export function App(): ReactNode {
   const nav = useUi((s) => s.nav);
+  // 收进托盘 / 最小化之后停止重活（3D 封面烘焙、雨窗重绘、装饰动画）。
+  useWindowVisibility();
+  const appVisible = useAppVisibility((state) => state.visible);
+  /**
+   * 收进托盘超过 15 秒才**释放**莱茵层（WebGL 上下文 + 封面图集纹理，实测占 GPU 一百多 MB）。
+   *
+   * 为什么不在隐藏的那一刻就拆：主人经常用 Ctrl+D 收一下再打开，为了省几十秒内存重建场景、
+   * 再等一轮封面烘焙不划算。隐藏超过 15 秒说明这次真走了，才值得拆。
+   */
+  const [rhineReleased, setRhineReleased] = useState(false);
+  useEffect(() => {
+    if (appVisible) {
+      setRhineReleased(false);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setRhineReleased(true), 15_000);
+    return () => window.clearTimeout(timer);
+  }, [appVisible]);
   /*
    * 调试入口：把 UI store 挂到 window 上（`__piUiStore.getState()`）。
    *
@@ -498,7 +548,7 @@ export function App(): ReactNode {
           挂在根上是因为它要盖住整页（`inset: 0`），且进出场是它自己的相机运动；
           `active` 为假时它只是一层待命的壳（场景留着，下次进来不用重建）。
           「降低性能开销」开启时不挂载：Rhine 是 WebGL 场景 + 后期处理，显存和 GPU 占用最大。 */}
-      {rhineSkin && !lowPerformance ? (
+      {rhineSkin && !lowPerformance && !rhineReleased ? (
         <RhineLayer
           active={rhineActive}
           source={rhineSource}

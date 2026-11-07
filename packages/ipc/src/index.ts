@@ -1219,6 +1219,15 @@ export const EVT = {
   mediaCommand: 'media:command',
   /** 桌面封面开关真变了（托盘 / 快捷键 / 右上角那颗键都能触发）：渲染层据此点亮按钮。 */
   desktopCoverChanged: 'window:desktop-cover-changed',
+  /**
+   * 窗口真的露在屏幕上了没有（收进托盘 / 最小化时为 false）。
+   *
+   * 为什么必须由主进程推：Electron 的 `BrowserWindow.hide()` **不会**把渲染层的
+   * `document.visibilityState` 置成 hidden（收进托盘之后它仍是 'visible'），
+   * 于是所有「靠 visibilityState 判后台」的组件照样跑定时器、照样烧 GPU。
+   * 主进程在 hide / show / minimize / restore 时推一条，渲染层据此停掉重活。
+   */
+  windowVisibility: 'window:visibility',
 } as const;
 
 export type Channel = (typeof CH)[keyof typeof CH];
@@ -1231,6 +1240,7 @@ export interface EventMap {
   [EVT.downloadsChanged]: DownloadTask[];
   [EVT.mediaCommand]: MediaCommand;
   [EVT.desktopCoverChanged]: { enabled: boolean };
+  [EVT.windowVisibility]: { visible: boolean };
 }
 
 /** 通道 → { 入参, 出参 }。主进程与 preload 都以此表为准。 */

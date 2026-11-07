@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProper
 import { useQueries, useQuery } from '@tanstack/react-query';
 import type { Playlist, Song } from '@pi/shared';
 import { CH, invoke } from '../bridge';
+import { useAppVisibility } from '../state/app-visibility';
 import { coverAt } from '../lib/cover';
 import { artistNames, formatDuration } from '../lib/format';
 import { ROW_ORIGIN } from '../rhine/rhine-constants';
@@ -364,6 +365,12 @@ export function RhineLayer(props: RhineLayerProps): ReactNode {
   /* 开场镜头完全由场景里的关键帧轨道负责，这里不再做任何画面处理。 */
 
 
+  /**
+   * 窗口露在屏幕上没有（主进程推）。收进托盘 / 最小化时把预热与统计定时器停掉 ——
+   * 这两个是**定时器**，不像 rAF 那样会随窗口隐藏自然停下，会一直在后台烘封面。
+   */
+  const appActive = useAppVisibility((state) => state.visible);
+
   /* ---------------------------------------------------------------- 场景生命周期 */
 
   useEffect(() => {
@@ -491,6 +498,8 @@ export function RhineLayer(props: RhineLayerProps): ReactNode {
      * 这里补一处「创建完成即发令」，与 active 那条路径互为兜底。
      */
     if (activeRef.current) scene.beginWarmup();
+    // 建于后台（托盘里重建）时立刻挂起，别先跑几帧再停。
+    scene.setSuspended(!useAppVisibility.getState().visible);
     return () => {
       scene.dispose();
       sceneRef.current = null;
@@ -507,6 +516,11 @@ export function RhineLayer(props: RhineLayerProps): ReactNode {
     // 只建一次：后续的变化都走 setCatalog / setLevel / setTheme（重建等于把相机与封面全丢掉）。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /** 可见性一变就把场景挂起 / 唤醒（挂起只停渲染，不动 reveal 与开场镜头）。 */
+  useEffect(() => {
+    sceneRef.current?.setSuspended(!appActive);
+  }, [appActive]);
 
   /**
    * 明暗档跟着 `<html data-theme>` 走（与应用其余部分同一套判据）。
@@ -650,7 +664,7 @@ export function RhineLayer(props: RhineLayerProps): ReactNode {
      * 预热就永远跑不完（`introReady` 一直是假，画面冻在开场第一帧）。
      * 预热自己会在 `introReady` 之后从 `pumpLoader()` 里返回，不需要这里提前关闸。
      */
-    if (!active) return undefined;
+    if (!active || !appActive) return undefined;
     const timer = window.setInterval(() => {
       const scene = sceneRef.current;
       if (scene === null) return;
@@ -669,7 +683,7 @@ export function RhineLayer(props: RhineLayerProps): ReactNode {
       setLoadProgress((prev) => (Math.abs(next - prev) > 0.01 ? next : prev));
     }, 16);
     return () => window.clearInterval(timer);
-  }, [active, booted]);
+  }, [active, appActive, booted]);
 
   /**
    * `data-rhine-stats` 交给冒烟读：4Hz 刷新一次就够（探针不靠它做逐帧断言）。
@@ -679,7 +693,7 @@ export function RhineLayer(props: RhineLayerProps): ReactNode {
    * 跟图集无关（2026-10-24 推荐歌单卡 0% 的排查就是靠这个数定位的）。
    */
   useEffect(() => {
-    if (!active) return undefined;
+    if (!active || !appActive) return undefined;
     const timer = window.setInterval(() => {
       const node = statsRef.current;
       const scene = sceneRef.current;

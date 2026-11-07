@@ -1,3 +1,4 @@
+import { useAppVisibility } from '../state/app-visibility';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { LyricLine, PlayerBackground, Song } from '@pi/shared';
 
@@ -477,12 +478,18 @@ function useDocumentDark(): boolean {
 /** 窗口隐藏时停掉动画（省电，也让后台不占合成线程）。 */
 function useDocumentHidden(): boolean {
   const [hidden, setHidden] = useState(() => document.visibilityState === 'hidden');
+  /*
+   * 收进托盘时 Electron **不会**把页面置成 hidden（`BrowserWindow.hide()` 不改
+   * `visibilityState`），只靠下面那个监听的话，托盘里雨窗照旧每帧重绘。
+   * 所以再并上主进程推的窗口可见性。
+   */
+  const appHidden = !useAppVisibility((state) => state.visible);
   useEffect(() => {
     const onChange = () => setHidden(document.visibilityState === 'hidden');
     document.addEventListener('visibilitychange', onChange);
     return () => document.removeEventListener('visibilitychange', onChange);
   }, []);
-  return hidden;
+  return hidden || appHidden;
 }
 
 /** `prefers-reduced-motion: reduce`：CSS 里已经静止，这里主要为了把状态写进 `data-` 供冒烟核对。 */
@@ -749,9 +756,7 @@ export function ImmersiveBackground({
       data-theme-source={palette.source}
       data-scheme={dark ? 'dark' : 'light'}
       /* 底图是原封面、莫奈那条洗色管线烤的图，还是用户自己挑的背景——CSS 靠它决定压暗层退几档。 */
-      data-base={
-        customBackground !== null ? 'custom' : posterUrl === null ? 'cover' : 'poster'
-      }
+      data-base={customBackground !== null ? 'custom' : posterUrl === null ? 'cover' : 'poster'}
       /* 封面海报背景（2026-11-01）：CSS 据此把封面层的呼吸/漂移全部停掉，并显示双色网点两层。 */
       data-cover-poster={coverPoster && customBackground === null ? 'true' : 'false'}
       /* 用户本轮第 3 条后半段：背景氛围光的总开关（关掉时 CSS 把 `__aura` / `__bloom` /

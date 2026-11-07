@@ -106,11 +106,15 @@ async function analyze(song: Song, src: string): Promise<TrackProfile | undefine
       return undefined;
     }
     const bytes = await response.arrayBuffer();
-    // decodeAudioData 会 detach 传入的 ArrayBuffer，送一份副本。
+    /*
+     * 直接把这份 ArrayBuffer 交给 decodeAudioData（它会 detach 掉），**不再 slice(0) 复制**。
+     * 原来那句副本的理由是「decodeAudioData 会 detach 传入的 buffer」，但 bytes 解码之后再没
+     * 被用过 —— 等于白白多留一整首的字节（无损一首几十兆）在内存里，正好压在切歌前的预取窗口上。
+     */
     const context = new OfflineAudioContext(1, 1, ANALYZE_SAMPLE_RATE);
     let buffer: AudioBuffer;
     try {
-      buffer = await context.decodeAudioData(bytes.slice(0));
+      buffer = await context.decodeAudioData(bytes);
     } finally {
       /*
        * 解码完就关掉这个离屏上下文。AudioBuffer 是独立对象，close 之后照样能读；
