@@ -90,7 +90,11 @@ const DESKTOP = path.join(ROOT, 'apps', 'desktop');
 const RENDERER = path.join(ROOT, 'apps', 'renderer');
 const BUILD_ICO = path.join(ROOT, 'build', 'pi.ico');
 const ELECTRON_DIST = path.join(ROOT, 'node_modules', 'electron', 'dist');
-const RELEASE = path.join(ROOT, 'release');
+/*
+ * 产物根目录。默认 release/； 可以打到另一个目录 ——
+ * 老安装包所在的 release/ 有时在别的会话里被占用（写不进去），换目录就能继续出包。
+ */
+const RELEASE = path.join(ROOT, process.env.PI_RELEASE_DIR || 'release');
 const PI_DIR = path.join(RELEASE, 'pi');
 const RESOURCES = path.join(PI_DIR, 'resources');
 const APP_DIR = path.join(RESOURCES, 'app');

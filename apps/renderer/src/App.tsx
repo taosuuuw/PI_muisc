@@ -170,24 +170,31 @@ function useAccent(scheme: 'light' | 'dark'): void {
  *   不会把页面置成 hidden，只有主进程知道「人已经看不见它了」；
  * - 页面自己的 `visibilitychange`：被别的窗口完全盖住 / 最小化时 Chromium 会置 hidden。
  *
- * 结果落到两处：`state/app-visibility.ts`（重活组件订阅它停手）与
- * `<html data-app-hidden>`（CSS 把重动画就地暂停）。
+ * 结果只落到 `state/app-visibility.ts`（重活组件订阅它停手）。
+ *
+ * **以主进程的窗口可见性为准**，页面自己的 `visibilityState` 只用来「再压一档」。
+ * 原来两边是 `&&` 揉在一起、且 `visibilitychange` 回调把 store 的最终值当主进程信号回传，
+ * 于是窗口从托盘恢复时一旦时序错开（渲染进程的 `visibilityState` 还是 hidden），
+ * 就会算出一个永远纠正不回来的 `false`：雨窗不动、莱茵不跑，看起来像卡死。
  */
 function useWindowVisibility(): void {
   useEffect(() => {
-    const apply = (visible: boolean): void => {
-      const next = visible && document.visibilityState !== 'hidden';
-      useAppVisibility.getState().setVisible(next);
-      document.documentElement.dataset.appHidden = next ? 'false' : 'true';
+    /** 主进程那边「窗口是显示着的吗」——单独存一份，别和页面的 visibilityState 搅在一起。 */
+    let windowVisible = true;
+    /** 任何一次事件都只是重新算一遍最终状态，互相之间不会把对方的状态覆盖掉。 */
+    const sync = (): void => {
+      useAppVisibility.getState().setVisible(windowVisible && document.visibilityState !== 'hidden');
     };
-    const off = subscribeEvent(EVT.windowVisibility, ({ visible }) => apply(visible));
-    const onChange = (): void => apply(useAppVisibility.getState().visible);
+    const off = subscribeEvent(EVT.windowVisibility, ({ visible }) => {
+      windowVisible = visible;
+      sync();
+    });
+    const onChange = (): void => sync();
     document.addEventListener('visibilitychange', onChange);
-    apply(true);
+    sync();
     return () => {
       off();
       document.removeEventListener('visibilitychange', onChange);
-      delete document.documentElement.dataset.appHidden;
     };
   }, []);
 }

@@ -52,18 +52,18 @@ input {
 }
 
 /*
- * 窗口被收进托盘 / 最小化（主进程推的可见性，见 state/app-visibility.ts）：
- * 把整棵树的动画就地暂停。
+ * 这里原来有一条 `html[data-app-hidden='true'] * { animation-play-state: paused }`，
+ * 想的是「收进托盘时把 CSS 动画也停掉」。**已经删掉**，因为它会造成一个很难查的 bug：
  *
- * rAF 驱动的动画在隐藏窗口里本来就不出帧，但 CSS animation 的计时器仍会跑，
- * 那些逐字、辉光、雨丝的关键帧白白推进、还可能触发样式重算。暂停之后托盘里既不重绘
- * 也不推进，回来时从原处继续（不是重新开始）。
+ *   · 入场动画（歌词逐行淡入、歌曲卡片、标题……）几乎都是 `from { opacity: 0 }`；
+ *   · `animation-play-state: paused` 把它们冻在**第 0 帧**，也就是全透明；
+ *   · 一旦那个 `data-app-hidden` 标志因为时序问题没被清掉（例如窗口从托盘恢复时，渲染进程的
+ *     `visibilityState` 还没翻回 visible），整页内容就永远停在「什么都没显示」——
+ *     只剩下没有入场动画的背景和播放条（实测复现过：播放页只剩进度条）。
+ *
+ * 隐藏的窗口本来就不出帧，这条省不出多少东西；真正省内存的是 JS 侧的定时器门控
+ * （`useAppVisibility`）与主进程的内存回收，所以这条 CSS 直接不要了。
  */
-html[data-app-hidden='true'] *,
-html[data-app-hidden='true'] *::before,
-html[data-app-hidden='true'] *::after {
-  animation-play-state: paused !important;
-}
 
 /* ---------------------------------------------------------------- *
  * 应用骨架：标题栏 / 侧边栏 / 主区 / 播放条
@@ -4194,6 +4194,38 @@ html[data-desktop-cover='true'] * {
 }
 .pi-lyrics__hint--error {
   color: #e5484d;
+}
+
+/*
+ * 歌词还在路上（等超过 2.5 秒才出现，见 `pages/HomePage.tsx` 的 `slowPending`）。
+ *
+ * 这一块存在的意义是「别让整页看起来像空掉了」：歌词请求挂住时，页面上只剩背景和进度条，
+ * 主人会以为界面坏了。所以给一句低对比度的提示 + 呼吸点，久等还挂就给「重试」。
+ * 用 `min-height` 而不是固定高度，正常加载（提示根本没出现）时不会改变布局。
+ */
+.pi-lyrics__hint[data-lyrics-waiting='slow'] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 72px;
+  /* 淡淡的呼吸：不抢戏，但让人看出"在等"，而不是"空白"。 */
+  animation: pi-lyrics-waiting 1.8s ease-in-out infinite;
+}
+
+.pi-lyrics__hint[data-lyrics-waiting='slow'] .pi-btn {
+  font-size: 12.5px;
+  padding: 4px 10px;
+}
+
+@keyframes pi-lyrics-waiting {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 0.95;
+  }
 }
 
 /* ---- 名片上的四个动作 + 收藏态（第十九轮第 8 条，用户 m02213） --------

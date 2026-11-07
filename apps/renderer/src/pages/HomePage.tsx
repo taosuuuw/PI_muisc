@@ -1489,6 +1489,32 @@ function Lyrics({
     return RANDOM_THEME_POOL[stableThemeIndex(songId, RANDOM_THEME_POOL.length)] ?? configured;
   }, [settings?.lyricTheme, settings?.lyricTuning?.randomThemePerSong, songId]);
 
+  /*
+   * 「歌词请求挂住了」的兜底计时（本轮修「整页什么都没有」）。
+   *
+   * 歌词还没回来时那块占位是**不可见**的（见下面 `body` 的注释），一旦请求真的挂住
+   * （上游没响应 / 多源匹配排队），屏幕上就只剩背景和进度条。这里在 pending 之后
+   * 2.5 秒亮一句「正在读取歌词…」，15 秒还没回来再给「重试」；一回来就清零。
+   * 依赖里带 `songId`：换歌要重新计时，上一首的「慢」不该算到新歌头上。
+   */
+  const [slowPending, setSlowPending] = useState(false);
+  const [tooSlow, setTooSlow] = useState(false);
+  useEffect(() => {
+    if (!query.isPending) {
+      setSlowPending(false);
+      setTooSlow(false);
+      return undefined;
+    }
+    setSlowPending(false);
+    setTooSlow(false);
+    const slowTimer = window.setTimeout(() => setSlowPending(true), 2_500);
+    const stuckTimer = window.setTimeout(() => setTooSlow(true), 15_000);
+    return () => {
+      window.clearTimeout(slowTimer);
+      window.clearTimeout(stuckTimer);
+    };
+  }, [query.isPending, songId]);
+
   const lines = useMemo(() => query.data?.lines ?? [], [query.data]);
   const translated = useMemo(
     () => new Map((query.data?.translated ?? []).map((line) => [line.timeMs, line.text])),
@@ -1573,11 +1599,33 @@ function Lyrics({
   let body: ReactNode;
   if (query.isPending) {
     /*
-     * 用户第五轮第 6 / 10 条：这一态**不再**在这里写「正在读取歌词…」。
-     * 那句话改由顶部灵动岛说（`LoadingIsland`，见下面 `<Stage>` 里那一颗），
-     * 这里只留一块占位，免得歌词区在等待期间整块塌掉、第一句歌词进来时又跳一下。
+     * 用户第五轮第 6 / 10 条：这一态**不再**在这里写「正在读取歌词…」——
+     * 那句话交给顶部灵动岛说（`LoadingIsland`）。这里只留一块占位，免得歌词区在等待期间
+     * 整块塌掉、第一句歌词进来时又跳一下。
+     *
+     * 但「一块空白」有代价：歌词请求偶尔会挂住（上游没有响应 / 多源匹配在排队），
+     * 一挂十几秒，屏幕上就只剩背景和进度条 —— 看起来像「整页什么都没了」。
+     * 所以补一层**兜底文案**：等 2.5 秒还没回来才出现（正常情况下根本看不到，不会闪），
+     * 再等久了给一个「重试」按钮。
      */
-    body = <p className="pi-lyrics__hint" aria-hidden="true" />;
+    body = (
+      <p className="pi-lyrics__hint" data-lyrics-waiting={slowPending ? 'slow' : 'fast'}>
+        {slowPending
+          ? tooSlow
+            ? '歌词一直没回来，可能上游没有响应。'
+            : '正在读取歌词…'
+          : ''}
+        {tooSlow ? (
+          <button
+            type="button"
+            className="pi-btn pi-btn--ghost"
+            onClick={() => void query.refetch()}
+          >
+            重试
+          </button>
+        ) : null}
+      </p>
+    );
   } else if (query.isError) {
     body = (
       <p className="pi-lyrics__hint pi-lyrics__hint--error">
