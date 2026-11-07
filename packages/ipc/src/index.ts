@@ -774,6 +774,36 @@ export type _LocalLibraryListBack = AssertAssignable<
   z.infer<typeof LocalLibraryListSchema>
 >;
 
+/**
+ * 一次「检查更新」的结果。
+ *
+ * 数据来源是 GitHub 仓库的最新 release（tag_name）；网络不通、仓库没有 release、
+ * 或者被限流时**不抛错**，而是把 error 填一句话、hasUpdate 给 false —— 启动时的自检
+ * 不该因为网络问题弹窗打扰主人。
+ */
+export interface UpdateInfo {
+  /** 正在运行的版本（app.getVersion()，即 package.json 的 version）。 */
+  currentVersion: string;
+  /** 最新 release 的版本号（去掉前缀 v）；查不到就是 null。 */
+  latestVersion: string | null;
+  hasUpdate: boolean;
+  /** 这次 release 的页面地址（点「前往下载」就开这个）。 */
+  releaseUrl: string | null;
+  releaseName: string | null;
+  publishedAt: string | null;
+  error: string | null;
+}
+
+export const UpdateInfoSchema = z.object({
+  currentVersion: z.string(),
+  latestVersion: z.string().nullable(),
+  hasUpdate: z.boolean(),
+  releaseUrl: z.string().nullable(),
+  releaseName: z.string().nullable(),
+  publishedAt: z.string().nullable(),
+  error: z.string().nullable(),
+});
+
 export const RuntimeInfoSchema = z.object({
   platform: z.string(),
   arch: z.string(),
@@ -1117,6 +1147,8 @@ export type MediaStateReport = z.input<typeof MediaStateReportSchema>;
 
 export const CH = {
   appInfo: 'app:info',
+  /** 检查新版本（用户本轮要求：启动时查一次，有更新就在灵动岛上提示）。 */
+  updateCheck: 'update:check',
   accountCapability: 'account:capability',
   settingsGet: 'settings:get',
   settingsPatch: 'settings:patch',
@@ -1246,6 +1278,7 @@ export interface EventMap {
 /** 通道 → { 入参, 出参 }。主进程与 preload 都以此表为准。 */
 export interface RouteMap {
   [CH.appInfo]: { input: void; output: RuntimeInfo };
+  [CH.updateCheck]: { input: void; output: UpdateInfo };
   [CH.accountCapability]: { input: void; output: AccountCapability };
   [CH.settingsGet]: { input: void; output: Settings };
   [CH.settingsPatch]: {
@@ -1464,6 +1497,7 @@ export const INPUT_SCHEMAS: Record<string, z.ZodType> = {
 /** 出参校验器，用于开发期契约测试。 */
 export const OUTPUT_SCHEMAS: Record<string, z.ZodType> = {
   [CH.appInfo]: RuntimeInfoSchema,
+  [CH.updateCheck]: UpdateInfoSchema,
   [CH.accountCapability]: AccountCapabilitySchema,
   [CH.settingsGet]: SettingsSchema,
   [CH.settingsPatch]: SettingsSchema,

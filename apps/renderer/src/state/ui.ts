@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { SettingsTabId } from '../components/SettingsFrame';
 import type { Playlist } from '@pi/shared';
 import { persistAccent, readStoredAccent, type AccentMode } from '../lib/accent';
 import type { Point } from '../lib/drag-snap';
@@ -369,7 +370,14 @@ interface UiState {
    * 翻成 true 之后设置框从屏幕中心「流」出来（见 `components/SettingsOverlay.tsx`）。
    */
   settingsOpen: boolean;
-  openSettings: () => void;
+  /**
+   * 打开设置时想落到哪个 tab（可选）。
+   *
+   * 用于「有新版本可以更新」那条灵动岛：点它要直接翻到「关于」那一页看版本差异。
+   * 设置页自己在挂载时读一次并清空，之后 tab 还是它自己的 `useState` 说了算。
+   */
+  settingsTab: SettingsTabId | null;
+  openSettings: (tab?: SettingsTabId) => void;
   closeSettings: () => void;
 
   /**
@@ -643,8 +651,9 @@ export const useUi = create<UiState>((set) => ({
   closeSearch: () => set({ searchOpen: false }),
 
   settingsOpen: false,
+  settingsTab: null,
   // 注意：`openSettings` 只负责「框流出来」这一段；调用方（抽屉项 / 悬浮 PI 键的快捷设置卡）自己决定要不要先收起自己。
-  openSettings: () => set({ settingsOpen: true }),
+  openSettings: (tab) => set({ settingsOpen: true, settingsTab: tab ?? null }),
   closeSettings: () => set({ settingsOpen: false }),
 
   // 首次使用指引（用户第五轮第 1 条）。初值 false：**要不要自动弹**由组件按

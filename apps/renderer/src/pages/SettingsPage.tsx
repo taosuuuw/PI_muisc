@@ -56,6 +56,16 @@ import type { AccentMode } from '../lib/accent';
 export function SettingsPage(): ReactNode {
   const settings = useSettings();
   const [tab, setTab] = useState<SettingsTabId>('audio');
+  /*
+   * 「有新版本可以更新」那条灵动岛点进来时要直接落到「关于」页：那边有个 `settingsTab`
+   * 的一次性请求，读走就清空，之后 tab 仍归这个组件的 useState 管。
+   */
+  const requestedTab = useUi((state) => state.settingsTab);
+  useEffect(() => {
+    if (requestedTab === null) return;
+    setTab(requestedTab);
+    useUi.setState({ settingsTab: null });
+  }, [requestedTab]);
 
   const value = settings.data;
 
@@ -2570,6 +2580,9 @@ function AccountTab(): ReactNode {
           官方扫码登录，cookie 只留在本机
         </p>
       </section>
+
+      {/* 用户本轮要求：「更新」不要单独一栏，放到账号页里来（账号卡下面是版本卡）。 */}
+      <UpdateSection />
     </div>
   );
 }
@@ -2871,4 +2884,120 @@ function timeAgo(ms: number): string {
   if (diff < 3_600_000) return `${Math.round(diff / 60_000)} 分钟前`;
   if (diff < 86_400_000) return `${Math.round(diff / 3_600_000)} 小时前`;
   return `${Math.round(diff / 86_400_000)} 天前`;
+}
+
+/**
+ * 「关于」页（用户本轮要求：有新版本时从灵动岛点进来，在这里看版本差异并去下载）。
+ *
+ * 数据来自主进程的 `updateCheck`：它自己去问 GitHub 的最新 release，失败只把原因写进
+ * `error`（不抛错），所以这里永远能画出来，只是「最新版本」那一行可能显示查不到。
+ */
+
+
+/**
+ * 「更新」卡片（用户本轮要求：不单独占一栏，放进**账号页**里，账号卡下面是它）。
+ *
+ * 视觉上不是一堆设置行，而是一张「关于这张唱片」的卡片：
+ * 左边一枚 π 徽标 + 版本号，右边一枚状态胶囊（有新版本 / 已是最新 / 检查中），
+ * 下面两行明细（最新版本、发布时间），最后右下角两个按钮。
+ */
+function UpdateSection(): ReactNode {
+  const appInfo = useQuery({
+    queryKey: ['appInfo'],
+    queryFn: () => invoke(CH.appInfo),
+    staleTime: Infinity,
+  });
+  const update = useQuery({
+    queryKey: ['updateCheck'],
+    queryFn: () => invoke(CH.updateCheck),
+    // 主进程侧还缓存 10 分钟，这里给一分钟就够：切 tab 回来不会重复打网络。
+    staleTime: 60_000,
+  });
+  const info = update.data;
+  const current = appInfo.data?.appVersion ?? info?.currentVersion ?? '…';
+  const hasUpdate = info?.hasUpdate === true;
+  const badge = update.isPending
+    ? { key: 'checking', text: '检查中…' }
+    : info?.error
+      ? { key: 'error', text: '检查失败' }
+      : hasUpdate
+        ? { key: 'new', text: '有新版本' }
+        : { key: 'latest', text: '已是最新' };
+
+  return (
+    // 这一块现在挂在账号页里，所以不再自带 `.pi-settings` 容器（会套出双层网格）。
+    <>
+      <section className="pi-card pi-about" data-settings-update={badge.key}>
+        <div className="pi-about__hero">
+          <span className="pi-about__mark" aria-hidden="true">
+            π
+          </span>
+          <div className="pi-about__meta">
+            <span className="pi-about__name">PI 音乐</span>
+            <span className="pi-about__version" data-update-current={current}>
+              v{current}
+            </span>
+          </div>
+          <span className={`pi-about__badge is-${badge.key}`} data-update-badge={badge.key}>
+            {badge.text}
+          </span>
+        </div>
+
+        <p className="pi-about__hint">
+          启动时会自动检查 GitHub 上的最新版本；有新版本会在顶部灵动岛提示「有新版本可以更新」，
+          点它就会回到这里。
+        </p>
+
+        <dl className="pi-about__rows">
+          <div className="pi-about__row">
+            <dt>当前版本</dt>
+            <dd>{current}</dd>
+          </div>
+          <div className="pi-about__row">
+            <dt>最新版本</dt>
+            <dd data-update-latest={info?.latestVersion ?? ''}>
+              {info?.latestVersion ?? (update.isPending ? '检查中…' : '未知')}
+            </dd>
+          </div>
+          <div className="pi-about__row">
+            <dt>发布时间</dt>
+            <dd>
+              {info?.publishedAt
+                ? new Date(info.publishedAt).toLocaleDateString('zh-CN')
+                : hasUpdate
+                  ? (info?.releaseName ?? '—')
+                  : '—'}
+            </dd>
+          </div>
+        </dl>
+
+        {info?.error ? <p className="pi-about__error">检查失败：{info.error}</p> : null}
+
+        <div className="pi-about__actions">
+          <button
+            type="button"
+            className="pi-btn pi-btn--ghost"
+            disabled={update.isFetching}
+            onClick={() => void update.refetch()}
+          >
+            <Icon name="refresh" size={15} />
+            {update.isFetching ? '检查中…' : '检查更新'}
+          </button>
+          {hasUpdate && info?.releaseUrl ? (
+            <button
+              type="button"
+              className="pi-btn pi-btn--primary"
+              onClick={() => {
+                // 外链一律交给系统浏览器（主进程的 setWindowOpenHandler 只放 https）。
+                window.open(info.releaseUrl ?? '', '_blank', 'noopener');
+              }}
+            >
+              <Icon name="download" size={15} />
+              前往下载
+            </button>
+          ) : null}
+        </div>
+      </section>
+    </>
+  );
 }

@@ -29,6 +29,7 @@ import { MinePage } from './pages/MinePage';
 import { PlaylistPage } from './pages/PlaylistPage';
 import { SearchPage } from './pages/SearchPage';
 import { useAppVisibility } from './state/app-visibility';
+import { useIsland } from './state/island';
 import { useUi, type AvantStyle, type UiStyle } from './state/ui';
 
 /**
@@ -370,6 +371,33 @@ export function App(): ReactNode {
   // 收进托盘 / 最小化之后停止重活（3D 封面烘焙、雨窗重绘、装饰动画）。
   useWindowVisibility();
   const appVisible = useAppVisibility((state) => state.visible);
+  /*
+   * 启动自检（用户本轮要求）：起来 4 秒后问一次有没有新版本，有就在顶部灵动岛挂一条
+   * 「有新版本可以更新」——点它收起提示、直接打开设置页的「关于」。
+   *
+   * 为什么延迟 4 秒：启动瞬间正在抢首屏（音源解析、封面、歌词），多打一个 GitHub 请求
+   * 只会让首屏更慢；而且真慢的网络下也不该让主人一上来就看到失败提示（这条只在成功时出现）。
+   */
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void invoke(CH.updateCheck)
+        .then((info) => {
+          if (!info.hasUpdate) return;
+          useIsland.getState().publish({
+            id: 'update',
+            text: '有新版本可以更新',
+            tone: 'info',
+            data: { 'data-update-island': 'true' },
+            onClick: () => {
+              useIsland.getState().dismiss('update');
+              useUi.getState().openSettings('account');
+            },
+          });
+        })
+        .catch(() => undefined);
+    }, 4_000);
+    return () => window.clearTimeout(timer);
+  }, []);
   /**
    * 收进托盘超过 15 秒才**释放**莱茵层（WebGL 上下文 + 封面图集纹理，实测占 GPU 一百多 MB）。
    *

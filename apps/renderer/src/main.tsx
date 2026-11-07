@@ -19,6 +19,7 @@ import './styles/song-cards.css';
 import './styles/song-collage.css';
 // 用户 m08768 第 8 条：设置页改成参考图那样的「带外框的整页 + 分类 tab」。
 import './styles/settings-frame.css';
+import './styles/settings-about.css';
 // 用户 m08768 第 5 条：播放页的情绪背景（App 的播放页里由 `<StageMood>` 挂上）。
 import './styles/immersive-background.css';
 // 主人本轮：播放页的「雨窗」效果（`components/RainWindow.tsx`，开关在设置 → 界面 → 播放页背景）。

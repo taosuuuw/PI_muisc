@@ -54,8 +54,7 @@
 .pi-island {
   display: inline-flex;
   align-items: center;
-  height: var(--pi-island-h);
-  /* 小球态：没有左右内边距，宽度就等于下面那条 `min-width`（24px 的小圆）。 */
+  height: var(--pi-island-h);  /* 小球态：没有左右内边距，宽度就等于下面那条 `min-width`（24px 的小圆）。 */
   padding: 0;
   gap: 0;
   border-radius: 999px;
@@ -184,3 +183,26 @@
     animation-duration: 0.01s;
   }
 }
+
+/*
+ * 可点的岛（「有新版本可以更新」）。
+ *
+ * 整排是 `pointer-events: none`（它浮在顶框拖拽带上方，绝不能把拖窗口那一带吃成死区），
+ * 所以这里**只把这一条自己打开**，而不是整排打开；`-webkit-app-region: no-drag` 保持，
+ * 免得它顺带把窗口拖拽也接管了。
+ */
+.pi-island[data-island-clickable='true'] {
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+  cursor: pointer;
+}
+
+.pi-island[data-island-clickable='true']:hover {
+  background: color-mix(in srgb, var(--pi-island-bg) 78%, var(--pi-primary, #7aa2ff));
+}
+
+.pi-island[data-island-clickable='true']:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--pi-primary, #7aa2ff) 70%, transparent);
+  outline-offset: 2px;
+}
+
