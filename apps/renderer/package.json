@@ -1,6 +1,6 @@
 {
   "name": "@pi/renderer",
-  "version": "0.9.9",
+  "version": "1.0.0",
   "license": "GPL-3.0-or-later",
   "private": true,
   "type": "module",
