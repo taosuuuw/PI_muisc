@@ -848,6 +848,25 @@ export interface Settings {
    * 屏幕 DPR 渲染、合成层与重滤镜削减。代价是画面没那么华丽，换来更低的 GPU 与内存占用。
    */
   lowPerformanceMode: boolean;
+  /**
+   * 全局快捷键（主人本轮：「在详情设置页加入切换托盘/前台 和 切换背景播放页模式的快捷键设置，
+   * 分别是 Ctrl+D 和 Alt+Q」）。
+   *
+   * 两条都必须是**系统级**热键（窗口藏进托盘、或者播放页铺在桌面上时也要生效），所以只能由
+   * 主进程 `globalShortcut` 注册、由这里持久化 —— 不能像窗口内的九条快捷键那样放在
+   * renderer 的 localStorage（主进程读不到它）。
+   *
+   * 值是 Electron 的加速键字符串（`'Ctrl+D'` / `'Alt+Q'`）；空字符串 = 不注册这一条。
+   */
+  globalShortcuts: GlobalShortcuts;
+}
+
+/** 两条全局快捷键的键位（主人本轮给的名字：切换托盘/前台、切换背景播放页模式）。 */
+export interface GlobalShortcuts {
+  /** 切换托盘 / 前台：窗口可见时收进托盘，藏着（或在桌面封面里）时拿到前台。 */
+  toggleWindow: string;
+  /** 切换「背景播放页模式」（桌面封面）：把播放页铺成桌面 / 收回来。 */
+  toggleDesktopCover: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -889,6 +908,9 @@ export const DEFAULT_SETTINGS: Settings = {
   songTransition: 'crossfade',
   // 性能默认全开：画面效果是卖点，觉得吃力的人自己会在设置里开「降低性能开销」。
   lowPerformanceMode: false,
+  // 全局快捷键（主人本轮）：托盘/前台 Ctrl+D、背景播放页模式 Alt+Q。
+  // 两条都不带 Shift / Win，和常见输入法、浏览器热键冲突面最小。
+  globalShortcuts: { toggleWindow: 'Ctrl+D', toggleDesktopCover: 'Alt+Q' },
 };
 
 /**

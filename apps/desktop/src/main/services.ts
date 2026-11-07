@@ -62,13 +62,10 @@ import { LocalLyricStore } from './lyrics/store.js';
 import { createNetworkProviders } from './lyrics/sources.js';
 import { splitPlainText } from './lyrics/parsers.js';
 import { decryptKrc } from './lyrics/kugou-krc.js';
-import {
-  detectLyricFormat,
-  parseLrcOrKrcLike,
-  parseTtmlFile,
-} from './lyrics/file-formats.js';
+import { detectLyricFormat, parseLrcOrKrcLike, parseTtmlFile } from './lyrics/file-formats.js';
 import { DataStorage } from './data-store.js';
 import type { LyricQuery } from './lyrics/types.js';
+import { ListeningStats } from './listening-stats.js';
 
 /** 存储 key 集中在此，避免字符串散落各处拼错。 */
 export const KEYS = {
@@ -138,6 +135,9 @@ export class Services {
   private readonly mediaEntries = new Map<string, ResolvedAudio>();
   /** 音源健康度：连续失败的源会被临时降权，避免每次点歌都在死源上白等超时（H8）。 */
   readonly sourceHealth = new SourceHealthRegistry();
+
+  /** 听歌时长记账（本轮热点图的数据源；主进程按 30 秒结一次账）。 */
+  readonly listening: ListeningStats;
 
   /**
    * L1 第三方聚合源（UNM）。
@@ -218,6 +218,7 @@ export class Services {
   constructor() {
     const userDataDir = app.getPath('userData');
     this.store = new JsonFileDriver({ baseDir: path.join(userDataDir, 'data') });
+    this.listening = new ListeningStats(this.store);
     this.pluginStore = new LxPluginStore(this.store, KEYS.plugins);
 
     this.ncmHost = new NcmServerHost({
@@ -366,6 +367,12 @@ export class Services {
       lyricSourceEnabled: {
         ...DEFAULT_SETTINGS.lyricSourceEnabled,
         ...(stored?.lyricSourceEnabled ?? {}),
+      },
+      // 全局快捷键也是嵌套对象：老设置里整个键都不存在（浅合并会留 undefined，
+      // 主进程读 toggleWindow 时拿到 undefined 就注册不了任何东西）。逐字段兜默认值。
+      globalShortcuts: {
+        ...DEFAULT_SETTINGS.globalShortcuts,
+        ...(stored?.globalShortcuts ?? {}),
       },
     };
     return this.settingsCache;
@@ -708,7 +715,11 @@ export class Services {
 
   /** 所有**候选**音源（含当前未启用的），供设置页展示与手动恢复健康度。 */
   private candidateSources(): MusicSource[] {
-    const sources: MusicSource[] = [buildOfficialSource(this.ncm), this.unmSource, this.localSource];
+    const sources: MusicSource[] = [
+      buildOfficialSource(this.ncm),
+      this.unmSource,
+      this.localSource,
+    ];
     if (this.lxPlugins !== undefined) sources.push(this.lxSource);
     return sources;
   }
@@ -763,7 +774,9 @@ export class Services {
       this.lxPlugins = await this.pluginStore.load();
       if (this.lxPlugins.length > 0) {
         const enabled = this.lxPlugins.filter((plugin) => plugin.enabled).length;
-        console.info(`[pi/source-lx] 已加载 ${this.lxPlugins.length} 个自定义源插件（启用 ${enabled} 个）`);
+        console.info(
+          `[pi/source-lx] 已加载 ${this.lxPlugins.length} 个自定义源插件（启用 ${enabled} 个）`,
+        );
       }
     } catch (error) {
       // 插件存储坏了不能拖垮应用：当作「没有插件」，播放照常。
@@ -1206,8 +1219,7 @@ export class Services {
     const clientAudio: ResolvedAudio = { ...audio };
     delete clientAudio.upstreamHeaders;
     delete clientAudio.localPath;
-    if (!this.media.running)
-      return { audio: clientAudio, attempts: [...attempts] };
+    if (!this.media.running) return { audio: clientAudio, attempts: [...attempts] };
     const key = randomUUID();
     // 代理层拿的是**带**回源头的那一份：它才是真正去 CDN 拉字节的人。
     this.mediaEntries.set(key, audio);
@@ -1423,10 +1435,7 @@ async function probeRemote(
 }
 
 /** 本地探针：读文件头 64KB + 拿文件大小算平均码率，完全不联网。 */
-export async function probeLocalFile(
-  filePath: string,
-  durationMs?: number,
-): Promise<AudioProbe> {
+export async function probeLocalFile(filePath: string, durationMs?: number): Promise<AudioProbe> {
   const handle = await open(filePath, 'r');
   try {
     const buffer = Buffer.alloc(PROBE_HEAD_BYTES);

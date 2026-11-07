@@ -51,6 +51,20 @@ input {
   background: transparent;
 }
 
+/*
+ * 窗口被收进托盘 / 最小化（主进程推的可见性，见 state/app-visibility.ts）：
+ * 把整棵树的动画就地暂停。
+ *
+ * rAF 驱动的动画在隐藏窗口里本来就不出帧，但 CSS animation 的计时器仍会跑，
+ * 那些逐字、辉光、雨丝的关键帧白白推进、还可能触发样式重算。暂停之后托盘里既不重绘
+ * 也不推进，回来时从原处继续（不是重新开始）。
+ */
+html[data-app-hidden='true'] *,
+html[data-app-hidden='true'] *::before,
+html[data-app-hidden='true'] *::after {
+  animation-play-state: paused !important;
+}
+
 /* ---------------------------------------------------------------- *
  * 应用骨架：标题栏 / 侧边栏 / 主区 / 播放条
  * ---------------------------------------------------------------- */
@@ -234,6 +248,27 @@ input {
 }
 .pi-windowcontrols__btn:active {
   transform: scale(0.94);
+}
+/* 桌面封面（本轮）：三键左边的第 4 颗。
+   屏幕上没有边框可借，所以「开着」这件事只能靠图标自己说：屏是实心的 + 主题色。
+   切换期间按钮置灰（要起一个 PowerShell 子进程，连点会叠两次挂载）。 */
+.pi-windowcontrols__btn--cover[data-cover-on='true'] {
+  color: var(--pi-primary);
+}
+.pi-windowcontrols__btn--cover:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.pi-windowcontrols__btn--cover:disabled:hover {
+  transform: none;
+}
+
+/* 桌面封面模式（本轮）：窗口此刻铺在桌面上，拖动窗口 = 把整页拖出屏幕。
+   应用里有好几处 `-webkit-app-region: drag`（顶栏、浮层拉伸条），窗口拖拽由 Chromium
+   在合成器层面接管、CSS 优先级管不到，所以只能按根属性一刀切禁掉。 */
+html[data-desktop-cover='true'],
+html[data-desktop-cover='true'] * {
+  -webkit-app-region: no-drag !important;
 }
 
 /* 用户 m04183 第 1 条：左上品牌块（PI 方块 + PI + 版本号）与它浮出的面板整块删掉了
@@ -1361,7 +1396,9 @@ input {
   background: none;
   cursor: pointer;
   line-height: 0;
-  transition: box-shadow 0.16s ease, transform 0.16s ease;
+  transition:
+    box-shadow 0.16s ease,
+    transform 0.16s ease;
 }
 
 .pi-detail__cover-btn:hover {
@@ -1374,7 +1411,9 @@ input {
 }
 
 .pi-detail[data-playlist-editing='true'] .pi-detail__cover-btn {
-  box-shadow: 0 0 0 2px var(--pi-primary), var(--pi-shadow-float);
+  box-shadow:
+    0 0 0 2px var(--pi-primary),
+    var(--pi-shadow-float);
 }
 
 .pi-detail__cover-hint {

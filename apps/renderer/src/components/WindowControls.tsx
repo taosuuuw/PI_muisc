@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { CH, invoke } from '../bridge';
+import { CH, EVT, errorMessage, invoke, subscribeEvent } from '../bridge';
+import { useIsland } from '../state/island';
 import { useUi } from '../state/ui';
 
 /**
@@ -9,7 +10,8 @@ import { useUi } from '../state/ui';
  *
  * 标题栏整条删掉之后，它原来承担的三件事都搬到这里，但默认全部藏在窗口外，
  * 只有指针贴到窗口外沿的薄带上才向下滑出来：
- * ① 右上：最小化 / 最大化（最大化后变「还原」）/ 关闭 三键 → `<WindowControls />` 右面板；
+ * ① 右上：**桌面封面**（本轮新增，见下）/ 最小化 / 最大化（最大化后变「还原」）/ 关闭 四键
+ *    → `<WindowControls />` 右面板；
  * ② 左上：**整块删掉了**（用户 m04183 第 1 条：「歌曲播放页左上角如图1所示部件删去，并且
  *    点击图标出现的菜单也删去」——图1 就是这块「PI 方块 + PI + v0.1.0 · win32/x64」，
  *    点它开出来的菜单就是导航抽屉）。左上那块面板与它的两张触发热区一并不再渲染；
@@ -36,7 +38,7 @@ const HIDE_DELAY_MS = 240;
  * `.pi-detail__bar` 右上角那枚「添加歌曲」键，所以接近区挂在 window 的 `pointermove` 上算距离，
  * 而不是铺一块透明热区盒子。
  */
-const NEAR_RIGHT_W = 132;
+const NEAR_RIGHT_W = 176;
 const NEAR_RIGHT_H = 96;
 
 type Corner = 'left' | 'right';
@@ -44,7 +46,13 @@ type Corner = 'left' | 'right';
 function MinimizeGlyph(): ReactNode {
   return (
     <svg viewBox="0 0 12 12" width="15" height="15" aria-hidden="true" focusable="false">
-      <path d="M2.2 6h7.6" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+      <path
+        d="M2.2 6h7.6"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
@@ -54,7 +62,16 @@ function MaximizeGlyph({ restored }: { restored: boolean }): ReactNode {
     // 还原：前后两个错开的方框
     return (
       <svg viewBox="0 0 12 12" width="15" height="15" aria-hidden="true" focusable="false">
-        <rect x="2.2" y="3.9" width="5.9" height="5.9" rx="1.3" fill="none" stroke="currentColor" strokeWidth="1.2" />
+        <rect
+          x="2.2"
+          y="3.9"
+          width="5.9"
+          height="5.9"
+          rx="1.3"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.2"
+        />
         <path
           d="M4.5 3.9v-.7a1.3 1.3 0 0 1 1.3-1.3h2.7a1.3 1.3 0 0 1 1.3 1.3v2.7a1.3 1.3 0 0 1-1.3 1.3h-.7"
           fill="none"
@@ -67,7 +84,16 @@ function MaximizeGlyph({ restored }: { restored: boolean }): ReactNode {
   }
   return (
     <svg viewBox="0 0 12 12" width="15" height="15" aria-hidden="true" focusable="false">
-      <rect x="2.4" y="2.4" width="7.2" height="7.2" rx="1.4" fill="none" stroke="currentColor" strokeWidth="1.2" />
+      <rect
+        x="2.4"
+        y="2.4"
+        width="7.2"
+        height="7.2"
+        rx="1.4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+      />
     </svg>
   );
 }
@@ -75,9 +101,69 @@ function MaximizeGlyph({ restored }: { restored: boolean }): ReactNode {
 function CloseGlyph(): ReactNode {
   return (
     <svg viewBox="0 0 12 12" width="15" height="15" aria-hidden="true" focusable="false">
-      <path d="M3 3l6 6M9 3l-6 6" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+      <path
+        d="M3 3l6 6M9 3l-6 6"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+      />
     </svg>
   );
+}
+
+/**
+ * 桌面封面（本轮）：一块显示器，亮着时屏幕被填实 —— 与另外三枚「线条图标」同一套语言，
+ * 一眼能看出「这块屏现在是开着的」。
+ */
+function DesktopCoverGlyph({ on }: { on: boolean }): ReactNode {
+  return (
+    <svg viewBox="0 0 12 12" width="15" height="15" aria-hidden="true" focusable="false">
+      <rect
+        x="1.5"
+        y="2"
+        width="9"
+        height="6.6"
+        rx="1.3"
+        fill={on ? 'currentColor' : 'none'}
+        fillOpacity={on ? 0.9 : 0}
+        stroke="currentColor"
+        strokeWidth="1.2"
+      />
+      <path
+        d="M4.6 10.5h2.8"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+/** 灵动岛上那条「桌面封面」提示的 id（与加载态 / 切风格那两条并列，不会互相顶掉）。 */
+const DESKTOP_COVER_ISLAND = 'desktop-cover';
+
+/**
+ * 桌面封面就是「把**歌曲播放页**铺到桌面上」：开之前先把所有浮层收掉、回到播放页，
+ * 否则铺上去的会是一张设置页 / 搜索结果。
+ *
+ * 只调 store 的公开 action：这些关闭函数各自负责自己的副作用（比如歌单浮层要回上一级），
+ * 直接 `setState` 会把它们绕过去。
+ */
+function leaveOverlaysForDesktopCover(): void {
+  const ui = useUi.getState();
+  if (ui.settingsOpen) ui.closeSettings();
+  if (ui.openedPlaylist !== null) ui.closePlaylist();
+  if (ui.openedSongs !== null) ui.closeSongs();
+  if (ui.openedSongPage !== null) ui.closeSongPage();
+  if (ui.searchOpen) ui.closeSearch();
+  if (ui.guideOpen) ui.closeGuide();
+  if (ui.navOpen) ui.closeNav();
+  if (ui.quickPanel !== 'none') ui.setQuickPanel('none');
+  if (ui.quickPos !== null) ui.setQuickPos(null);
+  if (ui.homePanel !== 'none') ui.setHomePanel('none');
+  if (ui.nav !== 'home') ui.navigate('home');
 }
 
 export function WindowControls(): ReactNode {
@@ -91,11 +177,40 @@ export function WindowControls(): ReactNode {
 
   // 自绘三键只在无边框窗口（Windows）上出现；macOS 是系统红绿灯、Linux 保留系统边框，
   // 再画一套就重了。appInfo 还没回来时先用 UA 顶一下，避免首帧闪一下。
-  const isWindows = info.data ? info.data.platform === 'win32' : navigator.userAgent.includes('Windows');
+  const isWindows = info.data
+    ? info.data.platform === 'win32'
+    : navigator.userAgent.includes('Windows');
 
   const [revealed, setRevealed] = useState<Corner | null>(null);
   const [maximized, setMaximized] = useState(false);
   const hideTimer = useRef<number | null>(null);
+
+  /*
+   * 桌面封面（本轮）：状态由**主进程**说了算 —— 托盘菜单与全局快捷键也能切换它，
+   * 所以这里订阅推送、不做乐观翻转。`busy` 只挡连点：挂载要起一个 PowerShell 子进程，
+   * 连续两次点击会叠出两次挂载。
+   */
+  const [desktopCover, setDesktopCover] = useState(false);
+  const [desktopCoverBusy, setDesktopCoverBusy] = useState(false);
+  const publishIsland = useIsland((state) => state.publish);
+  const dismissIsland = useIsland((state) => state.dismiss);
+
+  useEffect(
+    () => subscribeEvent(EVT.desktopCoverChanged, (payload) => setDesktopCover(payload.enabled)),
+    [],
+  );
+
+  /*
+   * 桌面封面模式下窗口是「桌面的画布」，而应用里好几处 `-webkit-app-region: drag`
+   * （页面顶栏、浮层拉伸条……）会把窗口真的拖走 —— 在普通窗口里那是移动窗口，
+   * 在桌面位置上就变成「整页被拖出屏幕」。这里挂一个根属性，交给 CSS 一刀切禁掉拖拽。
+   */
+  useEffect(() => {
+    document.documentElement.dataset.desktopCover = desktopCover ? 'true' : 'false';
+    return () => {
+      delete document.documentElement.dataset.desktopCover;
+    };
+  }, [desktopCover]);
 
   // 抽屉打开时浮层必须让位：导航抽屉（z-index 21）压不过浮层（56），热区不收起来
   // 就会挡住抽屉顶部与它的遮罩。
@@ -200,8 +315,44 @@ export function WindowControls(): ReactNode {
     void invoke(CH.windowClose);
   };
 
+  /**
+   * 桌面封面：把播放页铺到桌面壁纸层 / 收回来。
+   *
+   * 成功后先收浮层再报一声：挂上去的是**播放页**。失败时把主进程给的原因原样摆到灵动岛上
+   * —— 失败原因多半是「桌面窗口树不认识」（非 Explorer 桌面 / 远程桌面 / 权限），
+   * 用户需要看到具体那句话，而不是「点了没反应」。
+   */
+  const onToggleDesktopCover = (): void => {
+    if (desktopCoverBusy) return;
+    setDesktopCoverBusy(true);
+    void invoke(CH.windowToggleDesktopCover)
+      .then((result) => {
+        setDesktopCover(result.enabled);
+        if (result.enabled) {
+          leaveOverlaysForDesktopCover();
+          publishIsland({
+            id: DESKTOP_COVER_ISLAND,
+            text: '已设为桌面封面 · 再点一次这颗键退出',
+            tone: 'info',
+          });
+        } else {
+          publishIsland({ id: DESKTOP_COVER_ISLAND, text: '已退出桌面封面', tone: 'info' });
+        }
+        window.setTimeout(() => dismissIsland(DESKTOP_COVER_ISLAND), 2600);
+      })
+      .catch((error: unknown) => {
+        publishIsland({
+          id: DESKTOP_COVER_ISLAND,
+          text: `桌面封面没打开：${errorMessage(error)}`,
+          tone: 'info',
+        });
+        window.setTimeout(() => dismissIsland(DESKTOP_COVER_ISLAND), 5200);
+      })
+      .finally(() => setDesktopCoverBusy(false));
+  };
+
   const rightVisible = revealed === 'right';
-  // 三键在 DOM 里恒在（冒烟的 querySelector('[data-window-btn=...]') 要拿到），
+  // 四键在 DOM 里恒在（冒烟的 querySelector('[data-window-btn=...]') 要拿到），
   // 非 Windows 只是永远不会被浮出。
   const armed = navOpen ? 'false' : 'true';
 
@@ -244,7 +395,7 @@ export function WindowControls(): ReactNode {
         onClick={() => toggleNav()}
       />
 
-      {/* 右上：窗口三键（最小化 / 最大化 / 关闭）。
+      {/* 右上：桌面封面 + 窗口三键（最小化 / 最大化 / 关闭）。
           主人本轮第 1 条：「我觉得不需要全屏按键，而是让最大化按键的逻辑就是全屏，并且保留最大化的过渡动画。
           鼠标往下移到底部依旧可以唤起隐藏的任务栏。」——所以在整个应用里**「铺满屏幕」就等于最大化**：
           Windows 的最大化会连自动隐藏的任务栏那条也盖住，同时**故意留那条 1~2px 的悬停沿**，
@@ -259,6 +410,22 @@ export function WindowControls(): ReactNode {
         onPointerEnter={() => show('right')}
         onPointerLeave={scheduleHide}
       >
+        {/* 桌面封面（本轮）：换到「播放页铺满桌面」的那颗开关，放在窗口三键的左边。
+            壁纸层里点不到窗口，所以挂着时这颗键只是个状态指示 —— 退出走托盘 / 全局快捷键。 */}
+        <button
+          type="button"
+          className="pi-windowcontrols__btn pi-windowcontrols__btn--cover"
+          data-window-btn="desktop-cover"
+          data-cover-on={desktopCover ? 'true' : 'false'}
+          title={desktopCover ? '退出桌面封面' : '设为桌面封面：把播放页铺到桌面上'}
+          aria-label={desktopCover ? '退出桌面封面' : '设为桌面封面'}
+          aria-pressed={desktopCover}
+          aria-busy={desktopCoverBusy}
+          disabled={desktopCoverBusy}
+          onClick={onToggleDesktopCover}
+        >
+          <DesktopCoverGlyph on={desktopCover} />
+        </button>
         <button
           type="button"
           className="pi-windowcontrols__btn"

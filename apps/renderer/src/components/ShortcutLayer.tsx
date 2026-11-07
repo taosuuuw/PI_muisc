@@ -239,6 +239,10 @@ export function ShortcutLayer(): ReactNode {
         return;
       }
 
+      // ①bis 设置页正在捕获**全局**快捷键（托盘/前台、背景播放页模式）：本层完全让路，
+      // 那两下由设置页自己的监听收走 —— 否则空格会顺手放/暂停、Tab 会开六宫格。
+      if (shortcuts.globalCapturing) return;
+
       // ② 焦点在输入框 / 文本域 / 下拉 / contenteditable：除了 Esc（先让它失焦）一律不抢。
       //
       // **用户第 6 轮第 3 条**（原话：「底部进度条可以连续按左右快捷键调节进度」）：**底部进度条**

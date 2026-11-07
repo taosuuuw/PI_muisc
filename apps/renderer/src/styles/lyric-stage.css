@@ -607,7 +607,12 @@
     filter 200ms ease-out,
     color 0ms linear,
     text-shadow 200ms ease-out;
-  will-change: transform, opacity;
+  /*
+   * 内存优化（2026-11-07）：这里原来有 will-change: transform, opacity ——
+   * 一句歌词 100～150 个字，等于 100～150 张常驻合成层，每张都要单独的栅格缓冲；
+   * 逐帧更新时这些层反复重建，渲染进程内存一路涨（实测播放页最高 1.5GB，
+   * 隐藏窗口才释放）。合成层交给浏览器按需提升即可，观感不受影响。
+   */
   backface-visibility: hidden;
 }
 
@@ -617,7 +622,7 @@
  * 量出来的「高光带宽」口径），这里只把 transform / rotate 换成三态模型的值。 */
 .pi-lyricstage[data-theme='classic'] .pi-lyricstage__word[data-word-state='passed'] {
   opacity: 0.82;
-  filter: blur(0px);
+  filter: none;
   color: var(--pi-lyric-ink, #fff);
   text-shadow: none;
   rotate: calc(var(--pi-word-rot, 0deg) + var(--pi-word-passed-rot, 0deg));
@@ -643,7 +648,7 @@
    * 但入场角归零、缩放回 1、辉光熄灭（text-shadow: none）—— 高光只跟着「正在唱的那几个字」。 */
   transform: translateY(var(--pi-word-y, 0em)) translateX(var(--pi-word-x, 0em))
     rotate(var(--pi-word-tilt, 0deg)) scale(1);
-  filter: blur(0px);
+  filter: none;
   color: var(--pi-lyric-ink, #fff);
   text-shadow: none;
   /* 这里重列整条 transition 是有意的：CSS 的过渡取**目标状态**上那条声明，
@@ -721,7 +726,7 @@
   to {
     opacity: 1;
     transform: scale(1);
-    filter: blur(0px);
+    filter: none;
   }
 }
 
@@ -734,7 +739,7 @@
   to {
     opacity: 1;
     transform: scale(1);
-    filter: blur(0px);
+    filter: none;
   }
 }
 
@@ -742,7 +747,7 @@
   from {
     opacity: 1;
     transform: scale(1);
-    filter: blur(0px);
+    filter: none;
   }
   to {
     opacity: 0;
@@ -755,7 +760,7 @@
   from {
     opacity: 1;
     transform: scale(1);
-    filter: blur(0px);
+    filter: none;
   }
   to {
     opacity: 0;
@@ -768,7 +773,7 @@
   from {
     opacity: 1;
     transform: scale(1);
-    filter: blur(0px);
+    filter: none;
   }
   to {
     opacity: 0;

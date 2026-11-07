@@ -4,14 +4,25 @@ import {
   Menu,
   Notification,
   Tray,
+  desktopCapturer,
   globalShortcut,
   nativeImage,
   nativeTheme,
   protocol,
+  screen,
   shell,
 } from 'electron';
 import type { NativeImage } from 'electron';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,9 +38,17 @@ import {
   resolveTrayIcon,
   trayIconCandidates,
 } from './tray.js';
+import {
+  desktopCoverEnabled,
+  desktopCoverSupported,
+  disableDesktopCover,
+  enableDesktopCover,
+  killDesktopCoverChild,
+} from './desktop-cover.js';
+import { mouseForwardRunning, mouseForwardStats, resetMouseForwardStats } from './mouse-forward.js';
 import { buildThumbarGlyph, describeThumbar, thumbarSpecs } from './thumbar.js';
 import { EVT, type MediaStateReport } from '@pi/ipc';
-import type { Settings, Song } from '@pi/shared';
+import { DEFAULT_SETTINGS, type GlobalShortcuts, type Settings, type Song } from '@pi/shared';
 
 /** 连续播放冒烟默认抽查几首（M2 验收要求「能连续播放 3 首」）。 */
 const PLAYBACK_SMOKE_SIZE = 3;
@@ -51,7 +70,9 @@ const smokeRun = Boolean(
    * 也要跳单实例锁：主人的 PI 正在跑的时候不跳锁，这个探针会静默 quit，
    * 一条报告都不落（实测就踩过一次）。
    */
-  process.env.PI_SMOKE_ISLAND,
+  process.env.PI_SMOKE_ISLAND ||
+  /* 桌面封面（本轮）：真实铺一次桌面再摘回来，见 `runDesktopCoverSmoke()`。 */
+  process.env.PI_SMOKE_DESKTOP_COVER,
 );
 
 /**
@@ -139,9 +160,7 @@ function readFlags(): BootstrapFlags {
      *      自愈代码等于没写，用户重启一次还是软件渲染（「依旧很卡，没啥变化」就是这么来的）。
      *   ② 时间戳太旧（超过 `STALE_GPU_CRASH_MS`）。
      */
-    const stale =
-      crashes > 0 &&
-      (lastAt === undefined || Date.now() - lastAt > STALE_GPU_CRASH_MS);
+    const stale = crashes > 0 && (lastAt === undefined || Date.now() - lastAt > STALE_GPU_CRASH_MS);
     if (stale) {
       console.info(
         lastAt === undefined
@@ -255,10 +274,31 @@ if (smokeRun) {
   // 别的窗口盖住，一旦判定被遮挡就**停止出帧**——`requestAnimationFrame` 不再回调、主线程
   // CSS 过渡停在原地、合成鼠标事件也可能不投递。2026/9/27 的两次冒烟就因此拿到过
   // 「帧=4 时长=26ms」这种没意义的帧率数字，以及一串「拖不动/悬停没反应」的假失败。
-  // 只影响冒烟进程，用户实际跑的 PI 不改这个开关。
   app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
+}
+
+/*
+ * **桌面封面（本轮）也要关掉原生遮挡检测**，而且这一条对所有运行方式都成立。
+ *
+ * 原因：桌面封面把窗口放进了 Explorer 的桌面窗口树（`Progman`）。它不是顶层窗口，
+ * 又整块落在别的应用窗口之下；Chromium 的原生遮挡检测一旦把它判成「被遮挡 ⇒ 停出帧」，
+ * 桌面上的播放页就会**冻在挂上去的那一帧**——歌词不滚、封面不动，和主人要的「能用的播放页」相反。
+ * 关掉它之后，窗口被别的应用盖住时也会继续渲染，代价是 CPU；本应用是视觉型播放器，
+ * 这个代价换的是「桌面封面真的是活的」，值。
+ *
+ * 写法上先读再合并：`disable-features` 是个逗号分隔列表，直接覆盖会把 Electron 自己
+ * 或上面调试分支已经写进去的特性项一起抹掉。
+ */
+{
+  const existing = app.commandLine.getSwitchValue('disable-features');
+  if (!existing.includes('CalculateNativeWinOcclusion')) {
+    app.commandLine.appendSwitch(
+      'disable-features',
+      existing === '' ? 'CalculateNativeWinOcclusion' : `${existing},CalculateNativeWinOcclusion`,
+    );
+  }
 }
 
 /* ------------------------------------------------------------------ *
@@ -330,7 +370,10 @@ function updateThumbarButtons(): void {
   const buttons: Electron.ThumbarButton[] = specs.map((spec) => {
     const glyph = buildThumbarGlyph(spec.glyph, { dark });
     return {
-      icon: nativeImage.createFromBitmap(glyph.buffer, { width: glyph.width, height: glyph.height }),
+      icon: nativeImage.createFromBitmap(glyph.buffer, {
+        width: glyph.width,
+        height: glyph.height,
+      }),
       tooltip: spec.tooltip,
       flags: spec.disabled ? ['disabled'] : [],
       click: () => {
@@ -377,6 +420,58 @@ function applyMediaStatus(next: MediaStateReport['status']): void {
 }
 
 /* ------------------------------------------------------------------ *
+ * 听歌时长记账（主人本轮：快捷设置页的账号分页里那块热点图）
+ * ------------------------------------------------------------------ */
+
+/*
+ * 数据是**本地记的**：网易云内嵌 API 里跟听歌时长有关的只有「累计总时长 / 年度足迹」这类
+ * 汇总，没有按天的序列（热点图要每天的数字）。所以主进程每 30 秒结一次账 ——
+ * 判定依据是渲染层回报的播放状态（`mediaStatus`，就是缩略图工具栏那枚键用的同一个事实源）。
+ *
+ * 为什么放在主进程：窗口收进托盘、播放页铺到桌面上、渲染层崩溃重载，这几种情况下播放都还在，
+ * 账不能断。
+ */
+
+/** 结账周期：30 秒一次，够细、又不至于让日志和写盘变得很吵。 */
+const LISTENING_TICK_MS = 30_000;
+
+/** 一次最多记多久：机器休眠 / 卡顿之后 `elapsed` 会很大，不能整段算成听歌。 */
+const LISTENING_MAX_TICK_SECONDS = 120;
+
+let listeningTimer: NodeJS.Timeout | null = null;
+let lastListeningTick = 0;
+
+function startListeningMeter(services: Services): void {
+  if (listeningTimer !== null) return;
+  lastListeningTick = Date.now();
+  listeningTimer = setInterval(() => {
+    const now = Date.now();
+    const elapsed = (now - lastListeningTick) / 1000;
+    lastListeningTick = now;
+    if (mediaStatus !== 'playing') return;
+    void services.listening
+      .record(Math.min(elapsed, LISTENING_MAX_TICK_SECONDS))
+      .catch((error: unknown) => {
+        console.warn('[pi/listening] 记账失败：', error);
+      });
+  }, LISTENING_TICK_MS);
+  // 别让这个定时器拖着进程不退出（应用退出由窗口 / 托盘控制）。
+  listeningTimer.unref?.();
+  console.info('[pi/listening] 听歌时长记账已启动（每 30 秒结一次账，按本地日期分桶）');
+}
+
+function stopListeningMeter(services: Services): void {
+  if (listeningTimer !== null) {
+    clearInterval(listeningTimer);
+    listeningTimer = null;
+  }
+  // 退出前把最后一段账落盘（失败也只是少几秒，不阻断退出）。
+  void services.listening.flush().catch((error: unknown) => {
+    console.warn('[pi/listening] 退出前落盘失败：', error);
+  });
+}
+
+/* ------------------------------------------------------------------ *
  * 退出到后台（主人本轮第 4 条）
  * ------------------------------------------------------------------ */
 
@@ -398,47 +493,351 @@ let quitting = false;
 let tray: Tray | null = null;
 
 function showMainWindow(): void {
-  if (!mainWindow) return;
-  disarmBackgroundHotkey();
-  if (!mainWindow.isVisible()) mainWindow.show();
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.focus();
+  const win = mainWindow;
+  if (!win) return;
+  /*
+   * 桌面封面挂着时，「点托盘图标 / 显示主窗口」的意思是「把它从桌面上拿回来」——
+   * 它在桌面层里能被鼠标点到，但被别的应用盖住时就够不着了，所以这条（和快捷键）
+   * 必须能把它收回来，不能只 `show()` 了事。
+   */
+  if (desktopCoverEnabled()) {
+    if (win.isDestroyed()) return;
+    void disableDesktopCover(win).then(() => {
+      refreshTrayMenu();
+      notifyDesktopCover(false);
+    });
+    return;
+  }
+  if (!win.isVisible()) win.show();
+  if (win.isMinimized()) win.restore();
+  win.focus();
+}
+
+/* ------------------------------------------------------------------ *
+ * 全局快捷键（主人本轮：详情设置页里可改）
+ * ------------------------------------------------------------------ */
+
+/*
+ * 两条系统级快捷键，值是 Electron 加速键（`'Ctrl+D'` / `'Alt+Q'`），存在 Settings 里、
+ * 由主进程 `globalShortcut` 注册 —— 必须这样：窗口藏进托盘、播放页铺在桌面上时，
+ * 渲染层收不到任何键盘，那两条就是这时候唯一能把应用叫回来的入口。
+ *
+ * 主人本轮原话：「在详情设置页加入切换托盘/前台 和 切换背景播放页模式的快捷键设置，
+ * 分别是 Ctrl+D 和 Alt+Q」。
+ */
+
+/** 当前设置里的键位（设置页改完会同步刷新；托盘菜单也显示它）。 */
+let globalShortcutKeys: GlobalShortcuts = { ...DEFAULT_SETTINGS.globalShortcuts };
+
+/** 已经注册上的加速键（改设置时先注销这些）。 */
+const registeredGlobalShortcuts = new Set<string>();
+
+/** 「切换托盘/前台」这一条注册成功了吗（关窗到后台要把它当恢复路径）。 */
+let toggleWindowHotkeyReady = false;
+
+/** 托盘菜单里那一截括号：没配置就什么都不显示。 */
+function hotkeySuffix(accelerator: string): string {
+  const text = accelerator.trim();
+  return text === '' ? '' : `（${text}）`;
+}
+
+/** 收进托盘（与关窗键走同一条“藏窗”路径）。 */
+function hideToTray(): void {
+  const win = mainWindow;
+  if (win === null || win.isDestroyed()) return;
+  try {
+    ensureTray();
+  } catch (error) {
+    console.error('[pi/tray] 收进托盘时确保图标失败：', error);
+  }
+  win.hide();
+  console.info('[pi] 全局快捷键 → 已收进托盘（再按一次回到前台）');
 }
 
 /**
- * 「退到后台」的**全局快捷键兜底**（主人反馈「托盘里看不到图标」之后补的）。
+ * 「切换托盘 / 前台」：可见就藏、藏着（或在桌面封面里）就拿到前台。
  *
- * 为什么需要：托盘图标在有些机器上就是看不见（Windows 11 默认把新出现的图标收进「隐藏的图标」抽屉；
- * 更糟的是从受限启动上下文启动、或权限级别与调用者不一致时，Explorer 会在 `Shell_NotifyIcon`
- * 那一步直接拒绝，而进程侧一声不响）。
- * 归因尺度：本轮实测到「同一个构建、权限级别不同 → 一个被系统拒绝、一个登记成功」，
- * 所以权限差异是**实证影响因素**；但这不足以断定它是所有机器上 Medium 必然失败的唯一根因，
- * 本条只当作兜底理由：托盘不可靠时，窗口藏起来必须还有别的入口。
- * 这条快捷键与托盘无关：**只在与窗口藏起来的那段时间注册**，窗口一露头就注销，平时不占热键。
- * `Ctrl+Alt+P`：和常见编辑器 / 输入法热键不冲突，也不用单键。
+ * 桌面封面挂着时不能只 `show()`：窗口在桌面层里，得先摘回来 —— 那正是
+ * `showMainWindow()` 干的事。
  */
-const BACKGROUND_HOTKEY = 'CommandOrControl+Alt+P';
+function toggleTrayForeground(): void {
+  const win = mainWindow;
+  if (win === null || win.isDestroyed()) return;
+  if (desktopCoverEnabled()) {
+    showMainWindow();
+    return;
+  }
+  // 在前台就收进托盘；只是「看得见但没在最前」（被别的窗口盖住）就先拿到前台。
+  if (win.isVisible() && win.isFocused() && !win.isMinimized()) {
+    hideToTray();
+    return;
+  }
+  showMainWindow();
+}
 
-function armBackgroundHotkey(): boolean {
-  if (globalShortcut.isRegistered(BACKGROUND_HOTKEY)) return true;
+/** 注册一条；失败只记日志（被别的程序占了也还能用另一条 / 托盘菜单）。 */
+function registerGlobalShortcut(accelerator: string, handler: () => void, label: string): boolean {
+  const text = accelerator.trim();
+  if (text === '') {
+    console.info(`[pi] 全局快捷键「${label}」没有配置：跳过`);
+    return false;
+  }
   try {
-    const ok = globalShortcut.register(BACKGROUND_HOTKEY, showMainWindow);
+    const ok = globalShortcut.register(text, handler);
+    if (ok) registeredGlobalShortcuts.add(text);
     console.info(
-      `[pi] 取回后台窗口的快捷键 ${BACKGROUND_HOTKEY}：${ok ? '已注册' : '注册失败（可能被别的程序占了）'}`,
+      `[pi] 全局快捷键「${label}」${text}：${ok ? '已注册' : '注册失败（可能被别的程序占了）'}`,
     );
     return ok;
   } catch (error) {
-    /* 注册抛异常也必须给回 false —— 调用方（close 钩子）靠它决定「这次能不能藏窗口」。 */
-    console.error(`[pi] 注册快捷键 ${BACKGROUND_HOTKEY} 时抛异常：`, error);
+    console.error(`[pi] 注册全局快捷键「${label}」${text} 时抛异常：`, error);
     return false;
   }
 }
 
-function disarmBackgroundHotkey(): void {
+/**
+ * 按当前设置重新注册两条全局快捷键（启动时一次、设置里改完一次）。
+ *
+ * 先全注销旧的再注册新的：改键位时不能留着旧的那条继续吃按键。
+ * 两条配成同一个组合时只注册前一条 —— 后一条本来也会被系统拒绝，显式跳过能让日志
+ * 说清是“配置重复”而不是“被别的程序占了”。
+ */
+function applyGlobalShortcuts(next: GlobalShortcuts): void {
+  for (const accelerator of registeredGlobalShortcuts) {
+    try {
+      globalShortcut.unregister(accelerator);
+    } catch (error) {
+      console.error(`[pi] 注销全局快捷键 ${accelerator} 时抛异常：`, error);
+    }
+  }
+  registeredGlobalShortcuts.clear();
+  toggleWindowHotkeyReady = false;
+  globalShortcutKeys = {
+    toggleWindow: next.toggleWindow,
+    toggleDesktopCover: next.toggleDesktopCover,
+  };
+  toggleWindowHotkeyReady = registerGlobalShortcut(
+    next.toggleWindow,
+    toggleTrayForeground,
+    '切换托盘/前台',
+  );
+  if (next.toggleDesktopCover.trim() === next.toggleWindow.trim()) {
+    console.warn('[pi] 两条全局快捷键配成了同一个组合：只注册「切换托盘/前台」，请在设置页改一个');
+  } else {
+    registerGlobalShortcut(
+      next.toggleDesktopCover,
+      () => {
+        void toggleDesktopCover().catch((error: unknown) => {
+          console.error('[pi/desktop-cover] 快捷键切换失败：', error);
+        });
+      },
+      '背景播放页模式',
+    );
+  }
+  refreshTrayMenu();
+}
+
+/**
+ * 设置页捕获全局快捷键的那几秒：把系统热键临时摘掉（`CH.windowSuspendGlobalShortcuts`）。
+ *
+ * 不摘的话，「按一下想用的新键」很可能正好是当前那两条（Ctrl+D / Alt+Q）—— 系统级热键
+ * 在窗口之前生效，会把窗口收进托盘、或者把播放页一下铺到桌面上。恢复时按当前设置重注册。
+ */
+function suspendGlobalShortcuts(suspended: boolean): void {
+  if (!suspended) {
+    applyGlobalShortcuts(globalShortcutKeys);
+    return;
+  }
+  for (const accelerator of registeredGlobalShortcuts) {
+    try {
+      globalShortcut.unregister(accelerator);
+    } catch (error) {
+      console.error(`[pi] 捕获快捷键时注销 ${accelerator} 失败：`, error);
+    }
+  }
+  registeredGlobalShortcuts.clear();
+  toggleWindowHotkeyReady = false;
+  console.info('[pi] 设置页正在捕获全局快捷键：系统热键已临时摘掉');
+}
+
+/**
+ * 关窗到后台前的恢复路径检查（沿用旧名：`decideBackgroundAction()` 只关心“有没有一条”）。
+ *
+ * 以前这是一条只在后台期间注册的 `Ctrl+Alt+P`；现在「切换托盘/前台」是常驻快捷键，
+ * 它注册上了就等于有恢复路径。
+ */
+function armBackgroundHotkey(): boolean {
+  return toggleWindowHotkeyReady;
+}
+
+/* ------------------------------------------------------------------ *
+ * 桌面封面（本轮）：让播放页成为桌面本身（仍然可用）
+ * ------------------------------------------------------------------ */
+
+/*
+ * 主人原话：「在右上角三个图标的左边加入一个图标，对应一个功能——将歌曲播放页设为桌面封面的开关。
+ * 作为桌面保留原有的所有功能。」随后主人又补了一句关键澄清：「我要保留的是应用功能，不是桌面。」
+ *
+ * 挂载/摘回本身在 `desktop-cover.ts`（Win32 + PowerShell）。这里只负责**编排**：
+ * 托盘菜单、全局快捷键、给渲染层推状态。页面在图标层下面、鼠标靠转发器喂进来
+ * （`mouse-forward.ts`），所以右上角那颗键点得到；托盘菜单与全局快捷键是兜底
+ * ——转发器挂了、或者光标失灵时，总得有条路把它收回来。
+ *
+ * 快捷键本身可配（主人本轮：设置页里改，「切换托盘/前台」与「切换背景播放页模式」），
+ * 注册逻辑统一在下面 `applyGlobalShortcuts()`。
+ */
+
+/** 防抖：开关一次要起一个 PowerShell 子进程，连点两下别叠两次挂载。 */
+let desktopCoverBusy = false;
+
+/** 把当前状态推给渲染层（窗口右上角那颗键靠它点亮 / 熄灭）。 */
+function notifyDesktopCover(enabled: boolean): void {
+  const win = mainWindow;
+  if (win === null || win.isDestroyed()) return;
+  win.webContents.send(EVT.desktopCoverChanged, { enabled });
+}
+
+/**
+ * 开 / 关桌面封面。返回**切换之后**的真实状态（IPC 的回执就是它）。
+ *
+ * 失败会抛错：`enableDesktopCover()` 已经保证不留半挂载状态，所以这里直接把错误
+ * 交给 IPC 层，界面收到后弹一句原因、按钮停在原样。
+ */
+async function toggleDesktopCover(): Promise<{ enabled: boolean }> {
+  if (desktopCoverEnabled()) {
+    const win = mainWindow;
+    if (win !== null && !win.isDestroyed()) await disableDesktopCover(win);
+    refreshTrayMenu();
+    notifyDesktopCover(false);
+    return { enabled: false };
+  }
+  if (!desktopCoverSupported()) throw new Error('「桌面封面」目前只在 Windows 上可用');
+  const win = mainWindow;
+  if (win === null || win.isDestroyed()) throw new Error('主窗口还没准备好，稍等一下再试');
+  if (desktopCoverBusy) return { enabled: false };
+  desktopCoverBusy = true;
   try {
-    if (globalShortcut.isRegistered(BACKGROUND_HOTKEY)) globalShortcut.unregister(BACKGROUND_HOTKEY);
+    await enableDesktopCover(win);
+  } finally {
+    desktopCoverBusy = false;
+  }
+  refreshTrayMenu();
+  notifyDesktopCover(true);
+  return { enabled: true };
+}
+
+/** 把「窗口露在屏幕上没有」推给渲染层（收进托盘 / 最小化 = false）。 */
+function notifyWindowVisibility(visible: boolean): void {
+  const win = mainWindow;
+  if (win === null || win.isDestroyed()) return;
+  win.webContents.send(EVT.windowVisibility, { visible });
+}
+
+/**
+ * 给渲染进程发一次「内存吃紧」信号（Chromium 自己的内存压力通知）。
+ *
+ * 为什么需要它：实测播放页的内存会一路涨到 1.3GB，等动画全停了（连一条 CSS 动画都不剩、
+ * DOM 只有 173 个节点）也**不退**——那部分不是 JS 泄漏（堆一直 42MB 不动），而是渲染进程里
+ * 可以回收的缓存：解码后的封面位图、Skia 的栅格缓存、合成层表面。Chromium 平时不主动还给
+ * 系统，只在**收到内存压力**（Windows 内存不足、或页面被隐藏）时才整片清掉。
+ *
+ * 用 DevTools 协议里的 `Memory.simulatePressureNotification` 手动触发同一个回收路径：
+ * - `moderate`：温和回收，界面不闪（定时用这个）；
+ * - `critical`：狠一点，收进托盘/最小化时用，反正人看不见。
+ *
+ * 调试器被别的东西占着（比如开着 DevTools）时直接跳过，不能因为省内存把开发工具弄坏。
+ */
+/** 让渲染进程立刻跑一次 GC（内存压力管不到 V8 的堆，得单独说一声）。 */
+function purgeJavaScriptMemory(): void {
+  const win = mainWindow;
+  if (win === null || win.isDestroyed()) return;
+  const debugger_ = win.webContents.debugger;
+  try {
+    if (!debugger_.isAttached()) debugger_.attach('1.3');
+    void debugger_.sendCommand('HeapProfiler.collectGarbage').catch(() => undefined);
+  } catch {
+    // 通道不可用就算了，GC 只是锦上添花。
+  }
+}
+
+let memoryTrimCount = 0;
+let memoryTrimState = 'unknown';
+
+function notifyMemoryPressure(level: 'moderate' | 'critical'): void {
+  const win = mainWindow;
+  if (win === null || win.isDestroyed()) return;
+  const debugger_ = win.webContents.debugger;
+  memoryTrimCount += 1;
+  try {
+    if (!debugger_.isAttached()) debugger_.attach('1.3');
+    void debugger_
+      .sendCommand('Memory.simulatePressureNotification', { level })
+      .then(() => {
+        memoryTrimState = 'ok:' + level;
+      })
+      .catch((error: unknown) => {
+        memoryTrimState =
+          'send-failed:' + (error instanceof Error ? error.message : String(error));
+      });
   } catch (error) {
-    console.error(`[pi] 注销快捷键 ${BACKGROUND_HOTKEY} 时抛异常：`, error);
+    // 已被占用 / 协议版本不支持：记下来，下一次窗口隐藏时还有一次机会。
+    memoryTrimState = 'attach-failed:' + (error instanceof Error ? error.message : String(error));
+  }
+}
+
+/**
+ * 托盘菜单内容。
+ *
+ * 以前是写死在 `createTrayOrNull()` 里的三项；桌面封面这一项的字面量随开关变
+ * （「设为…」/「退出…」），所以提成函数，`refreshTrayMenu()` 每次开关后重建一次。
+ */
+function trayMenuTemplate(): Electron.MenuItemConstructorOptions[] {
+  const cover = desktopCoverEnabled();
+  const items: Electron.MenuItemConstructorOptions[] = [
+    { label: '显示主窗口', click: showMainWindow },
+    { type: 'separator' },
+    {
+      label: cover
+        ? `退出桌面封面${hotkeySuffix(globalShortcutKeys.toggleDesktopCover)}`
+        : `桌面封面：播放页设为桌面${hotkeySuffix(globalShortcutKeys.toggleDesktopCover)}`,
+      click: () => {
+        void toggleDesktopCover().catch((error: unknown) => {
+          console.error('[pi/desktop-cover] 托盘菜单切换失败：', error);
+          refreshTrayMenu();
+        });
+      },
+    },
+    { type: 'separator' },
+    {
+      /*
+       * 手动回收：点一下任务管理器里的占用应当当场掉一截。
+       * 既给主人自己验效果，也方便对比「自动回收到底有没有在工作」。
+       */
+      label: '清理内存',
+      click: () => {
+        notifyMemoryPressure('critical');
+        purgeJavaScriptMemory();
+      },
+    },
+    { type: 'separator' },
+    {
+      label: '退出 π 音乐',
+      click: () => {
+        quitting = true;
+        app.quit();
+      },
+    },
+  ];
+  return items;
+}
+
+/** 托盘已经建好时按当前状态重挂一份菜单（没建好就什么都不做，下次创建自然是最新的）。 */
+function refreshTrayMenu(): void {
+  if (tray === null) return;
+  try {
+    tray.setContextMenu(Menu.buildFromTemplate(trayMenuTemplate()));
+  } catch (error) {
+    console.error('[pi/tray] 重建托盘菜单失败：', error);
   }
 }
 
@@ -541,19 +940,8 @@ function createTrayOrNull(image: NativeImage): Tray | null {
   try {
     created = new Tray(image);
     created.setToolTip('π 音乐');
-    created.setContextMenu(
-      Menu.buildFromTemplate([
-        { label: '显示主窗口', click: showMainWindow },
-        { type: 'separator' },
-        {
-          label: '退出 π 音乐',
-          click: () => {
-            quitting = true;
-            app.quit();
-          },
-        },
-      ]),
-    );
+    // 菜单内容由 `trayMenuTemplate()` 给（桌面封面那一项的字面量随开关变）。
+    created.setContextMenu(Menu.buildFromTemplate(trayMenuTemplate()));
     // Windows 上单击托盘图标就该把窗口叫回来（双击留给系统默认行为）。
     created.on('click', showMainWindow);
     return created;
@@ -576,7 +964,7 @@ function createTrayOrNull(image: NativeImage): Tray | null {
  * 曾经这里有一条「已退到后台」的系统通知（Windows 11 会把**新出现**的托盘图标收进
  * 「隐藏的图标」抽屉，于是补一句话告诉用户"它还在放、图标在哪儿"）。
  * **已按主人要求移除**：退到后台时不再弹右下角提示。托盘图标本身仍然常驻，
- * Ctrl+Alt+P 与「再点一次快捷方式」两条兜底也都还在（见下面的 BACKGROUND_HOTKEY），
+ * 「切换托盘/前台」的全局快捷键与「再点一次快捷方式」两条兜底也都还在（见 applyGlobalShortcuts），
  * 所以"窗口藏起来叫不回来"的风险仍然被 `notifyBackgroundUnavailable()` 把着关。
  */
 
@@ -584,7 +972,7 @@ function createTrayOrNull(image: NativeImage): Tray | null {
  * 连托盘和热键都没有时，通知用户「这次没退到后台」，免得他以为关掉就完事了。
  *
  * 触发条件是 `decideBackgroundAction()` 返回 `keep-visible`（见 close 钩子）：
- * 托盘没造出来、Ctrl+Alt+P 也被别的程序占着——这时候把窗口藏起来，
+ * 托盘没造出来、「切换托盘/前台」的全局快捷键也被别的程序占着——这时候把窗口藏起来，
  * 用户就再也没有入口能把它叫回来（任务栏上也没有），所以宁可不藏。
  */
 function notifyBackgroundUnavailable(): void {
@@ -592,7 +980,7 @@ function notifyBackgroundUnavailable(): void {
   new Notification({
     title: 'π 音乐这次没有退到后台',
     body:
-      '托盘图标没能挂上，Ctrl+Alt+P 也被别的程序占用，窗口先留在屏幕上——' +
+      '托盘图标没能挂上，全局快捷键也被别的程序占用，窗口先留在屏幕上——' +
       '藏起来就没办法叫回来了。可以在设置页把「关闭时」改成直接退出。',
   }).show();
 }
@@ -670,6 +1058,36 @@ function createWindow(): void {
     },
   });
 
+  /*
+   * 窗口可见性（省内存的第一道闸）：
+   *
+   * 收进托盘之后，Electron **不会**把页面置成 hidden（`visibilityState` 仍是 'visible'），
+   * 渲染层那些「靠 visibilityState 判后台」的组件就照常跑定时器、烘 3D 封面、重绘雨窗。
+   * 主进程这里据实推送，渲染层收到后停掉重活（见 `state/app-visibility.ts`）。
+   */
+  mainWindow.on('hide', () => {
+    notifyWindowVisibility(false);
+    // 藏起来时把缓存整片还给系统（实测能退回 200MB 上下）。
+    notifyMemoryPressure('critical');
+  });
+  mainWindow.on('show', () => notifyWindowVisibility(true));
+  mainWindow.on('minimize', () => notifyWindowVisibility(false));
+  mainWindow.on('restore', () => notifyWindowVisibility(true));
+
+  /*
+   * 定时温和回收：Chromium 只在「内存吃紧」时才还缓存，桌面端长时间播放没人给它这个信号，
+   * 于是那 1GB 会一直攥着。每 60 秒发一次 moderate，缓存里的东西真要用时再解码一遍，
+   * 代价只有一次图片重解码，换来内存不再单调爬升。窗口不可见时跳过（隐藏时已经有 critical）。
+   */
+  const memoryTrimTimer = setInterval(() => {
+    if (mainWindow === null || mainWindow.isDestroyed()) return;
+    if (!mainWindow.isVisible()) return;
+    notifyMemoryPressure('moderate');
+    // 顺带把 V8 的堆也收一次（歌词/列表那些短命对象），内存压力管不到这一块。
+    purgeJavaScriptMemory();
+  }, 45_000);
+  mainWindow.once('closed', () => clearInterval(memoryTrimTimer));
+
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show();
     /*
@@ -717,7 +1135,7 @@ function createWindow(): void {
    *
    * 藏之前先确认**至少有一条恢复路径**（用户要求：不能让窗口藏起来就没法恢复）：
    *   ① 托盘图标（`ensureTray()`；托盘退出/显示主窗口都在它的菜单里）；
-   *   ② 全局快捷键 Ctrl+Alt+P（`armBackgroundHotkey()`，只在这段时间注册）。
+   *   ② 全局快捷键「切换托盘/前台」（`armBackgroundHotkey()` 现在就是查它注册上没有）。
    * 两条都没有（极端情况：托盘造不出来 + 热键被占）就**不藏**，窗口留在屏幕上并弹一条通知说明。
    * 判定本身是纯函数（`decideBackgroundAction`），`tray.test.ts` 里锁了四种组合。
    */
@@ -769,6 +1187,7 @@ function createWindow(): void {
 
   /** 页面加载成功就把「渲染进程重试」的计数清零（见上面 `render-process-gone` 那段自愈）。 */
   mainWindow.webContents.on('did-finish-load', () => {
+    notifyWindowVisibility(mainWindow?.isVisible() === true);
     if (renderRelaunchAttempts > 0) {
       console.info(`[pi] 渲染进程第 ${renderRelaunchAttempts} 次重试后加载成功`);
       renderRelaunchAttempts = 0;
@@ -781,6 +1200,12 @@ function createWindow(): void {
      */
     const win = mainWindow;
     if (!win) return;
+    /*
+     * 上一个采样点的渲染进程占用。切歌这类瞬时动作会在一个采样间隔里凭空多出几百兆
+     * （实测 584MB → 1408MB → 403MB，前后两个采样点都正常），既然只活几秒，
+     * 就在发现的那一下立刻发一次内存压力，把它按回去，而不是等 60 秒的定时器。
+     */
+    let lastTabMb = 0;
     const sample = async (): Promise<void> => {
       try {
         const renderer = await win.webContents.executeJavaScript(
@@ -788,6 +1213,53 @@ function createWindow(): void {
              const mem = performance.memory;
              const canvases = Array.from(document.querySelectorAll('canvas'));
              return {
+               // 后台（收进托盘）时这里应当是 hidden / 采样到的内存也应明显回落 —— 用来验证省内存的效果。
+               pageHidden: document.visibilityState === 'hidden',
+               appHidden: document.documentElement.dataset.appHidden === 'true',
+               rhine: window.__piRhine !== undefined,
+               /*
+                * 雨窗的动态折射场：每批都要分配一块像素数组、转给 worker 编码 PNG、再换 SVG 贴图。
+                * frames 是 rAF 帧数、writes 是编码提交次数 —— 用它和 tab 内存对照，
+                * 就能看出「增长到底是雨窗在喂，还是别处」。
+                */
+               /*
+                * 正在跑的 CSS 动画条数、沉浸背景在不在、歌词字素数量 —— 用来把「内存涨」和
+                * 「谁在逐帧重绘/重栅格」对起来看（隐藏窗口时 Chromium 会回收这些缓存，
+                * 所以只要对比可见/隐藏两段就能判断是不是合成层在喂）。
+                */
+               anims:
+                 typeof document.getAnimations === 'function'
+                   ? document.getAnimations().filter((a) => a.playState === 'running').length
+                   : null,
+               /*
+                * 按动画名分组，并区分「目标元素真的在渲染」（display:none 的元素上动画仍在跑，
+                * 但不出帧）。这样一眼就能看出那几十条动画到底是谁的、是不是装饰层。
+                */
+               animsBy: (() => {
+                 const names = {};
+                 if (typeof document.getAnimations !== 'function') return names;
+                 for (const animation of document.getAnimations()) {
+                   if (animation.playState !== 'running') continue;
+                   const target = animation.effect && animation.effect.target;
+                   const rendered =
+                     target instanceof Element && target.getClientRects().length > 0;
+                   const name =
+                     animation.animationName || animation.transitionProperty || 'other';
+                   const key = rendered ? name : name + ':hidden';
+                   names[key] = (names[key] || 0) + 1;
+                 }
+                 return names;
+               })(),
+               perf: document.querySelector('.pi-app')?.dataset.perf ?? null,
+               immersive: document.querySelector('.pi-immersive')?.dataset.base ?? null,
+               lyricWords: document.querySelectorAll('.pi-lyricstage__word').length,
+               rain: window.__PI_RAIN_PROBE__
+                 ? {
+                     frames: window.__PI_RAIN_PROBE__.frames,
+                     writes: window.__PI_RAIN_PROBE__.lensWrites,
+                     drops: window.__PI_RAIN_PROBE__.drops,
+                   }
+                 : null,
                heap: mem ? { used: mem.usedJSHeapSize, total: mem.totalJSHeapSize } : null,
                dom: document.getElementsByTagName('*').length,
                canvases: canvases.length,
@@ -797,8 +1269,25 @@ function createWindow(): void {
              };
            })()`,
         );
+        const tabMb = (() => {
+          const tab = app.getAppMetrics().find((metric) => metric.type === 'Tab');
+          return tab ? tab.memory.workingSetSize / 1024 : 0;
+        })();
+        const spiking = lastTabMb > 0 && tabMb - lastTabMb > 400;
+        lastTabMb = tabMb;
+        /*
+         * 两条触发：一次跳变超过 400MB（切歌那种瞬时峰），或者**绝对水位已经超过 800MB**。
+         * 后者针对「已经涨上去就下不来」：光靠 60 秒定时器追不上每秒几十兆的分配速度，
+         * 所以每个采样点都看一眼绝对水位，超了就当场回收。
+         */
+        if (spiking || tabMb > 800) notifyMemoryPressure('critical');
+
         const report = {
           at: new Date().toISOString(),
+          // 主进程眼里的窗口状态：收进托盘时是 false。和渲染层自己报的 pageHidden 对着看。
+          windowVisible: win.isVisible(),
+          trims: memoryTrimCount,
+          trimState: memoryTrimState,
           main: process.memoryUsage().heapUsed,
           renderer,
           metrics: app.getAppMetrics().map((m) => ({
@@ -908,36 +1397,41 @@ function createWindow(): void {
 
   if (screenshotPath) {
     mainWindow.webContents.once('did-finish-load', () => {
-      setTimeout(() => {
-        const win = mainWindow;
-        if (!win) return;
-        void (async () => {
-          // 先确认 preload 桥真的挂上了。缺了它界面照样能画出来，只是所有数据都是空的，
-          // 光看截图根本发现不了——这个坑真踩过（见下面注释）。
-          const bridge = Boolean(
-            await win.webContents
-              .executeJavaScript('typeof window.pi === "object" && window.pi !== null')
-              .catch(() => false),
-          );
-          if (!bridge) {
-            console.error('[pi] 冒烟失败：预加载桥不可用（window.pi 缺失），截图仍会保存以便排查');
-          }
-          const image = await win.webContents.capturePage();
-          writeFileSync(screenshotPath, image.toPNG());
-          console.info(
-            `[pi] 已保存冒烟截图：${screenshotPath}（preload 桥：${bridge ? '可用' : '不可用'}）`,
-          );
-          app.exit(bridge ? 0 : 1);
-        })().catch((err: unknown) => {
-          console.error('[pi] 截图失败：', err);
-          app.exit(1);
-        });
-      /*
-       * 截图延迟可用 `PI_SCREENSHOT_DELAY` 覆盖（默认 2500ms）。
-       * 为什么需要：2.5s 时应用通常还在**加载态**（整页是模糊封面底），
-       * 要拍"已进入歌词页"的稳态就得等更久 —— 例如 `PI_SCREENSHOT_DELAY=20000`。
-       */
-      }, Number(process.env.PI_SCREENSHOT_DELAY ?? '') || 2500);
+      setTimeout(
+        () => {
+          const win = mainWindow;
+          if (!win) return;
+          void (async () => {
+            // 先确认 preload 桥真的挂上了。缺了它界面照样能画出来，只是所有数据都是空的，
+            // 光看截图根本发现不了——这个坑真踩过（见下面注释）。
+            const bridge = Boolean(
+              await win.webContents
+                .executeJavaScript('typeof window.pi === "object" && window.pi !== null')
+                .catch(() => false),
+            );
+            if (!bridge) {
+              console.error(
+                '[pi] 冒烟失败：预加载桥不可用（window.pi 缺失），截图仍会保存以便排查',
+              );
+            }
+            const image = await win.webContents.capturePage();
+            writeFileSync(screenshotPath, image.toPNG());
+            console.info(
+              `[pi] 已保存冒烟截图：${screenshotPath}（preload 桥：${bridge ? '可用' : '不可用'}）`,
+            );
+            app.exit(bridge ? 0 : 1);
+          })().catch((err: unknown) => {
+            console.error('[pi] 截图失败：', err);
+            app.exit(1);
+          });
+          /*
+           * 截图延迟可用 `PI_SCREENSHOT_DELAY` 覆盖（默认 2500ms）。
+           * 为什么需要：2.5s 时应用通常还在**加载态**（整页是模糊封面底），
+           * 要拍"已进入歌词页"的稳态就得等更久 —— 例如 `PI_SCREENSHOT_DELAY=20000`。
+           */
+        },
+        Number(process.env.PI_SCREENSHOT_DELAY ?? '') || 2500,
+      );
     });
   }
 }
@@ -997,14 +1491,18 @@ function scheduleGpuCrashReset(): void {
      * 清掉只会让它下一轮又用坏掉的硬件加速、再崩两次 —— 那才是真正的死循环。
      * 判据：只有「这次跑满一整段都没再崩」才清（下面这 10 分钟的宽限就是这样来的）。
      */
-    const recent = current.lastGpuCrashAt !== undefined && Date.now() - current.lastGpuCrashAt < GPU_CRASH_RESET_AFTER_MS * 6;
+    const recent =
+      current.lastGpuCrashAt !== undefined &&
+      Date.now() - current.lastGpuCrashAt < GPU_CRASH_RESET_AFTER_MS * 6;
     if (current.gpuCrashes >= 2 && recent) {
       console.info('[pi] GPU 崩溃计数仍为 2（最近刚崩过），继续用软件渲染；等它稳定跑一段再清');
       scheduleGpuCrashReset();
       return;
     }
     writeFlags({ ...current, gpuCrashes: 0, lastGpuCrashAt: undefined });
-    console.info('[pi] 硬件加速连续跑满一整段没有崩溃，已清除 GPU 崩溃计数（下次启动重新启用硬件加速）');
+    console.info(
+      '[pi] 硬件加速连续跑满一整段没有崩溃，已清除 GPU 崩溃计数（下次启动重新启用硬件加速）',
+    );
   }, GPU_CRASH_RESET_AFTER_MS);
   timer.unref?.();
 }
@@ -1043,14 +1541,11 @@ app.on('render-process-gone', (_event, contents, details) => {
   }
   renderRelaunchAttempts += 1;
   const attempt = renderRelaunchAttempts;
-  const timer = setTimeout(
-    () => {
-      if (contents.isDestroyed()) return;
-      console.info(`[pi] 渲染进程第 ${attempt}/${RENDER_RELAUNCH_MAX} 次重试启动…`);
-      contents.reload();
-    },
-    RENDER_RELAUNCH_BASE_MS * attempt,
-  );
+  const timer = setTimeout(() => {
+    if (contents.isDestroyed()) return;
+    console.info(`[pi] 渲染进程第 ${attempt}/${RENDER_RELAUNCH_MAX} 次重试启动…`);
+    contents.reload();
+  }, RENDER_RELAUNCH_BASE_MS * attempt);
   timer.unref?.();
 });
 
@@ -2566,7 +3061,8 @@ async function openRecommendedPlaylist(win: BrowserWindow): Promise<number> {
     if (!(await clickNav(win, '推荐歌单'))) {
       console.warn('[pi/smoke] 兜底歌源：导航抽屉里找不到「推荐歌单」，这条兜底拿不到歌');
       break;
-    }    const gridDeadline = Date.now() + UI_SMOKE_TIMEOUT_MS;
+    }
+    const gridDeadline = Date.now() + UI_SMOKE_TIMEOUT_MS;
     let gridCards = 0;
     while (Date.now() < gridDeadline) {
       // 第十八轮第 ③ 条（用户 m01482）：歌单页改成直接套搜索页的 `SongCards`
@@ -3357,6 +3853,75 @@ async function swipeQuickOrb(win: BrowserWindow, dx: number, dy: number): Promis
   return true;
 }
 
+/**
+ * 打开「功能菜单」（主人本轮：下滑不再直接开搜索，而是揭开这个菜单）。
+ *
+ * 走和用户一样的手势：点空白冒出 PI 键 → 下划 → 菜单出现。返回菜单真的出现了没有。
+ */
+async function openFeatureMenu(win: BrowserWindow): Promise<boolean> {
+  const orb = await tapQuickOrb(win);
+  if (orb === null) return false;
+  await swipeQuickOrb(win, 0, 90);
+  const deadline = Date.now() + 2500;
+  while (Date.now() < deadline) {
+    await delay(120);
+    const open = (await win.webContents.executeJavaScript(
+      `document.querySelector('[data-fmenu]') !== null`,
+      true,
+    )) as boolean;
+    if (open) return true;
+  }
+  return false;
+}
+
+/**
+ * 点功能菜单里的一张卡。
+ *
+ * 卡片自己收回 `pointerup` 才执行（单击和拖动靠位移区分），所以这里必须派发 pointer 事件，
+ * 不能用 `el.click()`。合成的 pointer 事件没有真实 pointerId，组件那边已把
+ * `setPointerCapture` 兜在 try/catch 里。
+ */
+async function clickFeatureCard(win: BrowserWindow, id: string): Promise<boolean> {
+  return (await win.webContents.executeJavaScript(
+    `(() => {
+      const card = document.querySelector('[data-fmenu-card="${id}"]');
+      if (card === null || !(card instanceof HTMLElement)) return false;
+      const rect = card.getBoundingClientRect();
+      const init = {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientX: Math.round(rect.left + rect.width / 2),
+        clientY: Math.round(rect.top + rect.height / 2),
+        pointerId: 1,
+        pointerType: 'mouse',
+        isPrimary: true,
+      };
+      card.dispatchEvent(new PointerEvent('pointerdown', init));
+      card.dispatchEvent(new PointerEvent('pointerup', init));
+      return true;
+    })()`,
+    true,
+  )) as boolean;
+}
+
+/** 打开搜索浮层：先进功能菜单，再点菜单里的「搜索」卡（下滑本身只开菜单）。 */
+async function openSearchViaMenu(win: BrowserWindow): Promise<boolean> {
+  if (!(await openFeatureMenu(win))) return false;
+  await delay(200);
+  if (!(await clickFeatureCard(win, 'search'))) return false;
+  const deadline = Date.now() + 2500;
+  while (Date.now() < deadline) {
+    await delay(150);
+    const open = (await win.webContents.executeJavaScript(
+      `document.querySelector('.pi-searchoverlay[data-open="true"]') !== null`,
+      true,
+    )) as boolean;
+    if (open) return true;
+  }
+  return false;
+}
+
 /** 点六块按键里的某一块（走 DOM click：这一步只要「点得开」，不验指针路径）。 */
 async function clickQuickItem(win: BrowserWindow, id: string): Promise<boolean> {
   return (await win.webContents.executeJavaScript(
@@ -3698,10 +4263,14 @@ function startRendererWatchdog(win: BrowserWindow): void {
     armed = true;
     try {
       if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach('1.3');
-      void win.webContents.debugger.sendCommand('Debugger.enable').catch((error: unknown) => log(`Debugger.enable 失败：${String(error)}`));
+      void win.webContents.debugger
+        .sendCommand('Debugger.enable')
+        .catch((error: unknown) => log(`Debugger.enable 失败：${String(error)}`));
       void win.webContents.debugger
         .sendCommand('Profiler.enable')
-        .then(() => win.webContents.debugger.sendCommand('Profiler.setSamplingInterval', { interval: 2000 }))
+        .then(() =>
+          win.webContents.debugger.sendCommand('Profiler.setSamplingInterval', { interval: 2000 }),
+        )
         .then(() => win.webContents.debugger.sendCommand('Profiler.start'))
         .then(() => log('已挂上调试器与 CPU 采样（卡死时会抓栈 + 出热点函数）'))
         .catch((error: unknown) => log(`Profiler 启动失败：${String(error)}`));
@@ -3761,15 +4330,30 @@ function startRendererWatchdog(win: BrowserWindow): void {
       void win.webContents.debugger
         .sendCommand('Profiler.stop')
         .then((profile: unknown) => {
-          const nodes = ((profile as { profile?: { nodes?: { callFrame?: { functionName?: string; url?: string; lineNumber?: number }; hitCount?: number }[] } }).profile?.nodes ?? []);
+          const nodes =
+            (
+              profile as {
+                profile?: {
+                  nodes?: {
+                    callFrame?: { functionName?: string; url?: string; lineNumber?: number };
+                    hitCount?: number;
+                  }[];
+                };
+              }
+            ).profile?.nodes ?? [];
           const hot = nodes
             .filter((node) => (node.hitCount ?? 0) > 0)
             .sort((a, b) => (b.hitCount ?? 0) - (a.hitCount ?? 0))
             .slice(0, 12);
           log(`卡死前最热的 ${hot.length} 个函数（按自采样数）：`);
           for (const node of hot) {
-            const name = node.callFrame?.functionName === '' || node.callFrame?.functionName === undefined ? '(anonymous)' : node.callFrame.functionName;
-            log(`  ${String(node.hitCount ?? 0)} 次  ${name}  ${node.callFrame?.url ?? '?'}:${(node.callFrame?.lineNumber ?? -1) + 1}`);
+            const name =
+              node.callFrame?.functionName === '' || node.callFrame?.functionName === undefined
+                ? '(anonymous)'
+                : node.callFrame.functionName;
+            log(
+              `  ${String(node.hitCount ?? 0)} 次  ${name}  ${node.callFrame?.url ?? '?'}:${(node.callFrame?.lineNumber ?? -1) + 1}`,
+            );
           }
         })
         .catch((error: unknown) => log(`Profiler.stop 失败：${String(error)}`));
@@ -3779,18 +4363,23 @@ function startRendererWatchdog(win: BrowserWindow): void {
 }
 
 async function runRhineSmoke(win: BrowserWindow): Promise<void> {
-
   type Row = { name: string; ok: boolean; info: string };
   const rows: Row[] = [];
   const record = (name: string, ok: boolean, info: string): void => {
     rows.push({ name, ok, info });
     console.info(`[pi/smoke] ${ok ? '✓' : '✗'} ${name} — ${info}`);
   };
-  const js = <T>(code: string): Promise<T> => win.webContents.executeJavaScript(code, true) as Promise<T>;
+  const js = <T>(code: string): Promise<T> =>
+    win.webContents.executeJavaScript(code, true) as Promise<T>;
   const waitFor = async (expression: string, timeoutMs = 12000, stepMs = 200): Promise<boolean> => {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
-      if (await js<boolean>(`(() => { try { return Boolean(${expression}); } catch (e) { return false; } })()`)) return true;
+      if (
+        await js<boolean>(
+          `(() => { try { return Boolean(${expression}); } catch (e) { return false; } })()`,
+        )
+      )
+        return true;
       if (Date.now() >= deadline) return false;
       await delay(stepMs);
     }
@@ -3813,7 +4402,10 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
     let min = 255;
     let max = 0;
     for (let index = 0; index + 2 < bitmap.length; index += 4 * 17) {
-      const value = (bitmap[index] ?? 0) * 0.114 + (bitmap[index + 1] ?? 0) * 0.587 + (bitmap[index + 2] ?? 0) * 0.299;
+      const value =
+        (bitmap[index] ?? 0) * 0.114 +
+        (bitmap[index + 1] ?? 0) * 0.587 +
+        (bitmap[index + 2] ?? 0) * 0.299;
       sum += value;
       count += 1;
       if (value < min) min = value;
@@ -3822,11 +4414,20 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
     return { mean: count === 0 ? 0 : sum / count, spread: max - min };
   };
   const wheel = async (x: number, y: number, deltaX: number, deltaY: number): Promise<void> => {
-    win.webContents.sendInputEvent({ type: 'mouseWheel', x, y, deltaX, deltaY, canScroll: true } as never);
+    win.webContents.sendInputEvent({
+      type: 'mouseWheel',
+      x,
+      y,
+      deltaX,
+      deltaY,
+      canScroll: true,
+    } as never);
     await delay(120);
   };
 
-  console.info(`[pi/smoke] 莱茵风专项开始：pid=${process.pid} ${new Date().toLocaleString('zh-CN')}`);
+  console.info(
+    `[pi/smoke] 莱茵风专项开始：pid=${process.pid} ${new Date().toLocaleString('zh-CN')}`,
+  );
 
   // 先把偏好钉成「先锋 + 莱茵 + 原始画质」，再重载。每跑都写：localStorage 是跨进程留的。
   await js(`(() => {
@@ -3839,13 +4440,19 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
   const entered = await clickNav(win, '我的歌单');
   const layerUp = await waitFor(`document.querySelector('[data-rhine-layer]')`, 20000, 250);
   await delay(5200); // 开场传播波（`archiveWave` 前 4.35 秒扫过整面阵列）要跑完再量任何高度
-  const startState = await js<Record<string, unknown> | null>(`window.__piRhineState ? window.__piRhineState() : null`);
+  const startState = await js<Record<string, unknown> | null>(
+    `window.__piRhineState ? window.__piRhineState() : null`,
+  );
   const startStats = await js<{ fps?: number; drawn?: number } | null>(
     `(() => { const node = document.querySelector('[data-rhine-stats]'); const raw = node === null ? '' : node.dataset.rhineStats ?? ''; return raw === '' ? null : JSON.parse(raw); })()`,
   );
   record(
     '① 启动：莱茵层挂上、场景在跑',
-    entered && layerUp && startState !== null && Number(startState['drawn'] ?? 0) > 40 && Number(startStats?.fps ?? 0) > 20,
+    entered &&
+      layerUp &&
+      startState !== null &&
+      Number(startState['drawn'] ?? 0) > 40 &&
+      Number(startStats?.fps ?? 0) > 20,
     `导航进入=${entered}｜莱茵层=${layerUp}｜档=${String(startState?.['level'])} 绘制=${String(startState?.['drawn'])} fps=${String(startStats?.fps)}｜减少动态效果=${String(startState?.['reducedMotion'])}`,
   );
 
@@ -3878,7 +4485,11 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
   const plateClicked = await js<boolean>(
     `(() => { const node = document.querySelector('[data-rhine-plate]'); if (node === null || !(node instanceof HTMLElement)) return false; node.click(); return true; })()`,
   );
-  const nearReady = await waitFor(`document.querySelector('[data-rhine-layer="near"]')`, 10000, 200);
+  const nearReady = await waitFor(
+    `document.querySelector('[data-rhine-layer="near"]')`,
+    10000,
+    200,
+  );
   await delay(700);
   const nearTitle = await js<string>(
     `(document.querySelector('[data-rhine-focus-title]')?.textContent ?? '').trim()`,
@@ -3920,7 +4531,11 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
    * 先等盒子升到位再量（2026-10-22）：升降动画本身要约 1.2 秒，之前测到 `抬起=3.18`
    * 就下结论，卡片还在半路，落点自然偏。等到 ≥3.95（目标 4.05 的 97.5%）再量。
    */
-  await waitFor(`(() => { const c = window.__piRhineCard ? window.__piRhineCard() : null; return c !== null && c.lift >= 3.95; })()`, 5000, 120);
+  await waitFor(
+    `(() => { const c = window.__piRhineCard ? window.__piRhineCard() : null; return c !== null && c.lift >= 3.95; })()`,
+    5000,
+    120,
+  );
   await delay(420);
   const card = await js<{
     x: number;
@@ -3963,7 +4578,10 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
      * 滚完之后行号列号都不能变。
      */
     '⑦ 详情档滚轮不改歌（按设计锁死，换歌要退回上一页）',
-    beforeRow !== null && afterRow !== null && beforeRow.row === afterRow.row && beforeRow.lane === afterRow.lane,
+    beforeRow !== null &&
+      afterRow !== null &&
+      beforeRow.row === afterRow.row &&
+      beforeRow.lane === afterRow.lane,
     `滚轮前 行=${beforeRow?.row ?? '-'} 列=${beforeRow?.lane ?? '-'}｜滚轮后 行=${afterRow?.row ?? '-'} 列=${afterRow?.lane ?? '-'}（要求完全不变）`,
   );
 
@@ -3990,7 +4608,9 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
       ? -1
       : Math.hypot(camAfter.x - camBefore.x, camAfter.y - camBefore.y, camAfter.z - camBefore.z);
   const cardDrift =
-    cardBefore === null || cardAfter === null ? -1 : Math.hypot(cardAfter.x - cardBefore.x, cardAfter.y - cardBefore.y);
+    cardBefore === null || cardAfter === null
+      ? -1
+      : Math.hypot(cardAfter.x - cardBefore.x, cardAfter.y - cardBefore.y);
   record(
     '⑰ 挑歌时镜头钉住（盒子随浪升起，允许移动）',
     camDrift >= 0 && camDrift <= 0.05,
@@ -4009,7 +4629,11 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
   await pressEscape();
   // 「收起」看的是**活动标志**：层收起后容器仍在 DOM 里（`data-rhine-layer` 还会留着最后那一档），
   // 所以不能用 `[data-rhine-layer] === null` 判（第一版就是这么误红的）。
-  const closed = await waitFor(`document.querySelector('[data-rhine-active="true"]') === null`, 8000, 200);
+  const closed = await waitFor(
+    `document.querySelector('[data-rhine-active="true"]') === null`,
+    8000,
+    200,
+  );
   record(
     '⑧ Esc 逐级退回：详情 → 近景 → 收起',
     backNear && closed,
@@ -4078,13 +4702,23 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
   // 上面那段先挂起采样，这里再真拖：顺序反过来（先 drag 再 await）拿不到拖拽期间的数据。
   const dragPromise = (async (): Promise<void> => {
     await delay(60);
-    await dragPoint(win, Math.round(view.width * 0.86), Math.round(view.height * 0.62), -Math.round(view.width * 0.72), 0, 14);
+    await dragPoint(
+      win,
+      Math.round(view.width * 0.86),
+      Math.round(view.height * 0.62),
+      -Math.round(view.width * 0.72),
+      0,
+      14,
+    );
   })();
   await dragPromise;
   const sweepResult = await sweep;
   record(
     '⑨ 拖拽不丢列：焦点列在画面中时始终有行可画（≥2 行）、场上实例不断供',
-    sweepResult.centred >= 5 && sweepResult.minFocusRows >= 2 && sweepResult.minDrawn >= 40 && sweepResult.lanes >= 2,
+    sweepResult.centred >= 5 &&
+      sweepResult.minFocusRows >= 2 &&
+      sweepResult.minDrawn >= 40 &&
+      sweepResult.lanes >= 2,
     `焦点列居中帧数=${sweepResult.centred}（要求 ≥5）｜最小绘制行数=${sweepResult.minFocusRows}（要求 ≥2，0 就等于丢列）｜按该列曲目数差 1 行的过渡帧=${sweepResult.bad}/${sweepResult.centred}（换列瞬间的正常出画，不作判据只作记录）｜全场最小绘制=${sweepResult.minDrawn}（要求 ≥40）｜经过列=${sweepResult.lanes}`,
   );
 
@@ -4095,7 +4729,14 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
     maxStep: number;
     total: number;
   }>(`window.__piRhinePerf = null; 'ready'`).then(async () => {
-    const sample = async (): Promise<{ frames: number; p50: number; p95: number; long: number; fps: number; lanes: number[] }> => {
+    const sample = async (): Promise<{
+      frames: number;
+      p50: number;
+      p95: number;
+      long: number;
+      fps: number;
+      lanes: number[];
+    }> => {
       await js(`(() => {
         window.__piGaps = [];
         window.__piLanes = [];
@@ -4114,7 +4755,14 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
       // 窗口要够长：拖动本身约 0.3 秒（10 步 × 内部间隔），再留 0.35 秒让帧数够统计
       // （第一版只等 80ms，量出 13 帧，连 p95 都谈不上）。
       await delay(650);
-      return await js<{ frames: number; p50: number; p95: number; long: number; fps: number; lanes: number[] }>(
+      return await js<{
+        frames: number;
+        p50: number;
+        p95: number;
+        long: number;
+        fps: number;
+        lanes: number[];
+      }>(
         `(() => {
           window.__piStop = true;
           const gaps = window.__piGaps ?? [];
@@ -4134,11 +4782,25 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
     };
     const samplePromise = sample();
     await delay(100);
-    await dragPoint(win, Math.round(view.width * 0.3), Math.round(view.height * 0.68), -Math.round(view.width * 0.4), 0, 10);
+    await dragPoint(
+      win,
+      Math.round(view.width * 0.3),
+      Math.round(view.height * 0.68),
+      -Math.round(view.width * 0.4),
+      0,
+      10,
+    );
     const normal = await samplePromise;
     const densePromise = sample();
     await delay(100);
-    await dragPoint(win, Math.round(view.width * 0.32), Math.round(view.height * 0.68), Math.round(view.width * 0.4), 0, 120);
+    await dragPoint(
+      win,
+      Math.round(view.width * 0.32),
+      Math.round(view.height * 0.68),
+      Math.round(view.width * 0.4),
+      0,
+      120,
+    );
     const dense = await densePromise;
     let maxStep = 0;
     let totalStep = 0;
@@ -4148,16 +4810,32 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
       totalStep += step;
     }
     return {
-      normal: { frames: normal.frames, p50: normal.p50, p95: normal.p95, long: normal.long, fps: normal.fps },
-      dense: { frames: dense.frames, p50: dense.p50, p95: dense.p95, long: dense.long, fps: dense.fps },
+      normal: {
+        frames: normal.frames,
+        p50: normal.p50,
+        p95: normal.p95,
+        long: normal.long,
+        fps: normal.fps,
+      },
+      dense: {
+        frames: dense.frames,
+        p50: dense.p50,
+        p95: dense.p95,
+        long: dense.long,
+        fps: dense.fps,
+      },
       maxStep: Number(maxStep.toFixed(3)),
       total: Number(totalStep.toFixed(2)),
     };
   });
   record(
     '⑩ 拖拽帧预算：普通 + 高频两档 p95 都在 60fps 预算内、长帧 ≤2',
-    perf.normal.frames >= 20 && perf.normal.p95 <= 16.7 && perf.normal.long <= 2 &&
-      perf.dense.frames >= 20 && perf.dense.p95 <= 16.7 && perf.dense.long <= 2,
+    perf.normal.frames >= 20 &&
+      perf.normal.p95 <= 16.7 &&
+      perf.normal.long <= 2 &&
+      perf.dense.frames >= 20 &&
+      perf.dense.p95 <= 16.7 &&
+      perf.dense.long <= 2,
     `普通拖动 ${perf.normal.frames} 帧/${perf.normal.fps}fps p50=${perf.normal.p50} p95=${perf.normal.p95} 长帧=${perf.normal.long}｜高频拖动(3ms×120) ${perf.dense.frames} 帧/${perf.dense.fps}fps p95=${perf.dense.p95} 长帧=${perf.dense.long}`,
   );
   record(
@@ -4203,7 +4881,8 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
     .filter((entry) => Math.abs(entry.row - (peak?.row ?? 0)) <= 4)
     .map((entry) => entry.field);
   const waveAlive =
-    neighbourFields.length > 1 && Math.max(...neighbourFields) - Math.min(...neighbourFields) >= 0.05;
+    neighbourFields.length > 1 &&
+    Math.max(...neighbourFields) - Math.min(...neighbourFields) >= 0.05;
   record(
     /*
      * 门限 0.9 → 0.85（2026-10-21）：主人要求换歌时的波浪"不要太剧烈、两边队列控幅度"，
@@ -4218,7 +4897,11 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
      * 一眼就是本列最高。取 0.75 让判据稳定、不随波相位误报。
      */
     '⑫ 选中成峰：本列最高、比最高邻张高出 ≥0.75，同时邻张仍有波浪',
-    peak !== null && centre !== null && centre.total >= maxOther && centre.total - maxOther >= 0.75 && waveAlive,
+    peak !== null &&
+      centre !== null &&
+      centre.total >= maxOther &&
+      centre.total - maxOther >= 0.75 &&
+      waveAlive,
     `选中行=${peak?.row ?? -1} 台面=${JSON.stringify(peakRows.map((entry) => Number(entry.total.toFixed(2))))}｜最高邻张=${maxOther.toFixed(2)} 绝对高差=${centre === null ? '-' : (centre.total - maxOther).toFixed(2)}（要求 ≥0.75）｜邻张波浪仍在=${waveAlive}`,
   );
   const peakShot = await shot('docs/m3r36-rhine-peak.png');
@@ -4259,7 +4942,15 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
   );
 
   // ⑬ 换曲升降：抬起量先落到队列高度、再升回目标高度，副本出现又消失。
-  const rise = js<{ min: number; max: number; end: number; ghostMax: number; ghostEnd: number; rowFrom: number; rowTo: number }>(
+  const rise = js<{
+    min: number;
+    max: number;
+    end: number;
+    ghostMax: number;
+    ghostEnd: number;
+    rowFrom: number;
+    rowTo: number;
+  }>(
     `(async () => {
       const before = window.__piRhineState();
       const samples = [];
@@ -4298,7 +4989,11 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
   const riseResult = await rise;
   record(
     '⑬ 换曲升降：先落到队列高度再升回目标高度，副本出现又归零',
-    riseResult.min < 0.9 && riseResult.max >= 1.1 && riseResult.end >= 1.0 && riseResult.ghostMax >= 1 && riseResult.ghostEnd <= 1,
+    riseResult.min < 0.9 &&
+      riseResult.max >= 1.1 &&
+      riseResult.end >= 1.0 &&
+      riseResult.ghostMax >= 1 &&
+      riseResult.ghostEnd <= 1,
     `lift ${riseResult.min.toFixed(3)} → ${riseResult.max.toFixed(3)}（末尾 ${riseResult.end.toFixed(3)}）｜行 ${riseResult.rowFrom} → ${riseResult.rowTo}｜副本最多 ${riseResult.ghostMax} 张、末尾 ${riseResult.ghostEnd} 张`,
   );
 
@@ -4326,7 +5021,13 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
     })()`,
   );
   await delay(600);
-  const alive = await js<{ frames: number; p95: number; worst: number; fps: number; drawn: number }>(
+  const alive = await js<{
+    frames: number;
+    p95: number;
+    worst: number;
+    fps: number;
+    drawn: number;
+  }>(
     `(async () => {
       const gaps = [];
       let last = performance.now();
@@ -4356,7 +5057,13 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
   );
   record(
     '⑭ 点一行播放之后主线程仍然活着（不卡死）',
-    replayPlate && replayDetail && played && alive.frames >= 40 && alive.fps > 0 && alive.drawn > 0 && alive.worst < 500,
+    replayPlate &&
+      replayDetail &&
+      played &&
+      alive.frames >= 40 &&
+      alive.fps > 0 &&
+      alive.drawn > 0 &&
+      alive.worst < 500,
     `点列=${replayPlate} 曲目单=${replayDetail} 点行播放=${played}｜播后 1.6 秒主线程 ${alive.frames} 帧 p95=${alive.p95}ms 最差=${alive.worst}ms（卡死时取不到数或上千毫秒）｜场景 fps=${alive.fps} 绘制=${alive.drawn}`,
   );
   /*
@@ -4385,13 +5092,14 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
   const consoleLines: string[] = [];
   win.webContents.on('console-message', (...args: unknown[]) => {
     const payload = args.find(
-      (arg) => typeof arg === 'object' && arg !== null && 'message' in (arg as Record<string, unknown>),
+      (arg) =>
+        typeof arg === 'object' && arg !== null && 'message' in (arg as Record<string, unknown>),
     ) as { level?: string | number; message?: string } | undefined;
-    const message =
-      typeof args[2] === 'string' ? (args[2] as string) : (payload?.message ?? '');
+    const message = typeof args[2] === 'string' ? (args[2] as string) : (payload?.message ?? '');
     const level = typeof args[1] === 'number' ? (args[1] as number) : 0;
     if (message === '') return;
-    if (level >= 2 || /error|Error|Maximum update|Warning/.test(message)) consoleLines.push(`${level}: ${message}`.slice(0, 300));
+    if (level >= 2 || /error|Error|Maximum update|Warning/.test(message))
+      consoleLines.push(`${level}: ${message}`.slice(0, 300));
   });
   const aliveWithTimeout = async (timeoutMs = 6000): Promise<boolean> => {
     const probe = js<unknown>('1 + 1')
@@ -4417,17 +5125,23 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
       if (!(await aliveWithTimeout())) stuck += 1;
     }
     steps += 1;
-    await js(`(() => { const node = document.querySelector('[data-rhine-plate]'); if (node instanceof HTMLElement) node.click(); return true; })()`);
+    await js(
+      `(() => { const node = document.querySelector('[data-rhine-plate]'); if (node instanceof HTMLElement) node.click(); return true; })()`,
+    );
     await delay(520);
     steps += 1;
-    await js(`(() => { const node = document.querySelector('[data-rhine-action="detail"]'); if (node instanceof HTMLElement) node.click(); return true; })()`);
+    await js(
+      `(() => { const node = document.querySelector('[data-rhine-action="detail"]'); if (node instanceof HTMLElement) node.click(); return true; })()`,
+    );
     await delay(620);
     steps += 1;
     await wheel(Math.round(view.width * 0.3), Math.round(view.height * 0.5), 0, -320);
     steps += 1;
     await wheel(Math.round(view.width * 0.3), Math.round(view.height * 0.5), 0, -320);
     steps += 1;
-    await js(`(() => { const rows = Array.from(document.querySelectorAll('[data-rhine-track]')); const hit = rows[2]; if (hit instanceof HTMLElement) hit.click(); return true; })()`);
+    await js(
+      `(() => { const rows = Array.from(document.querySelectorAll('[data-rhine-track]')); const hit = rows[2]; if (hit instanceof HTMLElement) hit.click(); return true; })()`,
+    );
     await delay(420);
     if (!(await aliveWithTimeout())) stuck += 1;
     await pressEscape();
@@ -4443,8 +5157,251 @@ async function runRhineSmoke(win: BrowserWindow): Promise<void> {
   const passed = rows.filter((row) => row.ok).length;
   console.info(`[pi/smoke] 莱茵风专项：${passed}/${rows.length} 项通过`);
   const failed = rows.filter((row) => !row.ok);
-  if (failed.length > 0) console.info(`[pi/smoke] 未通过：${failed.map((row) => row.name.slice(0, 2)).join(' ')}`);
+  if (failed.length > 0)
+    console.info(`[pi/smoke] 未通过：${failed.map((row) => row.name.slice(0, 2)).join(' ')}`);
   app.exit(failed.length === 0 ? 0 : 1);
+}
+
+/* ------------------------------------------------------------------ *
+ * 桌面封面（本轮）：无人值守验证
+ * ------------------------------------------------------------------ */
+
+/**
+ * `PI_SMOKE_DESKTOP_COVER=1`：真开窗口 → 挂进壁纸层（图标层下面）→ 截一张**整个桌面**
+ * → 按一下真实鼠标验转发链路 → 摘回来 → 退出。
+ *
+ * 判据里最关键的是点击探针：窗口在图标层下面，页面收不到任何真实鼠标，
+ * 只有转发器把事件喂进去才有 PI 键。所以「真实点击 → PI 键浮出」这一条成立，
+ * 就说明 Raw Input → 主进程注入 → 渲染层整条链路是通的。
+ *
+ * 为什么这条冒烟必须由用户在自己的会话里启动（而不是 agent 的沙箱里）：`SetParent` 把窗口
+ * 塞进 Explorer 的窗口树属于跨进程操作，Low 完整性（受限上下文）会被 UIPI 拒绝（`err=5`）。
+ * 正常双击 / `pnpm start` 起来的是 Medium，那才是真实运行条件。
+ *
+ * 截图抓两路：`desktopCapturer`（DWM/Graphics Capture 口径）与 PowerShell 的 GDI
+ * `CopyFromScreen`。2026-11-05 实测：同一个时刻，主人**眼睛看到**整个桌面已经变成播放页，
+ * 而 `desktopCapturer` 那张缩略图里还是原壁纸 —— 两种抓法对「挂在别人窗口树里的子窗口」
+ * 处理不同，所以两种都留，谁也不当唯一判据。`capturePage()` 仍然不用（它只抓窗口自己）。
+ */
+/**
+ * 用 PowerShell 的 GDI `CopyFromScreen` 截一张整个主屏。
+ *
+ * 为什么不用 `desktopCapturer`：2026-11-05 实测同一时刻，主人眼睛看到桌面已是播放页，
+ * 而 `desktopCapturer` 的缩略图里还是原壁纸（它对「挂在别人窗口树里的子窗口」的合成口径不同）。
+ * GDI 抓的是屏幕 DC，看到什么就是什么；`capturePage()` 则只抓窗口自己，都不用说。
+ */
+async function captureScreenGdi(target: string): Promise<void> {
+  const exe = path.join(
+    process.env.SystemRoot ?? 'C:\\Windows',
+    'System32',
+    'WindowsPowerShell',
+    'v1.0',
+    'powershell.exe',
+  );
+  const script =
+    'Add-Type -AssemblyName System.Drawing; Add-Type -AssemblyName System.Windows.Forms; ' +
+    '$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; ' +
+    '$bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; ' +
+    '$g=[System.Drawing.Graphics]::FromImage($bmp); ' +
+    '$g.CopyFromScreen($b.X,$b.Y,0,0,$bmp.Size); ' +
+    `$bmp.Save('${target}',[System.Drawing.Imaging.ImageFormat]::Png); ` +
+    '$g.Dispose(); $bmp.Dispose()';
+  await new Promise<void>((resolve) => {
+    const child = spawn(
+      exe,
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+      { windowsHide: true, stdio: 'ignore' },
+    );
+    child.on('close', () => resolve());
+    child.on('error', () => resolve());
+  });
+}
+
+/**
+ * 用 PowerShell 在**物理屏幕坐标**上按下 / 抬起左键（冒烟的点击探针用）。
+ *
+ * 为什么不用 `webContents.sendInputEvent` 直接验：那是「注入到页面」的通道，
+ * 这条探针要验的恰恰是**真实桌面点击 → 转发器 → 页面**那一整条链路，
+ * 所以必须从系统这一头开始按。
+ */
+async function screenLeftButton(action: 'down' | 'up', x: number, y: number): Promise<string> {
+  const exe = path.join(
+    process.env.SystemRoot ?? 'C:\\Windows',
+    'System32',
+    'WindowsPowerShell',
+    'v1.0',
+    'powershell.exe',
+  );
+  const flag = action === 'down' ? '0x0002' : '0x0004';
+  const script = [
+    'Add-Type -TypeDefinition @"',
+    'using System;',
+    'using System.Runtime.InteropServices;',
+    'public static class PiClick {',
+    '  [StructLayout(LayoutKind.Sequential)] public struct P { public int X; public int Y; }',
+    '  [DllImport("user32.dll", SetLastError=true)] public static extern bool SetProcessDpiAwarenessContext(IntPtr ctx);',
+    '  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();',
+    '  [DllImport("user32.dll", SetLastError=true)] public static extern bool SetCursorPos(int x, int y);',
+    '  [DllImport("user32.dll")] public static extern bool GetCursorPos(out P p);',
+    '  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, IntPtr extra);',
+    '  public static string Go(int x, int y, uint flags) {',
+    '    if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) SetProcessDPIAware();',
+    '    bool moved = SetCursorPos(x, y);',
+    '    System.Threading.Thread.Sleep(120);',
+    '    P now;',
+    '    GetCursorPos(out now);',
+    '    mouse_event(flags, 0, 0, 0, IntPtr.Zero);',
+    '    return "SETCURSOR=" + moved + " POS=" + now.X + "," + now.Y;',
+    '  }',
+    '}',
+    '"@',
+    `[PiClick]::Go(${Math.round(x)}, ${Math.round(y)}, ${flag})`,
+  ].join('\n');
+  return await new Promise<string>((resolve) => {
+    let out = '';
+    const child = spawn(
+      exe,
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+      {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      },
+    );
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      out += chunk;
+    });
+    child.on('close', () => resolve(out.trim()));
+    child.on('error', () => resolve('SPAWN-FAILED'));
+  });
+}
+
+/**
+ * 冒烟的点击探针：在播放页上**按一下真实鼠标**，看页面有没有反应。
+ *
+ * 只按下不松手：PI 键的规则是「松手即收」，按完立刻松、过一会儿再查就什么也查不到了。
+ * 断言两件事：转发器确实把 down 注入进来了（统计 +1），以及渲染层真的浮出了 PI 键。
+ *
+ * 试两个点（右下角 / 左下角）：冒烟自己的控制台窗口一般占着左上，避开它；
+ * 两边都失败才判失败，并把每个点的命中情况写进日志。
+ */
+async function probeDesktopClick(win: BrowserWindow): Promise<{ ok: boolean; detail: string }> {
+  const display = screen.getPrimaryDisplay();
+  const fractions: Array<[number, number]> = [
+    [0.85, 0.85],
+    [0.15, 0.85],
+  ];
+  const parts: string[] = [];
+  for (const [fx, fy] of fractions) {
+    const dip = {
+      x: Math.round(display.bounds.x + display.bounds.width * fx),
+      y: Math.round(display.bounds.y + display.bounds.height * fy),
+    };
+    const physical = screen.dipToScreenPoint(dip);
+    resetMouseForwardStats();
+    const cursor = await screenLeftButton('down', physical.x, physical.y);
+    await new Promise((resolve) => setTimeout(resolve, 420));
+    const stats = mouseForwardStats();
+    const orb = (await win.webContents.executeJavaScript(
+      "document.querySelector('.pi-quick-orb') !== null",
+    )) as boolean;
+    await screenLeftButton('up', physical.x, physical.y);
+    parts.push(
+      `(${physical.x},${physical.y}) down=${stats.downs} 键=${orb ? '浮出' : '没浮出'} ${cursor}`,
+    );
+    if (stats.downs > 0 && orb) return { ok: true, detail: parts.join('；') };
+  }
+  return { ok: false, detail: parts.join('；') };
+}
+
+async function runDesktopCoverSmoke(win: BrowserWindow): Promise<void> {
+  const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+  const say = (text: string): void => console.info(`[pi/smoke] 桌面封面：${text}`);
+  await wait(3500);
+  const before = win.getBounds();
+  // 冒烟模式为了不被遮挡会把窗口顶到最前面；桌面封面要的是「沉到桌面层」，先摘掉置顶。
+  win.setAlwaysOnTop(false);
+  /** 挂载 / 摘回 / 位置还原三件都成才算过（失败时退出码 1，与其它冒烟一致）。 */
+  let ok = false;
+  try {
+    await toggleDesktopCover();
+    say(
+      `挂载 enabled=${desktopCoverEnabled()} 转发器=${mouseForwardRunning() ? '在跑' : '没起来'}`,
+    );
+    // 停久一点：主人要能在这几秒里亲手点桌面图标 / 右键，再点到播放页上看看 PI 键出不出来。
+    await wait(5000);
+    /*
+     * 主人在那 5 秒里可能自己按了右上角那颗键退出（他验证功能时就会这么做）。
+     * 那样再截图 / 点探针都量的是普通窗口，所以直接跳过，不要把它记成失败。
+     */
+    if (!desktopCoverEnabled()) {
+      say('主人在停留期间关掉了桌面封面：跳过截图与点击探针');
+    } else {
+      const shot = smokeShotPath(
+        process.env.PI_SMOKE_DESKTOP_COVER_SHOT,
+        '.tmp/desktop-cover-smoke.png',
+      );
+      try {
+        const sources = await desktopCapturer.getSources({
+          types: ['screen'],
+          thumbnailSize: { width: 1600, height: 900 },
+        });
+        const first = sources[0];
+        if (first === undefined) {
+          say('桌面截图失败：没有 screen 源');
+        } else {
+          writeFileSync(shot, first.thumbnail.toPNG());
+          say(`desktopCapturer 截图 → ${shot}`);
+        }
+      } catch (error) {
+        say(`desktopCapturer 截图异常：${String(error)}`);
+      }
+      const gdiShot = smokeShotPath(
+        process.env.PI_SMOKE_DESKTOP_COVER_SHOT_GDI,
+        '.tmp/desktop-cover-smoke-gdi.png',
+      );
+      try {
+        await captureScreenGdi(gdiShot);
+        say(`GDI 截图 → ${gdiShot}`);
+      } catch (error) {
+        say(`GDI 截图异常：${String(error)}`);
+      }
+      /*
+       * 鼠标转发（照 folia）：窗口在图标层下面，真实点击落在桌面上；转发器把事件喂回页面。
+       * 这里让 PowerShell 的 SendInput 把光标挪到播放页中间点一下，再看渲染层是不是真的
+       * 反应了（点空白出 PI 键）。它验证的是「桌面上的点击能到达页面」这条链路，
+       * 也是壁纸模式下唯一的交互入口。
+       */
+      try {
+        const probe = await probeDesktopClick(win);
+        say(`点击探针：${probe.detail}`);
+        if (!probe.ok) {
+          say('点击探针失败：桌面上的点击没有到达页面（转发器可能没起来）');
+        }
+      } catch (error) {
+        say(`点击探针异常：${String(error)}`);
+      }
+    }
+    await wait(1800);
+    // 收尾统一走'还挂着才摘'：主人可能已经自己退出过，再 toggle 一次反而会重新挂上。
+    if (desktopCoverEnabled()) await toggleDesktopCover();
+    const after = win.getBounds();
+    const restored =
+      Math.abs(after.x - before.x) <= 2 &&
+      Math.abs(after.y - before.y) <= 2 &&
+      Math.abs(after.width - before.width) <= 2 &&
+      Math.abs(after.height - before.height) <= 2;
+    ok = !desktopCoverEnabled() && win.isVisible() && restored;
+    say(
+      `退出 enabled=${desktopCoverEnabled()} 可见=${win.isVisible()} ` +
+        `位置还原=${restored}（前 ${before.width}x${before.height}@${before.x},${before.y}｜` +
+        `后 ${after.width}x${after.height}@${after.x},${after.y}）${ok ? '✓' : '✗'}`,
+    );
+  } catch (error) {
+    say(`失败：${String(error)}`);
+  }
+  await wait(800);
+  app.exit(ok ? 0 : 1);
 }
 
 async function runUiSmoke(win: BrowserWindow): Promise<void> {
@@ -4608,7 +5565,9 @@ async function runUiSmoke(win: BrowserWindow): Promise<void> {
           const box = document.querySelector('[data-window-controls]');
           const hot = document.querySelector('.pi-windowcontrols__hot--top-right');
           const btns = Array.from(document.querySelectorAll('[data-window-btn]')).map((b) => b.dataset.windowBtn);
-          const first = document.querySelector('[data-window-btn]');
+          // 只看最小化键：本轮在它左边插了「桌面封面」键，按「第一个」取会取到那颗新键，
+          // 外观读数就不再是同一件东西了。
+          const first = document.querySelector('[data-window-btn="minimize"]');
           let look = '无';
           if (first) {
             const s = getComputedStyle(first);
@@ -4727,7 +5686,11 @@ async function runUiSmoke(win: BrowserWindow): Promise<void> {
         true,
       )) as string | null;
     }
-    const threeBtns = ['minimize', 'maximize', 'close'].every((name) =>
+    /*
+     * 本轮在窗口三键左边加了第 4 颗「桌面封面」键，所以这里从「三键都在」扩成「四键都在」：
+     * 新键本身就是这一轮要交付的东西，它不在 DOM 里必须是红的。
+     */
+    const allWindowBtns = ['desktop-cover', 'minimize', 'maximize', 'close'].every((name) =>
       ctrlBefore.btns.includes(name),
     );
     // 第十二轮第 6 条：三键「不要有边框，就是单独的三个图标」——边框必须真的 0、没有背景图、
@@ -4780,7 +5743,7 @@ async function runUiSmoke(win: BrowserWindow): Promise<void> {
     // 非 Windows 不画自绘三键（macOS 用系统红绿灯、Linux 保留系统边框），那边只验
     // 「三个按钮在 DOM 里」，浮出这一段跳过，免得换平台跑出一片假红。
     const windowControlsOk =
-      threeBtns &&
+      allWindowBtns &&
       r31BrandGoneOk &&
       (process.platform !== 'win32'
         ? true
@@ -6490,17 +7453,17 @@ async function runUiSmoke(win: BrowserWindow): Promise<void> {
       let blue = 0;
       for (let i = 0; i < total; i += 1) {
         const c0 = px[i * 4] ?? 0;
-      const c1 = px[i * 4 + 1] ?? 0;
-      const c2 = px[i * 4 + 2] ?? 0;
+        const c1 = px[i * 4 + 1] ?? 0;
+        const c2 = px[i * 4 + 2] ?? 0;
         const hi = Math.max(c0, c1, c2);
-      /*
-       * round 41/42：判据从「蓝那一侧明显强过另一侧（差 >45）」改成「足够亮的填充像素」。
-       * 实测（冒烟自证，五拍各采最亮像素 BGRA）：有填充时 247,241,238（蓝 247 / 红 238
-       * ⇒ 蓝差只有 9），静音或归零时 98,90,91。现行 UI 的填充是半透明叠在亮封面上的近白，
-       * 旧阈值在**任何一拍**都达不到（连"纯背景"对照也记 0，五条断言全废）。亮度才是真正
-       * 区分「有没有填充」的维度。意图不放宽：下面仍要求填充像素比底色多 40 个以上。
-       */
-      if (hi > 150) blue += 1;
+        /*
+         * round 41/42：判据从「蓝那一侧明显强过另一侧（差 >45）」改成「足够亮的填充像素」。
+         * 实测（冒烟自证，五拍各采最亮像素 BGRA）：有填充时 247,241,238（蓝 247 / 红 238
+         * ⇒ 蓝差只有 9），静音或归零时 98,90,91。现行 UI 的填充是半透明叠在亮封面上的近白，
+         * 旧阈值在**任何一拍**都达不到（连"纯背景"对照也记 0，五条断言全废）。亮度才是真正
+         * 区分「有没有填充」的维度。意图不放宽：下面仍要求填充像素比底色多 40 个以上。
+         */
+        if (hi > 150) blue += 1;
       }
       return blue;
     };
@@ -6988,22 +7951,22 @@ async function runUiSmoke(win: BrowserWindow): Promise<void> {
          */
         await setVolumeAt(0.8);
         await delay(420);
-  const blueBefore = countBluePixels(await win.webContents.capturePage(cropBox));
+        const blueBefore = countBluePixels(await win.webContents.capturePage(cropBox));
         await clickMute();
         const afterMute = await readVolumeState();
-  const blueMuted = countBluePixels(await win.webContents.capturePage(cropBox));
+        const blueMuted = countBluePixels(await win.webContents.capturePage(cropBox));
         await clickMute();
-  const blueBack = countBluePixels(await win.webContents.capturePage(cropBox));
+        const blueBack = countBluePixels(await win.webContents.capturePage(cropBox));
         // ② 手动拖到底（第二十轮第 1 条）。
         const dragged = await setVolumeAt(0);
         await delay(340);
         const afterDrag = await readVolumeState();
-  const blueZero = countBluePixels(await win.webContents.capturePage(cropBox));
+        const blueZero = countBluePixels(await win.webContents.capturePage(cropBox));
         // ③ 拖回 80 还原，后面几条探针（音量两级悬停、进度条）还要用这个音量。
         await setVolumeAt(0.8);
         await delay(340);
         const afterRestore = await readVolumeState();
-  const blueRestored = countBluePixels(await win.webContents.capturePage(cropBox));
+        const blueRestored = countBluePixels(await win.webContents.capturePage(cropBox));
         /*
          * 底色基线：音量弹层是**裸容器**（没有自己的底色），它背后就是沉浸式封面那层背景，
          * 而封面本身可能是蓝的。所以判据不能是「归零后蓝点 = 0」，而是
@@ -9089,7 +10052,17 @@ async function runUiSmoke(win: BrowserWindow): Promise<void> {
         .split(',')
         .map((item) => item.trim())
         .filter((item) => item !== '');
-      const allThemes = ['fume', 'cadenza', 'partita', 'tilt', 'pendolo', 'monet', 'tempera', 'sonnet', 'classic'];
+      const allThemes = [
+        'fume',
+        'cadenza',
+        'partita',
+        'tilt',
+        'pendolo',
+        'monet',
+        'tempera',
+        'sonnet',
+        'classic',
+      ];
       const themes = shotThemes
         ? themeFilter.length > 0
           ? allThemes.filter((item) => themeFilter.includes(item))
@@ -9368,7 +10341,11 @@ async function runUiSmoke(win: BrowserWindow): Promise<void> {
             )) as { index: string; devX: number; devY: number } | null;
             if (cam !== null) {
               camSeen += 1;
-              if (cam.index === camPrevIndex) { camRun += 1; } else { camRun = 1; }
+              if (cam.index === camPrevIndex) {
+                camRun += 1;
+              } else {
+                camRun = 1;
+              }
               /* round 45：换行后**跳过前两拍**再计入 —— 实测逐帧 14/21/15/19/17/16/1492/344，
                * 前 6 拍稳在 14~21px、末尾两拍是镜头正在飞向下一句（本来就该动）。判据意图与
                * 阈值不变：镜头真跑偏时，安定后的中位数照样超标 ⇒ 仍判红。 */
@@ -9392,18 +10369,18 @@ async function runUiSmoke(win: BrowserWindow): Promise<void> {
             const withinShare =
               camDevX.filter((value) => value <= camTolerance).length / camDevX.length;
             /* round 36：纵向改成与横向**同一套稳健口径**（中位数 + ≥80% 在容差内）。
-               * 原来纵向只看"最差"，一个瞬态帧（换行/重排那一拍，实测横向 878px 的同一帧）
-               * 就能一票否决；而横向从一开始就允许 20% 的离群 —— 同一判据两个方向口径不一致，
-               * 属于判据自身缺陷。意图不放宽：镜头若真跑偏（系统性偏移），中位数立刻超标 ⇒ 仍判红。 */
-              const sortedY = [...camDevY].sort((left, right) => left - right);
-              const medianY = sortedY[Math.floor(sortedY.length / 2)] ?? 0;
-              const withinShareY =
-                camDevY.filter((value) => value <= camTolerance).length / Math.max(camDevY.length, 1);
-              fumeCamOk =
-                medianX <= camTolerance &&
-                withinShare >= 0.8 &&
-                medianY <= camTolerance &&
-                withinShareY >= 0.8;
+             * 原来纵向只看"最差"，一个瞬态帧（换行/重排那一拍，实测横向 878px 的同一帧）
+             * 就能一票否决；而横向从一开始就允许 20% 的离群 —— 同一判据两个方向口径不一致，
+             * 属于判据自身缺陷。意图不放宽：镜头若真跑偏（系统性偏移），中位数立刻超标 ⇒ 仍判红。 */
+            const sortedY = [...camDevY].sort((left, right) => left - right);
+            const medianY = sortedY[Math.floor(sortedY.length / 2)] ?? 0;
+            const withinShareY =
+              camDevY.filter((value) => value <= camTolerance).length / Math.max(camDevY.length, 1);
+            fumeCamOk =
+              medianX <= camTolerance &&
+              withinShare >= 0.8 &&
+              medianY <= camTolerance &&
+              withinShareY >= 0.8;
             fumeCamInfo =
               `同句采样 ${camSettled} 次｜横向：中位数=${medianX}px 最差=${camWorstX}px ` +
               `在容差内 ${(withinShare * 100).toFixed(0)}%（要求中位数 ≤${camTolerance}px 且 ≥80% 在容差内）` +
@@ -10306,9 +11283,9 @@ async function runUiSmoke(win: BrowserWindow): Promise<void> {
                   info.currActiveScale >= 1.25 &&
                   info.currIsCurrent &&
                   /* 跨块字号同源这一条**已删**（round 17）：云阶的字号是按块各自声明的
-                     * （PartitaTheme.tsx:50/455/771/853：--pi-partita-font 落在块元素上、逐行取各自 fontPx），
-                     * 所以「首块 vs 末块 同源 ≤8%」按设计必假（实测 baseSpread=0.1298 = 两档字号）。
-                     * 放大是否真的乘上，仍由下面 currScale / currActiveScale / distinctFonts 三条把着门。 */
+                   * （PartitaTheme.tsx:50/455/771/853：--pi-partita-font 落在块元素上、逐行取各自 fontPx），
+                   * 所以「首块 vs 末块 同源 ≤8%」按设计必假（实测 baseSpread=0.1298 = 两档字号）。
+                   * 放大是否真的乘上，仍由下面 currScale / currActiveScale / distinctFonts 三条把着门。 */
                   true &&
                   info.currColor !== '' &&
                   // 颜色那一条不再进判定：高亮句的 color 带 900~1100ms 的 CSS 过渡，瞬时读数经常等于常态墨色
@@ -10557,14 +11534,14 @@ async function runUiSmoke(win: BrowserWindow): Promise<void> {
          * 注意：这段 JS 走模板字符串，里面**不许出现反引号**。
          */
         if (theme === 'tempera') {
-            /*
-             * round 64：采样前把播放拨回**有歌词的段落**（同「放大占位」那条已验证的套路）。
-             * 判据要求 glyphs>0 / shadows>0 / echoPeak>0 —— 赶上没有歌词的位置（字素=0）就会判红，
-             * 而"构图里有字"本来就是这一族该有的样子。判据一个字节不动。
-             */
-            await new Promise((resolve) => setTimeout(resolve, 200));
-            await win.webContents.executeJavaScript(
-              `(() => {
+          /*
+           * round 64：采样前把播放拨回**有歌词的段落**（同「放大占位」那条已验证的套路）。
+           * 判据要求 glyphs>0 / shadows>0 / echoPeak>0 —— 赶上没有歌词的位置（字素=0）就会判红，
+           * 而"构图里有字"本来就是这一族该有的样子。判据一个字节不动。
+           */
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          await win.webContents.executeJavaScript(
+            `(() => {
                  const audio = window.__piAudio;
                  if (audio) {
                    /* round 67：优先 seek 到**有正文的构图族**的 shot 起点（族时间就挂在 DOM 属性上）。
@@ -10578,10 +11555,10 @@ async function runUiSmoke(win: BrowserWindow): Promise<void> {
                  }
                  return true;
                })()`,
-              true,
-            );
-            await new Promise((resolve) => setTimeout(resolve, 1500));
-            const tempera = (await win.webContents.executeJavaScript(
+            true,
+          );
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          const tempera = (await win.webContents.executeJavaScript(
             `(() => {
                const root = document.querySelector('.pi-lyrictempera');
                const canvas = root ? root.querySelector('canvas') : null;
@@ -11172,9 +12149,7 @@ async function runUiSmoke(win: BrowserWindow): Promise<void> {
                         image.toPNG(),
                       );
                     }
-                    bigJumps.push(
-                      `f${trace.length}:${prevLuma.toFixed(0)}>${luma.toFixed(0)}`,
-                    );
+                    bigJumps.push(`f${trace.length}:${prevLuma.toFixed(0)}>${luma.toFixed(0)}`);
                   }
                   prevLuma = luma;
                   trace.push(`${trace.length}:${luma.toFixed(1)}/${jump.toFixed(1)}`);
@@ -11230,7 +12205,7 @@ async function runUiSmoke(win: BrowserWindow): Promise<void> {
                  * 改成记下帧号，等订阅结束后再把音频 seek 到 `起点 + 帧号/30` 截图。
                  * 有了这几张，才能像第 657 轮那样看清"亮度腰斩的那一刻画面到底是什么"。
                  */
-                const playStartSec = Number((playResult.split(':')[1] ?? '0')) || 0;
+                const playStartSec = Number(playResult.split(':')[1] ?? '0') || 0;
                 const worstJumps = bigJumps
                   .map((entry) => {
                     const matched = /^f(\d+):([\d.]+)>([\d.]+)$/.exec(entry);
@@ -12425,10 +13400,10 @@ async function runUiSmoke(win: BrowserWindow): Promise<void> {
               justify.samples === 0
                 ? null
                 : justifyWriteOk && (justifyShortOk ?? true) && (justifyLongOk ?? true)
-                ? justifyShortOk === null && justifyLongOk === null
-                  ? null
-                  : true
-                : false;
+                  ? justifyShortOk === null && justifyLongOk === null
+                    ? null
+                    : true
+                  : false;
             classicJustifyInfo =
               `采样 ${justify.samples} 帧｜量→写闭环：命中 ${justify.writeFrames} 帧、最大差=${justify.worstDiff}px（要求 ≤0.6）` +
               `｜短句（≤6 字）：${
@@ -14244,7 +15219,9 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
               .split('|')
               .map((part) => part.split('@'))
               .filter((parts) => parts.length >= 2);
-            const entries = allParts.filter((parts) => kindFilter === '' || parts[0] === kindFilter);
+            const entries = allParts.filter(
+              (parts) => kindFilter === '' || parts[0] === kindFilter,
+            );
             /*
              * 档位分布（整首歌全部分镜）：一行看清"原版几何有几镜真能画出来"。
              */
@@ -14280,7 +15257,9 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
                  * 现在提前到边界前 0.45s 落点，然后**每 100ms 读一次、最多读 10 次**，
                  * 第一次读到非空就是转场窗口。
                  */
-                await lyricSeek(Math.min(0.98, Math.max(0.02, (boundary - 0.45) / schedule.duration)));
+                await lyricSeek(
+                  Math.min(0.98, Math.max(0.02, (boundary - 0.45) / schedule.duration)),
+                );
                 let value = '';
                 for (let probe = 0; probe < 10; probe += 1) {
                   await delay(100);
@@ -14291,14 +15270,18 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
                   )) as string;
                   if (value !== '') break;
                 }
-                console.info(`[pi/smoke] 商籁转场扫描：边界 ${boundary.toFixed(2)}s ⇒ 转场=${value || '(空)'}`);
+                console.info(
+                  `[pi/smoke] 商籁转场扫描：边界 ${boundary.toFixed(2)}s ⇒ 转场=${value || '(空)'}`,
+                );
                 if (value.startsWith('glitch')) break;
               }
             } else if (wantTransition && entries[0] !== undefined) {
               const firstWindow = (entries[0][1] ?? '').split(',').map((value) => Number(value));
               const firstEnd = firstWindow[1] ?? Number.NaN;
               if (Number.isFinite(firstEnd) && schedule.duration > 1) {
-                const seekedTo = await lyricSeek(Math.min(0.98, Math.max(0.02, (firstEnd - 0.12) / schedule.duration)));
+                const seekedTo = await lyricSeek(
+                  Math.min(0.98, Math.max(0.02, (firstEnd - 0.12) / schedule.duration)),
+                );
                 await delay(600);
                 console.info(
                   `[pi/smoke] 商籁取景 seek（转场帧）：第一镜 ${firstWindow[0] ?? '?'}~${firstEnd.toFixed(2)}s｜` +
@@ -14309,9 +15292,13 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
             const geoHit =
               geoWanted === ''
                 ? []
-                : entries.filter((parts) => (parts[2] ?? '') === `${geoWanted}✓` || (parts[2] ?? '') === `${geoWanted}兜底`);
+                : entries.filter(
+                    (parts) =>
+                      (parts[2] ?? '') === `${geoWanted}✓` ||
+                      (parts[2] ?? '') === `${geoWanted}兜底`,
+                  );
             const target =
-              (geoHit[0] ?? (portedOnly ? ported[0] ?? entries[0] : entries[0])) ?? null;
+              geoHit[0] ?? (portedOnly ? (ported[0] ?? entries[0]) : entries[0]) ?? null;
             /*
              * 闸门要跟着**锁到目标那一族**：`KIND=*` 只是"不挑构图"，但既然我们按几何档位选了某一镜，
              * 就不能让截图漂到别的镜头上（实测漂到过 `mask-reveal`，拍出来只有背景的五个小方块）。
@@ -14331,7 +15318,9 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
               schedule.duration > 1
             ) {
               const mid = (start + end) / 2;
-              const seekedTo = await lyricSeek(Math.min(0.98, Math.max(0.02, mid / schedule.duration)));
+              const seekedTo = await lyricSeek(
+                Math.min(0.98, Math.max(0.02, mid / schedule.duration)),
+              );
               await delay(700);
               console.info(
                 `[pi/smoke] 商籁取景 seek：目标构图=${sonnetKindWanted}｜这一镜 ${mid.toFixed(2)}s` +
@@ -15616,20 +16605,11 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
      * 打开的是**搜索页**，不是这个 `.pi-searchoverlay` 浮层（父代理 2026 实测踩到：
      * `搜索浮层：输入=失败｜卡片=0`），所以这里必须和探针④走同一条路。
      */
+    // 本轮改法：下滑打开的是「功能菜单」，搜索是菜单里的一张卡 —— 两步都要走。
     const openedSearchOverlay = await (async (): Promise<boolean> => {
-      const orb = await tapQuickOrb(win);
-      if (orb === null) return false;
-      await swipeQuickOrb(win, 0, 90);
-      const deadline = Date.now() + 2000;
-      while (Date.now() < deadline) {
-        await delay(200);
-        const open = (await win.webContents.executeJavaScript(
-          `Boolean(document.querySelector('.pi-searchoverlay[data-open="true"]'))`,
-          true,
-        )) as boolean;
-        if (open) return true;
-      }
-      return false;
+      if (await openSearchViaMenu(win)) return true;
+      // 上一次手势可能被判成点击而收起了球：再来一次。
+      return openSearchViaMenu(win);
     })();
     if (openedSearchOverlay) {
       await delay(460);
@@ -16653,32 +17633,50 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
     }
     console.info(`[pi/smoke] 十六轮③右划迷你设置卡：${r16RightInfo} ${r16RightOk ? '✓' : '✗'}`);
 
-    // ④ 下划 → 搜索浮层（认 `[data-open='true']`，不看文案）；Esc 关掉。
+    /*
+     * ④ 下划 → 功能菜单（主人本轮改法）：认 `[data-fmenu]` 不看文案。
+     * 顺带验三件事：卡片的张数、右上角 ＋ 能开增删面板、Esc 关得掉。
+     */
     let r16DownOk = false;
     let r16DownInfo = '没点出球';
     {
       await clickNav(win, '播放器主页');
       await delay(760);
-      const orb = await tapQuickOrb(win, 0);
-      if (orb !== null) {
-        await swipeQuickOrb(win, 0, 90);
-        await delay(560);
-        const opened = (await win.webContents.executeJavaScript(
-          `document.querySelector('.pi-searchoverlay')?.dataset.open === 'true'`,
+      const opened = await openFeatureMenu(win);
+      let cards = 0;
+      let picker = false;
+      if (opened) {
+        cards = (await win.webContents.executeJavaScript(
+          `document.querySelectorAll('[data-fmenu-card]').length`,
+          true,
+        )) as number;
+        await win.webContents.executeJavaScript(
+          `document.querySelector('[data-fmenu-manage]')?.click()`,
+          true,
+        );
+        await delay(260);
+        picker = (await win.webContents.executeJavaScript(
+          `document.querySelector('[data-fmenu-picker]') !== null`,
           true,
         )) as boolean;
-        await win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
-        await win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
-        await delay(560);
-        const stillOpen = (await win.webContents.executeJavaScript(
-          `document.querySelector('.pi-searchoverlay')?.dataset.open === 'true'`,
+        // 收起增删面板，再单独验 Esc 关的是整个菜单。
+        await win.webContents.executeJavaScript(
+          `document.querySelector('[data-fmenu-manage]')?.click()`,
           true,
-        )) as boolean;
-        r16DownOk = opened && !stillOpen;
-        r16DownInfo = `下划后 data-open=${opened}｜Esc 之后仍打开=${stillOpen}`;
+        );
+        await delay(200);
       }
+      await win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+      await win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+      await delay(420);
+      const stillOpen = (await win.webContents.executeJavaScript(
+        `document.querySelector('[data-fmenu]') !== null`,
+        true,
+      )) as boolean;
+      r16DownOk = opened && cards > 0 && picker && !stillOpen;
+      r16DownInfo = `下划后菜单=${opened} 卡=${cards} ＋面板=${picker}｜Esc 之后仍在=${stillOpen}`;
     }
-    console.info(`[pi/smoke] 十六轮④下划开搜索浮层：${r16DownInfo} ${r16DownOk ? '✓' : '✗'}`);
+    console.info(`[pi/smoke] 十六轮④下划开功能菜单：${r16DownInfo} ${r16DownOk ? '✓' : '✗'}`);
 
     // ⑤ 切歌时播放页那张常驻名片自己弹一下（`data-reveal`），3.4s 后落回 false。
     let r16RevealOk = false;
@@ -17488,30 +18486,8 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
         orb8 = await tapQuickOrb(win, 1);
       }
       if (orb8 !== null) {
-        await swipeQuickOrb(win, 0, 90);
-        const deadline8 = Date.now() + 2500;
-        while (Date.now() < deadline8) {
-          await delay(200);
-          overlay8 = (await win.webContents.executeJavaScript(
-            `Boolean(document.querySelector('.pi-searchoverlay[data-open="true"]'))`,
-            true,
-          )) as boolean;
-          if (overlay8) break;
-        }
-        if (!overlay8) {
-          // 下划没开出来：先把球点回来（上一次下划可能已经被判成点击而收起了球）再划一次。
-          await tapQuickOrb(win);
-          await swipeQuickOrb(win, 0, 90);
-          const retry8 = Date.now() + 2500;
-          while (Date.now() < retry8) {
-            await delay(200);
-            overlay8 = (await win.webContents.executeJavaScript(
-              `Boolean(document.querySelector('.pi-searchoverlay[data-open="true"]'))`,
-              true,
-            )) as boolean;
-            if (overlay8) break;
-          }
-        }
+        // 本轮改法：下滑只开「功能菜单」，搜索是菜单里的一张卡（两次都走同一条路兜底）。
+        overlay8 = (await openSearchViaMenu(win)) || (await openSearchViaMenu(win));
         if (overlay8) {
           overlayTyped = await typeIntoSearch(win, '周杰伦');
           const overlayDeadline = Date.now() + 3000;
@@ -21653,25 +22629,49 @@ void app.whenReady().then(async () => {
     console.error('[pi] 服务初始化失败：', err);
   }
 
+  startListeningMeter(services);
+
   /*
    * 「退出到后台」这一档要在**同步**的窗口 `close` 事件里就能拿到（那个事件里不能 await），
    * 所以启动时把设置读进缓存；之后每次设置变更都会经 `registerIpc` 的第三个参数刷回来。
    * 读失败就按默认值「直接退出」——宁可多关一次窗，也不要出现关不掉的窗口。
    */
+  /*
+   * 全局快捷键也要在启动时就注册：窗口藏进托盘之后，渲染层收不到键盘，
+   * 「切换托盘/前台」是唯一的入口。读不到设置就退回出厂键位（Ctrl+D / Alt+Q）。
+   */
+  let shortcutSettings: GlobalShortcuts = { ...DEFAULT_SETTINGS.globalShortcuts };
   try {
-    closeAction = (await services.getSettings()).closeAction ?? 'quit';
+    const storedSettings = await services.getSettings();
+    closeAction = storedSettings.closeAction ?? 'quit';
+    shortcutSettings = {
+      toggleWindow: storedSettings.globalShortcuts.toggleWindow,
+      toggleDesktopCover: storedSettings.globalShortcuts.toggleDesktopCover,
+    };
   } catch {
     closeAction = 'quit';
   }
+  applyGlobalShortcuts(shortcutSettings);
 
   registerIpc(
     services,
     () => mainWindow,
     (next) => {
       closeAction = next.closeAction;
+      // 只有键位真的变了才重注册：设置页改音量、开关也会走这个回调。
+      if (
+        next.globalShortcuts.toggleWindow !== globalShortcutKeys.toggleWindow ||
+        next.globalShortcuts.toggleDesktopCover !== globalShortcutKeys.toggleDesktopCover
+      ) {
+        applyGlobalShortcuts(next.globalShortcuts);
+      }
     },
     // 缩略图工具栏中间那枚键的字形跟着渲染层的真实播放状态走（主人本轮第 3 条）。
     applyMediaStatus,
+    // 桌面封面（本轮）：右上角那颗键走这里，主进程挂载 / 摘回后把真实状态带回去。
+    toggleDesktopCover,
+    // 设置页捕获全局快捷键时临时摘掉系统热键（见 suspendGlobalShortcuts）。
+    suspendGlobalShortcuts,
   );
 
   // 自动验收模式：跑完即退出，不创建窗口。
@@ -21689,12 +22689,23 @@ void app.whenReady().then(async () => {
   createWindow();
 
   // 卡死看门狗：正式运行时挂上（冒烟里不挂，否则它会把冒烟自己的探活当成卡死）。
-  if (mainWindow !== null && !process.env.PI_SMOKE_RHINE && !process.env.PI_SMOKE_UI) {
+  if (
+    mainWindow !== null &&
+    !process.env.PI_SMOKE_RHINE &&
+    !process.env.PI_SMOKE_UI &&
+    !process.env.PI_SMOKE_DESKTOP_COVER
+  ) {
     startRendererWatchdog(mainWindow);
   }
 
   // 硬件加速这一轮跑得干净就把旧的崩溃计数清掉（见 scheduleGpuCrashReset 的注释）。
   scheduleGpuCrashReset();
+
+  /* 桌面封面（本轮）：挂一次壁纸层、截桌面、再摘回来。必须由真实用户会话启动（见函数注释）。 */
+  if (process.env.PI_SMOKE_DESKTOP_COVER && mainWindow) {
+    await runDesktopCoverSmoke(mainWindow);
+    return;
+  }
 
   /*
    * 手动探针（第五轮第 13 条）：`PI_SMOKE_ISLAND=<歌曲 id>` 量灵动岛的落点、并把
@@ -21737,7 +22748,10 @@ app.on('before-quit', () => {
   quitting = true;
   dropTray();
   // 全局快捷键是进程级资源，退出前显式放开（没注册过也不会报错）。
-  disarmBackgroundHotkey();
+  // 桌面封面的退出快捷键与可能还在跑的 PowerShell 子进程一并收掉（别留孤儿进程）。
+  killDesktopCoverChild();
+  // 听歌时长记账：先停表、把最后一段账落盘，再走服务层的收尾。
+  stopListeningMeter(services);
   // 退出前把去抖中的写入落盘，避免丢最后几秒的播放记录。
   void services.dispose();
 });

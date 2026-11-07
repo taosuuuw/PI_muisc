@@ -1,0 +1,149 @@
+/*
+ * 「更新」页（设置 → 账号 下面那一栏）。
+ *
+ * 它不是一堆设置行，而是一张「关于这张唱片」的卡片：
+ *   · 顶上一行是 π 徽标 + 应用名 + 版本号，右边一枚状态胶囊；
+ *   · 中间两行明细（最新版本 / 发布时间）用 <dl> 的「标签—值」两列；
+ *   · 右下角两个按钮（检查更新 / 前往下载）。
+ *
+ * 颜色一律走主题变量（`--pi-primary` / `--pi-surface` / `--pi-divider` / `--pi-text-dim`），
+ * 亮暗两档、换主题都会自己跟上，不写死色值。
+ */
+
+.pi-about {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pi-about__hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+/* π 徽标：和封面卡一个语汇（圆角方块 + 主色渐变），不用图片、随主题变色。 */
+.pi-about__mark {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  flex: none;
+  border-radius: 14px;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--pi-primary) 92%, #fff) 0%,
+    color-mix(in srgb, var(--pi-primary) 62%, #1b2333) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 6px 18px color-mix(in srgb, var(--pi-primary) 28%, transparent);
+  color: #fff;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+}
+
+.pi-about__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  margin-right: auto;
+}
+
+.pi-about__name {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.pi-about__version {
+  font-size: 12.5px;
+  color: var(--pi-text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 状态胶囊：三档语义（有新版本 / 已是最新 / 检查中或失败）。 */
+.pi-about__badge {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--pi-divider);
+  background: color-mix(in srgb, var(--pi-surface) 70%, transparent);
+  color: var(--pi-text-dim);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.pi-about__badge.is-new {
+  border-color: color-mix(in srgb, var(--pi-primary) 55%, transparent);
+  background: color-mix(in srgb, var(--pi-primary) 16%, transparent);
+  color: color-mix(in srgb, var(--pi-primary) 88%, var(--pi-text));
+  font-weight: 600;
+}
+
+.pi-about__badge.is-error {
+  border-color: color-mix(in srgb, #ff8a8a 45%, transparent);
+  color: color-mix(in srgb, #ff8a8a 78%, var(--pi-text));
+}
+
+.pi-about__hint {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--pi-text-dim);
+}
+
+/* 「标签—值」两列。用 dl 是为了语义，视觉上就是一行行细明细。 */
+.pi-about__rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  border-top: 1px solid color-mix(in srgb, var(--pi-divider) 70%, transparent);
+}
+
+.pi-about__row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--pi-divider) 70%, transparent);
+}
+
+.pi-about__row dt {
+  flex: none;
+  width: 72px;
+  color: var(--pi-text-dim);
+  font-size: 12.5px;
+}
+
+.pi-about__row dd {
+  margin: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  /* 版本号可能很长，别把卡片撑破。 */
+  overflow-wrap: anywhere;
+}
+
+.pi-about__error {
+  margin: 0;
+  font-size: 12.5px;
+  color: color-mix(in srgb, #ff8a8a 80%, var(--pi-text));
+}
+
+.pi-about__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+/* 按钮里的图标和文字保持一条基线。 */
+.pi-about__actions .pi-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

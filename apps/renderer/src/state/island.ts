@@ -31,6 +31,11 @@ export interface IslandNotice {
   cover?: string;
   /** 正在退场：CSS 让它收成小球并淡出（时序由发布者决定，岛自己不管时间）。 */
   leaving?: boolean;
+  /**
+   * 点一下这条岛要做什么（例如「有新版本可以更新」→ 打开设置页的「关于」）。
+   * 传了它的那条会变成可点：`pointer-events` 打开、鼠标变手型（见 dynamic-island.css）。
+   */
+  onClick?: () => void;
   /** 直接落到 DOM 上的抓手属性（老冒烟探针要读 `data-style-toast-style` 这类）。 */
   data?: Readonly<Record<string, string>>;
 }

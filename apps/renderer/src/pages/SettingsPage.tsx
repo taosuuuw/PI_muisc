@@ -9,9 +9,11 @@ import { useQueryClient, useQuery } from '@tanstack/react-query';
 import { MODE_LABEL, PLAYLIST_MODES } from '@pi/player-core';
 import {
   DEFAULT_LYRIC_TUNING,
+  DEFAULT_SETTINGS,
   QUALITY_LABEL,
   type LyricFpsCap,
   type LyricTheme,
+  type GlobalShortcuts,
   type LyricTuning,
   type PlayerBackground,
   type Quality,
@@ -27,6 +29,7 @@ import { LyricSourcePicker } from '../components/LyricSourcePicker';
 import { DataStorageSection } from '../components/DataStorageSection';
 import { CH, errorMessage, invoke } from '../bridge';
 import { SHORTCUT_DEFINITIONS, findConflict, formatBinding, shortcutLabel } from '../lib/shortcuts';
+import { acceleratorFromKeyEvent, acceleratorLabel } from '../lib/global-shortcuts';
 import {
   playerBackgroundStyle,
   useImportPlugin,
@@ -53,6 +56,16 @@ import type { AccentMode } from '../lib/accent';
 export function SettingsPage(): ReactNode {
   const settings = useSettings();
   const [tab, setTab] = useState<SettingsTabId>('audio');
+  /*
+   * 「有新版本可以更新」那条灵动岛点进来时要直接落到「关于」页：那边有个 `settingsTab`
+   * 的一次性请求，读走就清空，之后 tab 仍归这个组件的 useState 管。
+   */
+  const requestedTab = useUi((state) => state.settingsTab);
+  useEffect(() => {
+    if (requestedTab === null) return;
+    setTab(requestedTab);
+    useUi.setState({ settingsTab: null });
+  }, [requestedTab]);
 
   const value = settings.data;
 
@@ -801,7 +814,6 @@ function PlayerBackgroundSection(): ReactNode {
           </p>
         )}
       </div>
-
     </section>
   );
 }
@@ -1078,7 +1090,9 @@ function UiTab(): ReactNode {
             >
               降低性能开销
             </span>
-            <span className="pi-setting__hint">关掉氛围特效与毛玻璃，省显存；画布改动重启后生效</span>
+            <span className="pi-setting__hint">
+              关掉氛围特效与毛玻璃，省显存；画布改动重启后生效
+            </span>
           </span>
           <Segmented
             ariaLabel="降低性能开销"
@@ -1251,6 +1265,140 @@ function GuideSettingsCard(): ReactNode {
  * ------------------------------------------------------------------ */
 
 /**
+ * 两条**全局**快捷键（主人本轮：「在详情设置页加入切换托盘/前台 和 切换背景播放页模式的
+ * 快捷键设置，分别是 Ctrl+D 和 Alt+Q」）。
+ *
+ * 与九条窗口内绑定的区别：它们是主进程 `globalShortcut` 注册的系统热键 ——
+ * 窗口藏进托盘、播放页铺在桌面上时，渲染层根本收不到键盘，只有系统级热键能把应用叫回来。
+ * 所以值存在 `Settings.globalShortcuts` 里（主进程读得到），不走 localStorage。
+ *
+ * 主人最新一条：把这两行**并进上面的「快捷键」一栏**，原来的「全局快捷键」标题、说明和
+ * 恢复默认按钮都删掉 —— 所以这里只返回行本身，不再有自己的 section。
+ *
+ * 捕获：点右侧键位 → 记下 `globalCapturing`（`ShortcutLayer` 据此让路，不让九条绑定先吃掉），
+ * 下一个带 Ctrl / Alt / Win 的键就是新键位；Esc 取消。
+ */
+function GlobalShortcutRows(): ReactNode {
+  const settings = useSettings();
+  const patch = usePatchSettings();
+  const setGlobalCapturing = useShortcuts((state) => state.setGlobalCapturing);
+  const [capturing, setCapturing] = useState<keyof GlobalShortcuts | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const value = settings.data?.globalShortcuts ?? DEFAULT_SETTINGS.globalShortcuts;
+
+  useEffect(() => {
+    if (capturing === null) return;
+    setGlobalCapturing(true);
+    /*
+     * 先把系统热键临时摘掉：否则「按一下想用的新键」很容易正好是当前那两条
+     * （Ctrl+D 会把窗口收进托盘、Alt+Q 会把播放页铺到桌面上），在捕获途中触发旧动作。
+     * 退出捕获时按当前设置重新注册（主进程那边会读最新键位）。
+     */
+    void invoke(CH.windowSuspendGlobalShortcuts, { suspended: true }).catch((error: unknown) => {
+      console.warn('[pi/settings] 临时摘掉全局快捷键失败：', error);
+    });
+    const onKeyDown = (event: KeyboardEvent): void => {
+      // 捕获态的按键既不能触发九条绑定，也不能触发浏览器的 Ctrl+D 书签 / 地址栏。
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      if (event.key === 'Escape') {
+        setCapturing(null);
+        setNotice(null);
+        return;
+      }
+      const accelerator = acceleratorFromKeyEvent(event);
+      if (accelerator === null) {
+        // 纯修饰键：继续等；只有 Shift：说清楚为什么不收。
+        if (!event.ctrlKey && !event.altKey && !event.metaKey) {
+          setNotice('全局快捷键至少要带 Ctrl / Alt / Win 之一');
+        }
+        return;
+      }
+      const other = capturing === 'toggleWindow' ? value.toggleDesktopCover : value.toggleWindow;
+      if (accelerator.toLowerCase() === other.trim().toLowerCase()) {
+        setNotice('两条全局快捷键不能是同一个组合');
+        return;
+      }
+      setNotice(null);
+      setCapturing(null);
+      patch.mutate({ globalShortcuts: { ...value, [capturing]: accelerator } });
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      setGlobalCapturing(false);
+      void invoke(CH.windowSuspendGlobalShortcuts, { suspended: false }).catch((error: unknown) => {
+        console.warn('[pi/settings] 恢复全局快捷键失败：', error);
+      });
+    };
+  }, [capturing, value, patch, setGlobalCapturing]);
+
+  const rows: ReadonlyArray<{
+    key: keyof GlobalShortcuts;
+    label: string;
+    hint: string;
+  }> = [
+    {
+      key: 'toggleWindow',
+      label: '切换托盘 / 前台',
+      hint: '窗口看得见时收进托盘，再按一次拿回前台；窗口藏在后台或铺在桌面上时也生效。',
+    },
+    {
+      key: 'toggleDesktopCover',
+      label: '切换背景播放页模式',
+      hint: '把歌曲播放页铺成桌面（桌面封面），再按一次收回来。',
+    },
+  ];
+
+  return (
+    <>
+      {rows.map((row) => {
+        const active = capturing === row.key;
+        const accelerator = value[row.key];
+        return (
+          <div
+            className="pi-scut__row"
+            key={row.key}
+            data-global-shortcut-row={row.key}
+            data-global-shortcut-capturing={active ? 'true' : 'false'}
+          >
+            <span className="pi-scut__meta">
+              <span className="pi-setting__title">{row.label}</span>
+              <span className="pi-setting__hint">{row.hint}</span>
+            </span>
+            <button
+              type="button"
+              className="pi-scut__key"
+              data-global-shortcut-key={row.key}
+              data-global-shortcut-binding={accelerator}
+              aria-label={`修改「${row.label}」的全局快捷键，当前是 ${acceleratorLabel(accelerator)}`}
+              onClick={() => {
+                setNotice(null);
+                setCapturing(active ? null : row.key);
+              }}
+            >
+              {active ? '按下新键…' : acceleratorLabel(accelerator)}
+            </button>
+          </div>
+        );
+      })}
+
+      {notice === null ? null : (
+        <p
+          className="pi-setting__hint"
+          data-global-shortcut-notice="true"
+          style={{ color: '#e5484d' }}
+        >
+          {notice}
+        </p>
+      )}
+    </>
+  );
+}
+
+/**
  * 九条快捷键逐条改绑。
  *
  * 交互：点右侧的键位 → 该行进入「按下新键…」的捕获态，下一个非修饰键就是新绑定，
@@ -1318,6 +1466,9 @@ function ShortcutSettingsCard(): ReactNode {
           </div>
         );
       })}
+
+      {/* 主人最新一条：两条系统级快捷键并进这一栏，不再单独占一张卡。 */}
+      <GlobalShortcutRows />
     </section>
   );
 }
@@ -2136,9 +2287,7 @@ function LyricTab(): ReactNode {
             aria-label="整体后处理滤镜"
             checked={tuning.sonnetPostProcessEnabled}
             disabled={patch.isPending}
-            onChange={(event) =>
-              writeTuning({ sonnetPostProcessEnabled: event.target.checked })
-            }
+            onChange={(event) => writeTuning({ sonnetPostProcessEnabled: event.target.checked })}
           />
         </div>
 
@@ -2324,9 +2473,7 @@ function LyricTab(): ReactNode {
             aria-label="整体后处理滤镜"
             checked={tuning.temperaPostProcessEnabled}
             disabled={patch.isPending}
-            onChange={(event) =>
-              writeTuning({ temperaPostProcessEnabled: event.target.checked })
-            }
+            onChange={(event) => writeTuning({ temperaPostProcessEnabled: event.target.checked })}
           />
         </div>
 
@@ -2433,6 +2580,9 @@ function AccountTab(): ReactNode {
           官方扫码登录，cookie 只留在本机
         </p>
       </section>
+
+      {/* 用户本轮要求：「更新」不要单独一栏，放到账号页里来（账号卡下面是版本卡）。 */}
+      <UpdateSection />
     </div>
   );
 }
@@ -2734,4 +2884,120 @@ function timeAgo(ms: number): string {
   if (diff < 3_600_000) return `${Math.round(diff / 60_000)} 分钟前`;
   if (diff < 86_400_000) return `${Math.round(diff / 3_600_000)} 小时前`;
   return `${Math.round(diff / 86_400_000)} 天前`;
+}
+
+/**
+ * 「关于」页（用户本轮要求：有新版本时从灵动岛点进来，在这里看版本差异并去下载）。
+ *
+ * 数据来自主进程的 `updateCheck`：它自己去问 GitHub 的最新 release，失败只把原因写进
+ * `error`（不抛错），所以这里永远能画出来，只是「最新版本」那一行可能显示查不到。
+ */
+
+
+/**
+ * 「更新」卡片（用户本轮要求：不单独占一栏，放进**账号页**里，账号卡下面是它）。
+ *
+ * 视觉上不是一堆设置行，而是一张「关于这张唱片」的卡片：
+ * 左边一枚 π 徽标 + 版本号，右边一枚状态胶囊（有新版本 / 已是最新 / 检查中），
+ * 下面两行明细（最新版本、发布时间），最后右下角两个按钮。
+ */
+function UpdateSection(): ReactNode {
+  const appInfo = useQuery({
+    queryKey: ['appInfo'],
+    queryFn: () => invoke(CH.appInfo),
+    staleTime: Infinity,
+  });
+  const update = useQuery({
+    queryKey: ['updateCheck'],
+    queryFn: () => invoke(CH.updateCheck),
+    // 主进程侧还缓存 10 分钟，这里给一分钟就够：切 tab 回来不会重复打网络。
+    staleTime: 60_000,
+  });
+  const info = update.data;
+  const current = appInfo.data?.appVersion ?? info?.currentVersion ?? '…';
+  const hasUpdate = info?.hasUpdate === true;
+  const badge = update.isPending
+    ? { key: 'checking', text: '检查中…' }
+    : info?.error
+      ? { key: 'error', text: '检查失败' }
+      : hasUpdate
+        ? { key: 'new', text: '有新版本' }
+        : { key: 'latest', text: '已是最新' };
+
+  return (
+    // 这一块现在挂在账号页里，所以不再自带 `.pi-settings` 容器（会套出双层网格）。
+    <>
+      <section className="pi-card pi-about" data-settings-update={badge.key}>
+        <div className="pi-about__hero">
+          <span className="pi-about__mark" aria-hidden="true">
+            π
+          </span>
+          <div className="pi-about__meta">
+            <span className="pi-about__name">PI 音乐</span>
+            <span className="pi-about__version" data-update-current={current}>
+              v{current}
+            </span>
+          </div>
+          <span className={`pi-about__badge is-${badge.key}`} data-update-badge={badge.key}>
+            {badge.text}
+          </span>
+        </div>
+
+        <p className="pi-about__hint">
+          启动时会自动检查 GitHub 上的最新版本；有新版本会在顶部灵动岛提示「有新版本可以更新」，
+          点它就会回到这里。
+        </p>
+
+        <dl className="pi-about__rows">
+          <div className="pi-about__row">
+            <dt>当前版本</dt>
+            <dd>{current}</dd>
+          </div>
+          <div className="pi-about__row">
+            <dt>最新版本</dt>
+            <dd data-update-latest={info?.latestVersion ?? ''}>
+              {info?.latestVersion ?? (update.isPending ? '检查中…' : '未知')}
+            </dd>
+          </div>
+          <div className="pi-about__row">
+            <dt>发布时间</dt>
+            <dd>
+              {info?.publishedAt
+                ? new Date(info.publishedAt).toLocaleDateString('zh-CN')
+                : hasUpdate
+                  ? (info?.releaseName ?? '—')
+                  : '—'}
+            </dd>
+          </div>
+        </dl>
+
+        {info?.error ? <p className="pi-about__error">检查失败：{info.error}</p> : null}
+
+        <div className="pi-about__actions">
+          <button
+            type="button"
+            className="pi-btn pi-btn--ghost"
+            disabled={update.isFetching}
+            onClick={() => void update.refetch()}
+          >
+            <Icon name="refresh" size={15} />
+            {update.isFetching ? '检查中…' : '检查更新'}
+          </button>
+          {hasUpdate && info?.releaseUrl ? (
+            <button
+              type="button"
+              className="pi-btn pi-btn--primary"
+              onClick={() => {
+                // 外链一律交给系统浏览器（主进程的 setWindowOpenHandler 只放 https）。
+                window.open(info.releaseUrl ?? '', '_blank', 'noopener');
+              }}
+            >
+              <Icon name="download" size={15} />
+              前往下载
+            </button>
+          ) : null}
+        </div>
+      </section>
+    </>
+  );
 }

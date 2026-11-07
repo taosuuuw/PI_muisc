@@ -5,6 +5,7 @@ import { NavDrawer, type NavId } from './components/NavDrawer';
 import { WindowControls } from './components/WindowControls';
 import { AudioEngine } from './components/AudioEngine';
 import { LoginDialog } from './components/LoginDialog';
+import { FeatureMenu } from './components/FeatureMenu';
 import { SearchOverlay } from './components/SearchOverlay';
 import { SettingsOverlay } from './components/SettingsOverlay';
 import { GuideOverlay } from './components/GuideOverlay';
@@ -16,6 +17,7 @@ import { ShortcutLayer } from './components/ShortcutLayer';
 import { StyleToast } from './components/StyleToast';
 import { DynamicIsland } from './components/DynamicIsland';
 import { StartupIntro } from './components/StartupIntro';
+import { EVT, subscribeEvent } from './bridge';
 import { applyAccentToRoot } from './lib/accent';
 import { useIdle } from './lib/idle';
 import { useLastPlayed } from './lib/last-played';
@@ -26,6 +28,8 @@ import { HomePage } from './pages/HomePage';
 import { MinePage } from './pages/MinePage';
 import { PlaylistPage } from './pages/PlaylistPage';
 import { SearchPage } from './pages/SearchPage';
+import { useAppVisibility } from './state/app-visibility';
+import { useIsland } from './state/island';
 import { useUi, type AvantStyle, type UiStyle } from './state/ui';
 
 /**
@@ -156,6 +160,36 @@ function useAccent(scheme: 'light' | 'dark'): void {
   useEffect(() => {
     applyAccentToRoot(document.documentElement, mode, color, scheme === 'dark');
   }, [mode, color, scheme]);
+}
+
+/**
+ * 窗口可见性（省内存的第一道闸）。
+ *
+ * 两个来源**同时看**：
+ * - 主进程推的 `EVT.windowVisibility`：收进托盘（`BrowserWindow.hide()`）时 Electron
+ *   不会把页面置成 hidden，只有主进程知道「人已经看不见它了」；
+ * - 页面自己的 `visibilitychange`：被别的窗口完全盖住 / 最小化时 Chromium 会置 hidden。
+ *
+ * 结果落到两处：`state/app-visibility.ts`（重活组件订阅它停手）与
+ * `<html data-app-hidden>`（CSS 把重动画就地暂停）。
+ */
+function useWindowVisibility(): void {
+  useEffect(() => {
+    const apply = (visible: boolean): void => {
+      const next = visible && document.visibilityState !== 'hidden';
+      useAppVisibility.getState().setVisible(next);
+      document.documentElement.dataset.appHidden = next ? 'false' : 'true';
+    };
+    const off = subscribeEvent(EVT.windowVisibility, ({ visible }) => apply(visible));
+    const onChange = (): void => apply(useAppVisibility.getState().visible);
+    document.addEventListener('visibilitychange', onChange);
+    apply(true);
+    return () => {
+      off();
+      document.removeEventListener('visibilitychange', onChange);
+      delete document.documentElement.dataset.appHidden;
+    };
+  }, []);
 }
 
 /**
@@ -334,6 +368,51 @@ const PAGE_LEAVE_MS = 640;
  */
 export function App(): ReactNode {
   const nav = useUi((s) => s.nav);
+  // 收进托盘 / 最小化之后停止重活（3D 封面烘焙、雨窗重绘、装饰动画）。
+  useWindowVisibility();
+  const appVisible = useAppVisibility((state) => state.visible);
+  /*
+   * 启动自检（用户本轮要求）：起来 4 秒后问一次有没有新版本，有就在顶部灵动岛挂一条
+   * 「有新版本可以更新」——点它收起提示、直接打开设置页的「关于」。
+   *
+   * 为什么延迟 4 秒：启动瞬间正在抢首屏（音源解析、封面、歌词），多打一个 GitHub 请求
+   * 只会让首屏更慢；而且真慢的网络下也不该让主人一上来就看到失败提示（这条只在成功时出现）。
+   */
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void invoke(CH.updateCheck)
+        .then((info) => {
+          if (!info.hasUpdate) return;
+          useIsland.getState().publish({
+            id: 'update',
+            text: '有新版本可以更新',
+            tone: 'info',
+            data: { 'data-update-island': 'true' },
+            onClick: () => {
+              useIsland.getState().dismiss('update');
+              useUi.getState().openSettings('account');
+            },
+          });
+        })
+        .catch(() => undefined);
+    }, 4_000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  /**
+   * 收进托盘超过 15 秒才**释放**莱茵层（WebGL 上下文 + 封面图集纹理，实测占 GPU 一百多 MB）。
+   *
+   * 为什么不在隐藏的那一刻就拆：主人经常用 Ctrl+D 收一下再打开，为了省几十秒内存重建场景、
+   * 再等一轮封面烘焙不划算。隐藏超过 15 秒说明这次真走了，才值得拆。
+   */
+  const [rhineReleased, setRhineReleased] = useState(false);
+  useEffect(() => {
+    if (appVisible) {
+      setRhineReleased(false);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setRhineReleased(true), 15_000);
+    return () => window.clearTimeout(timer);
+  }, [appVisible]);
   /*
    * 调试入口：把 UI store 挂到 window 上（`__piUiStore.getState()`）。
    *
@@ -486,6 +565,9 @@ export function App(): ReactNode {
       <NavDrawer />
       <LoginDialog />
       <SearchOverlay />
+      {/* 主人本轮：下滑不再直接开搜索，而是打开这个可自定义的功能菜单（z-index 比快捷卡高一档，
+          比搜索浮层低一档——菜单里点「搜索」会把搜索浮层盖在它上面）。 */}
+      <FeatureMenu />
       {/* 第八轮第 6 条：歌单曲目不再跳页，改成盖在播放页上的磨砂卡片列表浮层。
           莱茵风那一档把「歌单曲目」与「当前播放」两路交给 `RhineLayer`（图 2 / 图 3），
           所以这两路在这个皮肤下不渲染这一层；每日推荐 / 歌手 / 专辑那几档照旧。 */}
@@ -494,7 +576,7 @@ export function App(): ReactNode {
           挂在根上是因为它要盖住整页（`inset: 0`），且进出场是它自己的相机运动；
           `active` 为假时它只是一层待命的壳（场景留着，下次进来不用重建）。
           「降低性能开销」开启时不挂载：Rhine 是 WebGL 场景 + 后期处理，显存和 GPU 占用最大。 */}
-      {rhineSkin && !lowPerformance ? (
+      {rhineSkin && !lowPerformance && !rhineReleased ? (
         <RhineLayer
           active={rhineActive}
           source={rhineSource}

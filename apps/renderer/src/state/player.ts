@@ -371,8 +371,14 @@ async function armNextTrack(): Promise<void> {
     /*
      * P3：顺手把下一首的离线档案算出来（缓存里没有才真算）。
      * fire-and-forget：它只影响「将来的过渡怎么接」，失败不影响这一次播放。
+     *
+     * **只在 AutoMix 档才算**：档案的两处消费方（`planTransition`）都只在 automix 下有路走；
+     * 交叉淡出 / 硬切档拿到也不用。而算一次要**整首下载 + 解码**（无损一首几十兆，22050Hz
+     * 单声道 PCM 又是二三十兆），非 AutoMix 档下等于每次切歌前白白多压几百兆。
+     * 用三元把调用点包住，是为了不动下面那条 `.then` 链的缩进。
      */
-    void ensureTrackProfile(song, result.src)
+    const wantsProfile = usePlayer.getState().songTransition === 'automix';
+    void (wantsProfile ? ensureTrackProfile(song, result.src) : Promise.resolve(undefined))
       .then((profile) => {
         if (!profile) return;
         /*

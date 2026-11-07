@@ -41,6 +41,7 @@ import {
 import { usePlayer } from '../state/player';
 import { ISLAND_LOADING_ID, useIsland } from '../state/island';
 import { useUi } from '../state/ui';
+import { useFeatureMenu } from '../state/feature-menu';
 
 /**
  * 播放器主页（用户 m05361 第 2 条；用户 m08768 第 6 条改成「整页给歌词」）。
@@ -222,7 +223,7 @@ export function HomePage(): ReactNode {
               return;
             }
             // 第十六轮第 6 条（用户 m07538）：悬浮球删掉之后，「点哪里、哪里就浮出一颗 PI 键」
-            // 就是唯一的入口——上划开歌单卡、下划搜索、右划快捷设置、**左划切平凡/先锋**
+            // 就是唯一的入口——上划开歌单卡、下划功能菜单、右划快捷设置、**左划切平凡/先锋**
             //（`QuickDock`）。球浮出来的位置见上面第十八轮第 2 条。
             summonQuick({ x: event.clientX, y: event.clientY }, event.pointerId);
           }}
@@ -969,7 +970,7 @@ function clock(ms: number): string {
  *
  * 播放页点任意空白处 → 在**那一点**浮出一颗 PI 圆键（`components/PiQuickOrb.tsx`）：
  * - 上划 → 六块歌单按键卡（`PiQuickPlaylistCard`）；
- * - 下划 → 搜索浮层（`openSearch`）；
+ * - 下划 → 功能菜单（`useFeatureMenu().openMenu()`，主人本轮：可自定义的功能卡片）；
  * - 右划 → 拍立得迷你设置卡（`PiQuickSettingsCard`），卡底「详细设置」进完整设置页。
  *
  * 这一层挂在播放页上、元素自己 `position: fixed`，所以不管停在歌词页还是空白页，
@@ -996,7 +997,6 @@ function QuickDock(): ReactNode {
   const setQuickPanel = useUi((s) => s.setQuickPanel);
   const navigate = useUi((s) => s.navigate);
   const openSongs = useUi((s) => s.openSongs);
-  const openSearch = useUi((s) => s.openSearch);
   const openSettings = useUi((s) => s.openSettings);
   const uiStyle = useUi((s) => s.uiStyle);
   const toggleUiStyle = useUi((s) => s.toggleUiStyle);
@@ -1100,8 +1100,10 @@ function QuickDock(): ReactNode {
         }
         return;
       case 'down':
+        // 主人本轮：下滑不再直接开搜索，而是打开「功能菜单」（`components/FeatureMenu.tsx`）——
+        // 里面放哪些功能由用户自己增删（搜索是其中一项，最多 6 个）。
         dismissNow();
-        openSearch();
+        useFeatureMenu.getState().openMenu();
         return;
       case 'right':
         if (quickPanel === 'settings') {
@@ -1227,7 +1229,7 @@ function EmptyStage(): ReactNode {
       </div>
       <p className="pi-home__slogan">还没有在听的歌</p>
       <p className="pi-home__hint">
-        点任意空白处：那里会浮出一颗 PI 键——上划看歌单，下划搜索，右划快捷设置，左划换排版。
+        点任意空白处：那里会浮出一颗 PI 键——上划看歌单，下划功能菜单，右划快捷设置，左划换排版。
       </p>
       <QuickDock />
     </section>

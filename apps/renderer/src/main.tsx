@@ -19,6 +19,7 @@ import './styles/song-cards.css';
 import './styles/song-collage.css';
 // 用户 m08768 第 8 条：设置页改成参考图那样的「带外框的整页 + 分类 tab」。
 import './styles/settings-frame.css';
+import './styles/settings-about.css';
 // 用户 m08768 第 5 条：播放页的情绪背景（App 的播放页里由 `<StageMood>` 挂上）。
 import './styles/immersive-background.css';
 // 主人本轮：播放页的「雨窗」效果（`components/RainWindow.tsx`，开关在设置 → 界面 → 播放页背景）。
@@ -55,6 +56,9 @@ import './styles/playlist-picker.css';
 // 波浪流动式 CD 盒阵列的外壳与三层浮层（列名牌 / 右侧详情栏 / 完整曲目单）。
 // 放在最后：它自带 `.pi-rhine*` 前缀（没有历史取值要盖），排末尾只为顺序稳定。
 import './styles/rhine.css';
+// 主人本轮：下滑打开的功能菜单（）——
+// 一块磨砂面板 + 可拖动的功能卡片 + 右上角增删功能的小面板。
+import './styles/feature-menu.css';
 
 const container = document.getElementById('root');
 if (!container) {

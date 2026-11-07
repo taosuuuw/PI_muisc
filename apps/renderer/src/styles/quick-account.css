@@ -129,3 +129,106 @@
   outline: 2px solid var(--pi-primary);
   outline-offset: 2px;
 }
+
+/* ------------------------------------------------------------------ *
+ * 听歌时长热点图（主人本轮：账号行下面那块方格阵，参考图 2）
+ * ------------------------------------------------------------------ */
+
+/*
+ * 外框：主人反馈「热点图的显示要在一个框内而不是无边框」——和上面那行账号卡同一套
+ * 容器语言（62% 表面色 + 内描边 + 16px 圆角），看起来像一块独立的小卡片。
+ *
+ * 绿色四档，明暗各一套（照 GitHub 贡献图的配色习惯，和参考图 2 一致）。
+ * 0 档是「没听」的底格：亮档浅灰、暗档一层极淡的白。
+ */
+.pi-heatmap {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px 11px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--pi-surface) 62%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pi-text) 6%, transparent);
+  --pi-heat-0: #ebedf0;
+  --pi-heat-1: #9be9a8;
+  --pi-heat-2: #40c463;
+  --pi-heat-3: #30a14e;
+  --pi-heat-4: #216e39;
+}
+[data-theme='dark'] .pi-heatmap {
+  --pi-heat-0: rgba(255, 255, 255, 0.07);
+  --pi-heat-1: #0e4429;
+  --pi-heat-2: #006d32;
+  --pi-heat-3: #26a641;
+  --pi-heat-4: #39d353;
+}
+
+.pi-heatmap__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pi-heatmap__total {
+  font-size: 11px;
+  color: var(--pi-text-dim);
+  white-space: nowrap;
+}
+
+/* 一列一周、一行一天（周一在上），列宽均分、格子保持正方形。 */
+.pi-heatmap__grid {
+  display: flex;
+  gap: 3px;
+  overflow: hidden;
+}
+.pi-heatmap__col {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.pi-heatmap__cell {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 2px;
+  background: var(--pi-heat-0);
+}
+.pi-heatmap__cell[data-level='1'] {
+  background: var(--pi-heat-1);
+}
+.pi-heatmap__cell[data-level='2'] {
+  background: var(--pi-heat-2);
+}
+.pi-heatmap__cell[data-level='3'] {
+  background: var(--pi-heat-3);
+}
+.pi-heatmap__cell[data-level='4'] {
+  background: var(--pi-heat-4);
+}
+
+.pi-heatmap__legend {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--pi-text-dim);
+}
+.pi-heatmap__legend .pi-heatmap__cell {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  aspect-ratio: auto;
+}
+.pi-heatmap__legend-label {
+  line-height: 1;
+}
+.pi-heatmap__hint {
+  margin: 0 0 0 auto;
+  font-size: 10px;
+  color: var(--pi-text-dim);
+}
+.pi-heatmap__empty,
+.pi-heatmap__hint {
+  color: var(--pi-text-dim);
+  font-size: 11px;
+}

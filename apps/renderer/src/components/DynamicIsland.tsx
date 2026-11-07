@@ -48,7 +48,20 @@ export function DynamicIsland(): ReactNode {
             {...(notice.leaving === true ? { 'data-island-leaving': 'true' } : {})}
             {...(notice.id === ISLAND_LOADING_ID ? { 'data-loading-island': 'true' } : {})}
             {...(notice.data ?? {})}
-            role="status"
+            role={notice.onClick === undefined ? 'status' : 'button'}
+            tabIndex={notice.onClick === undefined ? undefined : 0}
+            onClick={notice.onClick}
+            onKeyDown={
+              notice.onClick === undefined
+                ? undefined
+                : (event) => {
+                    // 键盘也能进：Enter / 空格都算点一下（这条岛是可点的「有新版本」提示）。
+                    if (event.key !== 'Enter' && event.key !== ' ') return;
+                    event.preventDefault();
+                    notice.onClick?.();
+                  }
+            }
+            data-island-clickable={notice.onClick === undefined ? undefined : 'true'}
             aria-live="polite"
           >
             {/*

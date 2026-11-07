@@ -10,6 +10,7 @@ import {
   OUTPUT_SCHEMAS,
   type BackgroundCommitRequest,
   type BackgroundPickResult,
+  type ListeningStats,
   type BackgroundReadResult,
   type CacheClearRequest,
   type CommentLikeRequest,
@@ -30,6 +31,7 @@ import {
    * `@pi/ipc` 会被它规范化成 `./ipc.js` 而报出一个假自环（真踩过）。
    */
   type RouteMap,
+  type UpdateInfo,
   type SearchRequest,
 } from '@pi/ipc';
 import {
@@ -108,6 +110,118 @@ function readGpuCrashes(): number {
 }
 
 /**
+ * 检查更新的上游仓库（GitHub release）。改仓库只改这一处。
+ */
+const UPDATE_REPO = 'taosuuuw/PI_muisc';
+/** 一次检查的结果缓存 10 分钟：设置页可能被反复打开，没必要每次都打 GitHub。 */
+const UPDATE_CACHE_MS = 10 * 60 * 1000;
+let updateCache: { at: number; info: UpdateInfo } | null = null;
+
+/** 版本号切成数字段：`v0.9.10` → [0, 9, 10]；非数字段按 0 处理。 */
+function versionParts(value: string): number[] {
+  return value
+    .replace(/^v/i, '')
+    .split(/[.+-]/)
+    .map((part) => {
+      const parsed = Number.parseInt(part, 10);
+      return Number.isFinite(parsed) ? parsed : 0;
+    });
+}
+
+/** 语义化比较：latest 比 current 新就 true（只认主次修订三段，预发布后缀忽略）。 */
+function isNewerVersion(latest: string, current: string): boolean {
+  const next = versionParts(latest);
+  const now = versionParts(current);
+  for (let index = 0; index < Math.max(next.length, now.length); index += 1) {
+    const left = next[index] ?? 0;
+    const right = now[index] ?? 0;
+    if (left !== right) return left > right;
+  }
+  return false;
+}
+
+/**
+ * 查一次 GitHub 上有没有新版本。
+ *
+ * 失败**不抛错**：启动自检里网络不通、被限流、仓库还没建 release 都是常态，
+ * 抛错只会让设置页弹一堆红字。这里把原因写进 `error`，由界面决定要不要显示。
+ */
+async function checkForUpdate(): Promise<UpdateInfo> {
+  const currentVersion = app.getVersion();
+  /*
+   * 调试用：`PI_FAKE_UPDATE=1` 时假装有一个新版本（把修订号 +1）。
+   * 上游 release 还停在当前版本时，靠它才能看到灵动岛那条提示和「关于」页的样子。
+   */
+  if (process.env.PI_FAKE_UPDATE === '1') {
+    const [major = 0, minor = 0, patch = 0] = versionParts(currentVersion);
+    return {
+      currentVersion,
+      latestVersion: `${major}.${minor}.${patch + 1}`,
+      hasUpdate: true,
+      releaseUrl: `https://github.com/${UPDATE_REPO}/releases`,
+      releaseName: `演示版本（PI_FAKE_UPDATE=1）`,
+      publishedAt: null,
+      error: null,
+    };
+  }
+  if (updateCache !== null && Date.now() - updateCache.at < UPDATE_CACHE_MS) {
+    return updateCache.info;
+  }
+  const base: UpdateInfo = {
+    currentVersion,
+    latestVersion: null,
+    hasUpdate: false,
+    releaseUrl: null,
+    releaseName: null,
+    publishedAt: null,
+    error: null,
+  };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const response = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, {
+      signal: controller.signal,
+      headers: {
+        accept: 'application/vnd.github+json',
+        'user-agent': 'pi-desktop-update-check',
+      },
+    });
+    if (!response.ok) {
+      updateCache = { at: Date.now(), info: { ...base, error: `GitHub 返回 HTTP ${response.status}` } };
+      return updateCache.info;
+    }
+    const body = (await response.json()) as {
+      tag_name?: unknown;
+      name?: unknown;
+      html_url?: unknown;
+      published_at?: unknown;
+    };
+    const tag = typeof body.tag_name === 'string' ? body.tag_name : '';
+    const latestVersion = tag.replace(/^v/i, '') || null;
+    const info: UpdateInfo = {
+      ...base,
+      latestVersion,
+      hasUpdate: latestVersion !== null && isNewerVersion(latestVersion, currentVersion),
+      releaseUrl: typeof body.html_url === 'string' ? body.html_url : null,
+      releaseName: typeof body.name === 'string' ? body.name : null,
+      publishedAt: typeof body.published_at === 'string' ? body.published_at : null,
+    };
+    updateCache = { at: Date.now(), info };
+    return info;
+  } catch (error) {
+    const aborted = error instanceof Error && error.name === 'AbortError';
+    updateCache = {
+      at: Date.now(),
+      info: { ...base, error: aborted ? '检查超时（网络不通？）' : '检查失败（网络不通？）' },
+    };
+    return updateCache.info;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * 统一的通道注册器。
  *
  * 双向校验：入参在 preload 与这里各校验一次，出参在开发期校验一次。
@@ -145,6 +259,8 @@ export function registerIpc(
   getWindow: () => Electron.BrowserWindow | null,
   onSettingsPatched?: (next: Settings) => void,
   onMediaState?: (status: MediaStateReport['status']) => void,
+  onToggleDesktopCover?: () => Promise<{ enabled: boolean }>,
+  onSuspendGlobalShortcuts?: (suspended: boolean) => void,
 ): void {
   /** 需要联网的通道统一先等内嵌服务就绪，失败时给一句人能看懂的话。 */
   const requireNcm = async (): Promise<void> => {
@@ -174,6 +290,9 @@ export function registerIpc(
   }));
 
   register<void, AccountCapability>(CH.accountCapability, () => services.getCapability());
+
+  // 检查更新：启动时渲染层会来问一次，设置页「关于」里也有一个手动按钮。
+  register<void, UpdateInfo>(CH.updateCheck, () => checkForUpdate());
 
   register<void, Settings>(CH.settingsGet, () => services.getSettings());
 
@@ -291,7 +410,9 @@ export function registerIpc(
 
   register<void, QrLoginTicket>(CH.authQrKey, () => services.createQrTicket());
 
-  register<{ key: string }, QrLoginState>(CH.authQrCheck, (payload) => services.checkQr(payload.key));
+  register<{ key: string }, QrLoginState>(CH.authQrCheck, (payload) =>
+    services.checkQr(payload.key),
+  );
 
   register<void, AccountCapability>(CH.authLogout, () => services.logout());
 
@@ -331,7 +452,11 @@ export function registerIpc(
     async (payload) => {
       await services.requireUserId();
       await requireNcm();
-      return services.ncm.playlistTracks(payload.playlistId, payload.offset ?? 0, payload.limit ?? 100);
+      return services.ncm.playlistTracks(
+        payload.playlistId,
+        payload.offset ?? 0,
+        payload.limit ?? 100,
+      );
     },
   );
 
@@ -400,7 +525,11 @@ export function registerIpc(
     async (payload) => {
       await services.requireUserId();
       await requireNcm();
-      await services.ncm.playlistTracksEdit(payload.playlistId, payload.trackIds, payload.op ?? 'add');
+      await services.ncm.playlistTracksEdit(
+        payload.playlistId,
+        payload.trackIds,
+        payload.op ?? 'add',
+      );
     },
   );
 
@@ -504,9 +633,12 @@ export function registerIpc(
     plugins: await services.removePlugin(payload.id),
   }));
 
-  register<void, RouteMap[typeof CH.sourcesQualityLog]['output']>(CH.sourcesQualityLog, async () => ({
-    entries: await services.qualityLogEntries(),
-  }));
+  register<void, RouteMap[typeof CH.sourcesQualityLog]['output']>(
+    CH.sourcesQualityLog,
+    async () => ({
+      entries: await services.qualityLogEntries(),
+    }),
+  );
 
   register<void, void>(CH.windowMinimize, () => {
     getWindow()?.minimize();
@@ -519,6 +651,25 @@ export function registerIpc(
   });
   register<void, void>(CH.windowClose, () => {
     getWindow()?.close();
+  });
+
+  /*
+   * 桌面封面（本轮）：右上角那颗键要「把播放页铺到桌面上 / 收回来」。
+   *
+   * 真正的挂载由主进程做（`desktop-cover.ts`），这里只负责把结果原样带回渲染层：
+   * 失败会抛错，界面把消息摆到灵动岛上，按钮停在原状态。
+   */
+  register<void, { enabled: boolean }>(CH.windowToggleDesktopCover, async () => {
+    if (!onToggleDesktopCover) throw new Error('桌面封面没有接上主进程（registerIpc 少了回调）');
+    return onToggleDesktopCover();
+  });
+
+  // 听歌时长热点图（主人本轮）：主进程按天记账，这里只给快照。
+  register<void, ListeningStats>(CH.listeningStats, async () => services.listening.snapshot());
+
+  // 设置页捕获全局快捷键的那几秒：先把系统热键摘掉，免得按到 Ctrl+D / Alt+Q 直接触发旧动作。
+  register<{ suspended: boolean }, void>(CH.windowSuspendGlobalShortcuts, (payload) => {
+    onSuspendGlobalShortcuts?.(payload.suspended === true);
   });
 
   /* ---------------- 任务栏缩略图工具栏（主人本轮第 3 条） ---------------- */
@@ -556,7 +707,9 @@ export function registerIpc(
         { name: '所有文件', extensions: ['*'] },
       ],
     };
-    const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+    const picked = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
     const filePath = picked.filePaths[0];
     if (picked.canceled || filePath === undefined) return { canceled: true };
 
@@ -590,7 +743,10 @@ export function registerIpc(
   });
 
   register<BackgroundCommitRequest, { id: string }>(CH.backgroundCommit, (payload) => {
-    const ext = payload.ext.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    const ext = payload.ext
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '');
     if (ext === '') throw new Error('背景图的扩展名不合法。');
     const matched = /^data:[^;,]+;base64,([\s\S]+)$/.exec(payload.dataUrl);
     if (matched === null) throw new Error('背景图数据不是 data:base64 形式。');
@@ -610,7 +766,9 @@ export function registerIpc(
     }
     const id = `bg-${Date.now().toString(36)}.${ext}`;
     writeFileSync(path.join(dir, id), bytes);
-    console.info(`[pi/background] 已存下播放页背景：${id}（${(bytes.length / 1024).toFixed(0)}KB）`);
+    console.info(
+      `[pi/background] 已存下播放页背景：${id}（${(bytes.length / 1024).toFixed(0)}KB）`,
+    );
     return { id };
   });
 

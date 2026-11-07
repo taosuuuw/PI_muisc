@@ -66,7 +66,24 @@
    *     漂移的，不该被这层吃掉）。
    * 停帧与降级都沿用现成那两条（`[data-paused='true'] *` 与 `prefers-reduced-motion`）。
    */
-  animation: pi-immersive-cover-breath 8s ease-in-out infinite alternate;
+  /*
+   * 内存优化（2026-11-07）：**呼吸从 scale 换成 opacity**。
+   *
+   * 这一层里装的是两张带 `filter: blur()` 的大图（56px / 3px），父层做 scale 时，
+   * 子层的栅格比例每帧都变，Chromium 只好每帧重新模糊整屏 —— 渲染进程的原生内存一路涨
+   * （实测播放页 200MB/分钟，隐藏窗口才会释放）。opacity 是纯合成属性，不触发重栅格，
+   * 「呼吸」的观感保留，逐帧成本归零。
+   */
+  animation: pi-immersive-cover-breathe 16s ease-in-out infinite alternate;
+}
+
+@keyframes pi-immersive-cover-breathe {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.93;
+  }
 }
 
 /*
@@ -87,7 +104,12 @@
    * 错开相位，两层不会像一块布一样同步晃。
    */
   --pi-cover-scale: 1.8;
-  animation: pi-immersive-cover-drift var(--pi-cover-drift-s, 54s) ease-in-out -8s infinite;
+  /*
+   * 漂移停掉：这条关键帧里既有平移也有缩放，而这张图是 56px 模糊 ——
+   * 每帧缩放都要把整屏重新模糊一遍。它本来只是「极其缓慢的色彩游移」，
+   * 静止之后观感差别很小，换来的是不再持续分配模糊中间图。
+   */
+  animation: none;
   transform: scale(1.8);
   opacity: 0;
   transition: opacity 1.5s linear;
@@ -108,7 +130,8 @@
   object-fit: cover;
   /* 与柔焦层同一套漂移关键帧，只是基准放大是 1.14（见关键帧里对「余量」的说明）。 */
   --pi-cover-scale: 1.14;
-  animation: pi-immersive-cover-drift var(--pi-cover-drift-s, 54s) ease-in-out -26s infinite;
+  /* 同上：3px 模糊 + 逐帧缩放同样要重栅格，代价比柔焦层小但没有理由留着。 */
+  animation: none;
   transform: scale(1.14);
   opacity: 0;
   transition: opacity 1.5s linear;
@@ -445,6 +468,18 @@
   transform: none;
 }
 
+/*
+ * 海报模式换歌：交叉淡入从 1.5s 收到 0.4s。
+ *
+ * 这一档的封面上压着两层全屏混合（__poster-tint 的 mix-blend-mode: color 与点阵的 overlay），
+ * 淡入期间每一帧都要把整块混合组重新合成一遍；1.5s（约 90 帧）攒下来的中间表面，
+ * 实测让切歌瞬间的渲染进程冲到 1.4~1.5GB（下一个采样点又掉回去）。
+ * 缩短到 0.4s 只留约 1/4 的帧，观感上换歌本来就该利落一点。
+ */
+.pi-immersive[data-cover-poster='true'] .pi-immersive__cover {
+  transition: opacity 0.4s linear;
+}
+
 /* 柔焦层会把海报糊掉，海报模式直接不要它。 */
 .pi-immersive[data-cover-poster='true'] .pi-immersive__cover-soft {
   display: none;
@@ -668,41 +703,6 @@ body:has(.pi-immersive[data-ambient='off']) .pi-home__stage {
   }
   100% {
     transform: translate3d(0, 0, 0);
-  }
-}
-
-/*
- * 封面漂移（用户第 9 轮第 5 条：「大尺寸、重模糊、缓慢漂移的封面」）。
- * 幅度/周期由组件按歌曲种子写进 `--pi-cover-drift-x/y/s`（1~2.2% / 0.8~1.8% / 46~64s），
- * 首尾都回到原点（0% = 100%），所以不会累积漂移、不会把画面越走越偏。
- * 位移量必须**小于两层放大的余量**（`__cover` 放大 1.14 倍 → 每边 7% 余量，而漂移 ≤2.2%），
- * 否则 3px 模糊在四边透出的那圈半透明会被带进画面。
- * `translate3d` 写在 `scale` 前面：百分比位移按元素自身尺寸算，不会再被放大倍率乘一遍。
- */
-/* 封面呼吸（用户本轮第 2 条）：只在这两帧之间来回（`alternate`），幅度固定，不按歌变。 */
-@keyframes pi-immersive-cover-breath {
-  from {
-    transform: scale(1);
-  }
-  to {
-    transform: scale(1.055);
-  }
-}
-
-@keyframes pi-immersive-cover-drift {
-  0% {
-    transform: translate3d(0, 0, 0) scale(var(--pi-cover-scale));
-  }
-  33% {
-    transform: translate3d(var(--pi-cover-drift-x), calc(var(--pi-cover-drift-y) * -0.6), 0)
-      scale(calc(var(--pi-cover-scale) * 1.015));
-  }
-  66% {
-    transform: translate3d(calc(var(--pi-cover-drift-x) * -0.7), var(--pi-cover-drift-y), 0)
-      scale(calc(var(--pi-cover-scale) * 1.01));
-  }
-  100% {
-    transform: translate3d(0, 0, 0) scale(var(--pi-cover-scale));
   }
 }
 

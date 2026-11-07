@@ -1,3 +1,4 @@
+import { useAppVisibility } from '../state/app-visibility';
 import {
   useCallback,
   useEffect,
@@ -188,12 +189,18 @@ declare global {
 
 function useDocumentHidden(): boolean {
   const [hidden, setHidden] = useState(() => document.visibilityState === 'hidden');
+  /*
+   * 收进托盘时 Electron **不会**把页面置成 hidden（`BrowserWindow.hide()` 不改
+   * `visibilityState`），只靠下面那个监听的话，托盘里雨窗照旧每帧重绘。
+   * 所以再并上主进程推的窗口可见性。
+   */
+  const appHidden = !useAppVisibility((state) => state.visible);
   useEffect(() => {
     const onChange = (): void => setHidden(document.visibilityState === 'hidden');
     document.addEventListener('visibilitychange', onChange);
     return () => document.removeEventListener('visibilitychange', onChange);
   }, []);
-  return hidden;
+  return hidden || appHidden;
 }
 
 function useReducedMotion(): boolean {
