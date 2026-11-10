@@ -2975,16 +2975,18 @@ html[data-desktop-cover='true'] * {
   cursor: pointer;
   /* m06982 第 6 条：封面衍生色的两团环境光——folia 的双 radial 思路（两团分别
      在左上/右下，色相来自当前歌曲），比一整片纯色更像「有光的环境」。
-     现在这两团铺满整页，正好成了「歌词浮在这首歌的颜色里」。 */
+     现在这两团铺满整页，正好成了「歌词浮在这首歌的颜色里」。
+     2026-11-10：改成读 `--pi-th-ambient`（大面积背景专用色）——强调色允许是对比色，
+     只做小面积点缀，不能铺在这两团上。没有注入时退回应用主题色，旧行为不变。 */
   background-image:
     radial-gradient(
       58% 52% at 14% 12%,
-      color-mix(in srgb, var(--pi-np-accent) 16%, transparent),
+      color-mix(in srgb, var(--pi-th-ambient, var(--pi-np-accent)) 16%, transparent),
       transparent 70%
     ),
     radial-gradient(
       54% 48% at 86% 82%,
-      color-mix(in srgb, var(--pi-np-accent) 13%, transparent),
+      color-mix(in srgb, var(--pi-th-ambient, var(--pi-np-accent)) 13%, transparent),
       transparent 72%
     );
 }

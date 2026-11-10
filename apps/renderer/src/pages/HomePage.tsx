@@ -85,7 +85,8 @@ export function HomePage(): ReactNode {
    *
    * 歌词动效的颜色以前只跟全局主题色走（`lyric-themes.css` 里 `--pi-th-*` 回退到 `--pi-primary`）。
    * 现在从封面提色，并且把同一份颜色**两路**发下去：
-   * - 写成 `--pi-th-primary / --pi-th-accent / --pi-th-surface`：CSS 里引用这三个变量的样式自动跟着变；
+   * - 写成 `--pi-th-primary / --pi-th-accent / --pi-th-surface / --pi-th-ambient`：
+   *   CSS 里引用这四个变量的样式自动跟着变（`ambient` 只供大面积背景，见下方 themeVars 注释）；
    * - 当 `palette` prop 交给 `LyricStage` → 主题组件（canvas / SVG 里把颜色画死的那些只能读 prop）。
    */
   const palette = useSongPalette(song);
@@ -186,6 +187,12 @@ export function HomePage(): ReactNode {
           '--pi-th-primary': palette.primaryColor,
           '--pi-th-accent': palette.accentColor,
           '--pi-th-surface': palette.backgroundColor,
+          /*
+           * 大面积背景专用（2026-11-10 主人拍板拆两支色）：`--pi-th-accent` 允许是对比色，
+           * 只做小面积点缀；莫奈洗色/暖光、沉浸层暖光、`.pi-home__stage` 两团环境光都改读这一支，
+           * 保证铺满整页的颜色永远是「这首歌自己的色系」。
+           */
+          '--pi-th-ambient': palette.ambientColor,
         } as CSSProperties);
 
   return (

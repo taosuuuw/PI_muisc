@@ -2,6 +2,8 @@ node_modules/
 dist/
 out/
 release/
+# 换目录出包时用的临时产物根（见 scripts/make-dist.mjs 的 PI_RELEASE_DIR）
+release-*/
 .turbo/
 *.tsbuildinfo
 
@@ -131,3 +133,5 @@ apps/renderer/src/lib/accent.test.ts
 # 缺失时应用自动退回 DSP 拍点（见 docs/PLAN-AUTOMIX.md §P3）。
 # ---------------------------------------------------------------------------
 apps/desktop/resources/ort/
+video/
+.pnpm-store/

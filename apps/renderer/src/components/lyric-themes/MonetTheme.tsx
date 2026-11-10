@@ -601,7 +601,12 @@ export function MonetTheme(props: LyricThemeProps): ReactNode {
       theme: {
         backgroundColor: colors.surface,
         primaryColor: colors.primary,
-        accentColor: colors.accent,
+        /*
+         * **大面积洗色用 `ambient` 而不是 `accent`**（2026-11-10 两支色拆分）：
+         * 这张烤图整幅铺满窗口，洗色中点与左上那团暖光都取这一支；
+         * `accent` 现在允许是对比色，只留给文字/高光这些小块，不能再进这里。
+         */
+        accentColor: colors.ambient,
       },
       tuning: monetBackgroundTuningFor(backgroundGlow),
     }).then((url) => {
@@ -610,7 +615,15 @@ export function MonetTheme(props: LyricThemeProps): ReactNode {
     return () => {
       alive = false;
     };
-  }, [coverUrl, backgroundGlow, customBackground, coverPoster, colors.surface, colors.primary, colors.accent]);
+  }, [
+    coverUrl,
+    backgroundGlow,
+    customBackground,
+    coverPoster,
+    colors.surface,
+    colors.primary,
+    colors.ambient,
+  ]);
   const artistLabel = (songArtist ?? '').trim() === '' ? 'Monet' : (songArtist as string).trim();
   const titleLabel = (songTitle ?? '').trim() === '' ? 'Monet' : (songTitle as string).trim();
   const albumLabel = (songAlbum ?? '').trim() === '' ? 'Monet' : (songAlbum as string).trim();

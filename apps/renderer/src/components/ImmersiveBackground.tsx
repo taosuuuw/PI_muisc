@@ -14,6 +14,7 @@ import {
 } from '../lib/cover-palette';
 import {
   analyzeLyricMood,
+  analyzeSongMood,
   composeTheme,
   detectChorus,
   neutralMood,
@@ -540,6 +541,14 @@ export function ImmersiveBackground({
   const particles = useMemo(() => buildParticles(seed), [seed]);
   const chorus = useMemo(() => detectChorus(lines.map((line) => line.text)), [lines]);
   const mood = useMemo(() => analyzeLyricMood(lines, activeIndex), [lines, activeIndex]);
+  /**
+   * **整首歌**的稳定情绪（与「正唱到哪一句」无关）：只喂给背景档位。
+   *
+   * 为什么不用上面那个 `mood`：它按「当前句 ×4 / 最近 8 行 ×2.5」加权，唱到下一句主导族
+   * 可能就换了；拿它定背景档位，底色会一句一跳。`analyzeSongMood` 让所有行同权，
+   * 同一首歌从头到尾是同一个档位（换歌/换歌词才变），见 `lib/lyric-mood.ts`。
+   */
+  const songMood = useMemo(() => analyzeSongMood(lines), [lines]);
   /** 伪能量（行时长 / 副歌 / 种子抖动），还没有掺入「这一句的情绪」。 */
   const pseudo = useMemo(
     () => pseudoEnergy({ lines, index: activeIndex, chorus, seed }),
@@ -617,12 +626,12 @@ export function ImmersiveBackground({
         setPalette({ source: 'neutral', colors: neutral });
         return;
       }
-      setPalette({ source: 'cover', colors: deriveThemeColors(swatches, seed, dark) });
+      setPalette({ source: 'cover', colors: deriveThemeColors(swatches, seed, dark, songMood) });
     });
     return () => {
       cancelled = true;
     };
-  }, [enabled, coverUrl, neutral, seed, dark]);
+  }, [enabled, coverUrl, neutral, seed, dark, songMood]);
 
   const theme: ThemeContract = useMemo(() => composeTheme(palette.colors, mood), [palette, mood]);
 
@@ -636,8 +645,10 @@ export function ImmersiveBackground({
       primaryColor: theme.primaryColor,
       accentColor: theme.accentColor,
       backgroundColor: theme.backgroundColor,
+      /* 大面积背景专用色（见 ThemeColors.ambientColor 的分工）；不填会退回 accent。 */
+      ambientColor: theme.ambientColor,
     }),
-    [theme.primaryColor, theme.accentColor, theme.backgroundColor],
+    [theme.primaryColor, theme.accentColor, theme.backgroundColor, theme.ambientColor],
   );
 
   /**
@@ -680,7 +691,8 @@ export function ImmersiveBackground({
       theme: {
         backgroundColor: sceneColors.surface,
         primaryColor: sceneColors.primary,
-        accentColor: sceneColors.accent,
+        // 大面积洗色：读 ambient（封面主色中间调），不读 accent（可能是对比色）。
+        accentColor: sceneColors.ambient,
       },
       tuning: monetBackgroundTuningFor(ambientGlow, { streaksEnabled: false }),
     }).then((url) => {
@@ -697,7 +709,7 @@ export function ImmersiveBackground({
     coverPoster,
     sceneColors.surface,
     sceneColors.primary,
-    sceneColors.accent,
+    sceneColors.ambient,
   ]);
 
   /**
@@ -727,7 +739,12 @@ export function ImmersiveBackground({
   const rootStyle = {
     '--pi-immersive-bg': theme.backgroundColor,
     '--pi-immersive-primary': theme.primaryColor,
-    '--pi-immersive-accent': theme.accentColor,
+    /*
+     * `--pi-immersive-accent` 在这层里只画**大面积的光**（`__bloom` 暖光、18%/34% 那团径向灯），
+     * 所以吃 `ambient`（封面主色中间调）；强调色 `accent` 可能被配色方案推到对面，
+     * 只留给 CSS 里的小面积点缀（见 `--pi-immersive-line` / `--pi-immersive-secondary`）。
+     */
+    '--pi-immersive-accent': theme.ambientColor,
     '--pi-immersive-secondary': theme.secondaryColor,
     // 下面六个变量是**逐句**的（用户第 9 轮第 5 条）：换行时只改这几个值，
     // 由 CSS 的 transition 把颜色/倾斜/缩放/浓度平滑过去，不做任何每帧计算。

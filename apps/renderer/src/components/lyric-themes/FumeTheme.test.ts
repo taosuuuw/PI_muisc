@@ -332,12 +332,16 @@ describe('buildFumePaint（用户本轮第 1 条：等待段浅色 / 高亮加�
     surface: 'rgb(16, 20, 24)',
     primary: 'rgb(232, 238, 246)',
     accent: 'rgb(255, 111, 168)', // 封面推出来的那支粉
+    // 浮名只吃 primary / accent / surface / ink；ambient 是「大面积背景色」，
+    // 这里给和 accent 同值（`resolveThemeColors` 没注入时的退路口径）。
+    ambient: 'rgb(255, 111, 168)',
   };
   /** 中性兜底亮档（`neutralThemeColors(false)`）。 */
   const LIGHT = {
     surface: 'rgb(242, 245, 250)',
     primary: 'rgb(26, 29, 36)',
     accent: 'rgb(47, 107, 255)',
+    ambient: 'rgb(47, 107, 255)',
   };
   const ZERO = { r: 0, g: 0, b: 0 };
   /** 相对亮度（0.2126/0.7152/0.0722 的加权和，和 `types.ts` 同一条口径）。 */
