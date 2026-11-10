@@ -31,15 +31,23 @@ const EMPTY_LINES: readonly LyricLine[] = [];
  * （`lib/cover-palette.ts:150` 的 `paletteCache`），这里的重复调用不会多取一次字节。
  * 换歌时先沿用上一首的颜色（不闪回中性灰），等新封面取完再换——和背景层的行为一致。
  *
+ * **跨挂载也沿用上一组**（2026-11-11）：取色是异步的，所以每次**重新挂载**播放页（从歌单页
+ * 退出回来那一下，整页那一路 HomePage 是全新挂载的）都会先有几十毫秒 `null`，
+ * `HomePage` 那几行 `themeVars` 于是不写，`.pi-home__stage` 的两团环境光退回
+ * `var(--pi-np-accent)`（天蓝）再跳到封面色 —— 又是一次「底色闪一下」。
+ * 模块级留一份上一次的结果，重挂时首帧就是对的颜色（换歌的行为不变：仍是先沿用旧的）。
+ *
  * **背景档位按歌曲情绪定**（用户本轮：「播放页背景色的选择有些时候不对，应该智能通过歌曲
  * 主题去匹配」）：这里顺带读一次歌词（与 `StageMood` / `Lyrics` 共用同一个 react-query
  * 缓存键，不多打一次上游），用 `analyzeSongMood` 拿到**整首歌**的稳定情绪，连同封面调色板
  * 一起交给 `deriveThemeColors`。歌词没到 / 纯音乐时是 `neutral`，`cover-palette` 那边会
  * 退回「按封面主色饱和度定档」，不会因为读不到歌词就随机换一张底。
  */
+let lastColors: ThemeColors | null = null;
+
 export function useSongPalette(song: Song | null | undefined): ThemeColors | null {
   const [dark, setDark] = useState(() => document.documentElement.dataset['theme'] === 'dark');
-  const [colors, setColors] = useState<ThemeColors | null>(null);
+  const [colors, setColors] = useState<ThemeColors | null>(() => lastColors);
 
   const songId = song?.id ?? 0;
   const cover = coverAt(song?.album?.coverUrl, 640);
@@ -60,15 +68,20 @@ export function useSongPalette(song: Song | null | undefined): ThemeColors | nul
 
   useEffect(() => {
     let alive = true;
+    /* 每次落定都顺手记进模块级那份：下一次重挂播放页的首帧就直接用它（见文件头那段）。 */
+    const commit = (next: ThemeColors): void => {
+      lastColors = next;
+      setColors(next);
+    };
     if (songId <= 0 || cover === undefined) {
-      setColors(neutralThemeColors(dark));
+      commit(neutralThemeColors(dark));
       return () => {
         alive = false;
       };
     }
     void extractCoverPalette(cover).then((swatches) => {
       if (!alive) return;
-      setColors(
+      commit(
         swatches.length === 0
           ? neutralThemeColors(dark)
           : deriveThemeColors(swatches, hashSeed(songId, 0x1eaf), dark, songMood),

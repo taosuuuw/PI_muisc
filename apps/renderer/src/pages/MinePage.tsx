@@ -609,8 +609,11 @@ export function MinePage({ tab }: MinePageProps): ReactNode {
               悬停才展开），点它回歌曲播放页；平凡风格下也照挂，不再有「常驻档」。
               用户 m03805 第 5 条：「我的下载」（本地歌曲，`tab === 'download'`）这一页
               也要有同一条底栏，点它一样回歌曲播放页（下载队列里点一首就能立刻试）。
+              2026-11-11 主人：「最近听过的界面没有底部的进度条要补上」——所以 `recent`
+              也加进来：它和「我的喜欢」是同一个列表/拼贴身体，形状一致，
+              「点药丸回播放页」这件事在这一页同样成立。
               `BottomBar` 自己在没有在播歌曲时返回 null。 */}
-          {tab === 'like' || tab === 'download' ? <BottomBar /> : null}
+          {tab === 'like' || tab === 'download' || tab === 'recent' ? <BottomBar /> : null}
 
           {tab === 'playlists' ? (
             <AsyncSection isPending={playlists.isPending} error={playlists.error}>
@@ -668,17 +671,21 @@ function RecentList({
     return <SongCollage songs={songs} onSelect={onSelect} edgeVignette={edgeVignette} />;
   }
   return (
-    <SongList
-      songs={songs}
-      onSelect={onSelect}
-      emptyText="最近一周还没有播放记录。"
-      metaOf={(song) => {
-        const row = byId.get(song.id);
-        if (!row) return undefined;
-        const when = formatWhen(row.lastPlayedAt);
-        return `播放 ${row.playCount} 次${when ? ` · ${when}` : ''}`;
-      }}
-    />
+    /* 药丸垫出高度（与上面「我的喜欢」那条列表同一个数）：最后几行要能滚到它上面去，
+       否则补上的底栏会压住最近听过本来就在最末尾的那几行。 */
+    <div style={{ paddingBottom: 104 }}>
+      <SongList
+        songs={songs}
+        onSelect={onSelect}
+        emptyText="最近一周还没有播放记录。"
+        metaOf={(song) => {
+          const row = byId.get(song.id);
+          if (!row) return undefined;
+          const when = formatWhen(row.lastPlayedAt);
+          return `播放 ${row.playCount} 次${when ? ` · ${when}` : ''}`;
+        }}
+      />
+    </div>
   );
 }
 

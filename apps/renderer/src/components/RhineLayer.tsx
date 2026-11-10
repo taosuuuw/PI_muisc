@@ -829,17 +829,37 @@ export function RhineLayer(props: RhineLayerProps): ReactNode {
        * 之前是直接把莱茵风从 DOM 上摘掉、播放页立刻顶上 —— 一帧之内换了个世界。
        * 现在交给浏览器做前后快照的交叉过渡（缩放 + 淡出），并遵守系统的“减少动态效果”。
        */
-      const doc = document as Document & { startViewTransition?: (update: () => void) => unknown };
+      const doc = document as Document & {
+        startViewTransition?: (update: () => void) => { finished?: Promise<unknown> } | undefined;
+      };
       const reduce = window.matchMedia(PREFERS_REDUCED_MOTION).matches;
       if (reduce || typeof doc.startViewTransition !== 'function') {
         onClose();
         startPlaybackIfIdle(targetCard?.song?.id ?? Number.NaN, lists);
         return;
       }
-      doc.startViewTransition(() => {
+      /*
+       * **「缩放收场」只属于这一下**（2026-11-11）。`styles/rhine.css` 里那两条
+       * `:root[data-vt='rhine']::view-transition-old/new(root)` 就是这套缩放 —— 标记必须在
+       * `startViewTransition` **之前**挂好（伪元素的规则是在过渡开始那一刻匹配的），
+       * 跑完再摘掉：留着的话，下一次普通换页（歌单页 → 播放页）也会吃到缩放，
+       * 那正是主人这一轮说的「底部进度条过渡不连贯」（底栏在窗口最下沿，缩放位移最大）。
+       */
+      const root = document.documentElement;
+      root.dataset.vt = 'rhine';
+      const release = (): void => {
+        delete root.dataset.vt;
+      };
+      const transition = doc.startViewTransition(() => {
         onClose();
         startPlaybackIfIdle(targetCard?.song?.id ?? Number.NaN, lists);
       });
+      if (transition?.finished instanceof Promise) {
+        void transition.finished.catch(() => undefined).then(release);
+      } else {
+        // 拿不到 `finished` 的旧实现：按最长的那条动画（620ms）再多留一点。
+        window.setTimeout(release, 700);
+      }
     }, PLAYER_FILL_MS);
   }, [focus, onClose, panelSongs, play, playAt, playlistSongs, startPlaybackIfIdle]);
 

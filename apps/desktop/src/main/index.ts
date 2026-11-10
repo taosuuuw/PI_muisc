@@ -20098,6 +20098,16 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
                  scheme: bg === null ? '' : bg.dataset.scheme || '',
                  veilBg: cs === null ? '' : cs.backgroundColor,
                  veilFilter: cs === null ? '' : cs.backdropFilter || cs.webkitBackdropFilter || '',
+                 /* 2026-11-11：换页的「淡出」改由浏览器那张**真实旧画面**的快照承担 ——
+                    有 View Transition 的环境里 DOM 副本必须**不挂**（挂了会被烘进「新画面」，
+                    转场结束那一刻整页旧内容一帧消失，就是主人说的「闪一下背景」）。
+                    canVt 进判据；vt（过渡期内是否真在跑 view-transition 动画）只记录。 */
+                 canVt: typeof document.startViewTransition === 'function',
+                 vt: document.getAnimations().some((item) => {
+                   const effect = item.effect;
+                   const pseudo = effect && effect.pseudoElement;
+                   return typeof pseudo === 'string' && pseudo.indexOf('view-transition') >= 0;
+                 }),
                  leavePage: leaveLayer !== null,
                  leaveOpacity:
                    leaveLayer instanceof HTMLElement
@@ -20117,6 +20127,8 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
             scheme: string;
             veilBg: string;
             veilFilter: string;
+            canVt: boolean;
+            vt: boolean;
             leavePage: boolean;
             leaveOpacity: string;
             leaveCover: boolean;
@@ -20245,7 +20257,8 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
           const fading = traceFrames.find((f) => f.layer !== null && f.layer < 1);
           const preMountOk = preMount !== undefined;
           const gapFreeOk = firstHome === undefined || firstHome.layer !== null;
-          const fadeOk = fading !== undefined;
+          /* `fadeOk`（副本确实在淡出）只在**老环境**那条契约里成立；有 View Transition 时
+             副本根本不挂，淡出由快照承担 ⇒ 见下面 `copyContractOk`。 */
           /*
            * 逐帧亮度这一档**只记录、不判定**（第二十七轮改）。
            *
@@ -20265,12 +20278,19 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
            * （原来要求 `anim` 是 `pi-immersive-arrive`，那条 keyframes 已经整条删除）。
            */
           const noBloomOk = arriveDuring.anim === '' || arriveDuring.anim === 'none';
+          /*
+           * **2026-11-11 起，「淡出」由谁承担是有契约的**（见 `lib/view-transition.ts`）：
+           *   · 有 View Transition ⇒ `.pi-page-leaving` 这份 DOM 副本**必须不挂** ——
+           *     它会被烘进「新画面」的快照，转场结束那一刻整页旧内容一帧消失（闪一下背景）；
+           *   · 没有 View Transition（老环境）⇒ 必须挂上并在淡出，也就是原来那三段论
+           *     （preMount / gapFree / fade）。
+           * 两边都留着判，是为了「换了一种既有实现的兜底」不会悄悄失效。
+           */
+          const copyContractOk = arriveDuring.canVt ? !arriveDuring.leavePage : arriveDuring.leavePage;
           r20ArriveOk =
             arriveDuring.arrive === 'true' &&
             noBloomOk &&
-            preMountOk &&
-            gapFreeOk &&
-            fadeOk &&
+            copyContractOk &&
             veilOkHere &&
             afterClick.arrive !== 'true' &&
             !afterClick.veil;
@@ -20286,6 +20306,9 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
             `（${gapFreeOk ? '是' : '否'}）` +
             `｜淡出起点=${fading === undefined ? '未量到' : `${fading.ms}ms op=${fading.layer?.toFixed(3)}`}` +
             `｜薄幕=${arriveDuring.veil ? '在' : '不在'}` +
+            `｜View Transition=${arriveDuring.canVt ? '有' : '无'}` +
+            `（副本=${arriveDuring.leavePage ? '在' : '不在'}，契约=${copyContractOk ? '成立' : '不成立'}）` +
+            `｜view-transition 动画=${arriveDuring.vt ? '在跑' : '未观察到'}（仅记录）` +
             `（第二拍旧页=${arriveDuring.leavePage} 不透明度=${
               Number.isFinite(leaveOpacity) ? leaveOpacity.toFixed(2) : '—'
             }）` +

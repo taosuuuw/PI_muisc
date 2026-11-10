@@ -3,6 +3,7 @@ import type { SettingsTabId } from '../components/SettingsFrame';
 import type { Playlist } from '@pi/shared';
 import { persistAccent, readStoredAccent, type AccentMode } from '../lib/accent';
 import type { Point } from '../lib/drag-snap';
+import { canViewTransition, withViewTransition } from '../lib/view-transition';
 import type { NavId } from '../components/NavDrawer';
 
 /**
@@ -207,7 +208,15 @@ interface UiState {
    * 那种情况，上一级本来就是播放页）。
    */
   lastNav: NavId | null;
-  navigate: (id: NavId) => void;
+  /**
+   * 跳页。`options.transition`（2026-11-11）：
+   *   - 缺省：跳回播放页（`id === 'home'` 且当前不在 `home`）时**发一次 View Transition**；
+   *   - `false`：不发 —— 给**自己已经做过交叉淡出**的入口用（拼贴「点封面进播放页」那一下
+   *     会在同一刻给宿主打 `data-collage-fading`，先锋档歌单封面层收场也是自己先淡干净）。
+   *     那些路上再发一次 View Transition，等于把正在淡出的层烘进快照、再冻住真实 DOM 0.48s
+   *     —— 见 `lib/view-transition.ts` 那条规矩。
+   */
+  navigate: (id: NavId, options?: { transition?: boolean }) => void;
   /**
    * 「从别的页回到播放页」的那一下的时间戳（用户第二十一轮第 3 条）。
    * `0` = 还没发生过；`App.tsx` 用它算一个 0.5s 的过渡窗口，超时自己失效。
@@ -244,6 +253,21 @@ interface UiState {
    * 判不出「刚回来」这件事。所以让底栏自己调这个 action 明确声明一次。
    */
   arriveHome: (kind?: 'page' | 'overlay') => void;
+  /**
+   * 「底栏那条药丸**被按下**」的时间戳（2026-11-11，主人：「从歌单页退出到歌曲播放页时，
+   * 底部进度条的过渡动画不是很连贯」）。
+   *
+   * 为什么要单独记一笔、不复用 `homeArriveAt`：那个时间戳**任何一次** `navigate('home')`
+   * 都会写（抽屉点播放页、Esc 退出等等），而那些路上指针根本不在药丸上 —— 按它去钉药丸，
+   * 就等于让药丸在没有悬停的情况下「自己张开又自己收回」。这里只由 `arriveHome`（唯一调用方
+   * 是 `BottomBar` 的点击）写，语义精确到「这一下是点药丸走的」。
+   *
+   * 用途：药丸的展开档（宽 ×1.5、高 64px）只由 `:hover` 给，而退场的那一层（旧页副本 /
+   * 正在淡出的浮层）把命中抢在自己身上 ⇒ 底下播放页那条在整段过渡里都是**收起档**，
+   * 等旧层 640ms / 320ms 后卸载，它才开始 300ms 地长开，就是「过渡跑完还有第二段动画」。
+   * `HomeBar` 读这个时间戳，在交接窗口里把两条都钉成展开档，交接前后逐像素同一个形状。
+   */
+  homeBarHoldAt: number;
   /** 播放器主页右侧面板。 */
   homePanel: HomePanel;
   setHomePanel: (panel: HomePanel) => void;
@@ -474,7 +498,7 @@ function quickTopBand(): number {
   return Math.min(QUICK_ORB_TOP_BAND, height * 0.06);
 }
 
-export const useUi = create<UiState>((set) => ({
+export const useUi = create<UiState>((set, get) => ({
   loginOpen: false,
   openLogin: () => set({ loginOpen: true }),
   closeLogin: () => set({ loginOpen: false }),
@@ -485,6 +509,8 @@ export const useUi = create<UiState>((set) => ({
   homeArriveKind: 'page',
   // 第二十八轮：缺省当「从播放页到播放页」，于是「刚离开的那一页」不会误判成有旧内容可淡出。
   homeArriveFrom: 'home',
+  // 2026-11-11：`0` = 还没人按过底栏那条药丸（见 interface 里 `homeBarHoldAt` 的说明）。
+  homeBarHoldAt: 0,
   // 跳页不再顺手收环形菜单（那东西本轮已删）；但要收掉搜索浮层，否则跳完页它还盖在上面。
   // 第十六轮第 6 条：跳页同时把空白处点出来的 PI 键与它的卡片收掉（键只属于刚才那一页）。
   //
@@ -495,32 +521,64 @@ export const useUi = create<UiState>((set) => ({
   // `::view-transition-old(root)`）。原来还有一条沉浸式背景的「绽开」，第二十七轮已删。
   // 记时间戳而不是记布尔：动画自然结束，不需要谁来清状态，也不会因为连点而叠出多条计时器。
   lastNav: null,
-  navigate: (id) =>
-    set((state) => ({
-      nav: id,
-      // 「上一级」＝这一下换页之前人站在哪一页（主人第 15 轮：我的喜欢那枚退出键要回歌单选择页）。
-      lastNav: state.nav === id ? state.lastNav : state.nav,
-      navOpen: false,
-      searchOpen: false,
-      quickPos: null,
-      quickPanel: 'none',
-      ...(id === 'home' && state.nav !== 'home'
-        ? {
-            homeArriveAt: Date.now(),
-            homeArriveKind: 'page' as const,
-            homeArriveFrom: state.nav,
-          }
-        : {}),
-    })),
+  /*
+   * **「回播放页」这一下统一交给 View Transition**（2026-11-11，主人：「歌单页、歌曲选择页
+   * 退出到歌曲播放页时的过渡动画会闪一下背景，我希望优化接近渐变消失」）。
+   *
+   * 为什么写在这里而不是各个调用方：回播放页的入口不止一个（底栏药丸 / 我的喜欢的退出键 /
+   * 抽屉里的播放页 / 快捷卡 / 拼贴点封面……）。以前只有「药丸」那条路会发 View Transition，
+   * 其它路靠 `App.tsx` 的「旧页副本」或「兜底薄幕」，而那两个在换页那一拍都不如浏览器那张
+   * 真实快照准确 —— 薄幕还是一层 `backdrop-filter: blur`，观感是「背景先糊一下再化开」，
+   * 正是主人连着几轮说的「闪一下」。入口统一之后，所有路都只剩一次「真画面纹理淡出」。
+   *
+   * 判据用 `get().nav !== 'home'`：从浮层回播放页时 `nav` 本来就是 `home`（浮层是盖在上面的），
+   * 那种情况**不该**发 View Transition —— 浮层自己 300ms 的交叉淡出就是那一次过渡，
+   * 再拍一张「还满着玻璃」的快照，等于让玻璃多留 120ms 再一帧撤掉（`BottomBar` 那段有说明）。
+   */
+  navigate: (id, options) => {
+    const run = (): void =>
+      set((state) => ({
+        nav: id,
+        // 「上一级」＝这一下换页之前人站在哪一页（主人第 15 轮：我的喜欢那枚退出键要回歌单选择页）。
+        lastNav: state.nav === id ? state.lastNav : state.nav,
+        navOpen: false,
+        searchOpen: false,
+        quickPos: null,
+        quickPanel: 'none',
+        ...(id === 'home' && state.nav !== 'home'
+          ? {
+              homeArriveAt: Date.now(),
+              homeArriveKind: 'page' as const,
+              homeArriveFrom: state.nav,
+            }
+          : {}),
+      }));
+    /* 浮层那一路 `nav` 本来就是 `home`（浮层盖在播放页上）⇒ 不发车，见上面那段说明。 */
+    if (
+      id === 'home' &&
+      get().nav !== 'home' &&
+      canViewTransition() &&
+      options?.transition !== false
+    ) {
+      withViewTransition(run);
+      return;
+    }
+    run();
+  },
   // 用户第二十二轮第 4 条：歌曲展示浮层那条路上 `nav` 一直是 `home`，只能由调用方声明。
   // 用户第二十三轮第 2 条：顺带声明这一次是哪一路（浮层自己会退场淡出，就不铺薄幕了）。
-  arriveHome: (kind = 'page') =>
+  arriveHome: (kind = 'page') => {
+    /* 同一个时刻给两个字段用：`homeArriveAt` 给 `App` 排过渡，`homeBarHoldAt` 给药丸钉形状
+       （见 interface 里那两处说明）。 */
+    const at = Date.now();
     set((state) => ({
-      homeArriveAt: Date.now(),
+      homeArriveAt: at,
+      homeBarHoldAt: at,
       homeArriveKind: kind,
       // 底栏那一路 `nav` 还是**旧页**（真正的跳转被推迟了三帧），所以这里记到的正是「刚离开的那一页」。
       homeArriveFrom: state.nav,
-    })),
+    }));
+  },
   homePanel: 'none',
   setHomePanel: (homePanel) => set({ homePanel }),
 

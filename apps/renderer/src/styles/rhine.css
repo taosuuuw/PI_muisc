@@ -565,15 +565,38 @@ html[data-theme='dark'] .pi-rhine__panel {
 }
 
 /*
- * 进入播放页的**收场过渡**（2026-10-22 主人：“太突兀”）。
- * 交给浏览器的 View Transitions：旧画面（莱茵风）缩放淡出，新画面（播放页）淡入放大，
- * 两者交叉重叠约 520ms，而不是一帧切换。
+ * 进入播放页的**收场过渡**（2026-10-22 主人：“太突兀”）：交给浏览器的 View Transitions，
+ * 旧画面（莱茵风）缩放淡出、新画面（播放页）淡入放大，两者交叉重叠约 520ms，
+ * 而不是一帧之内换了个世界。
+ *
+ * ⚠️ **但这两条必须带 `:root[data-vt='rhine']` 前缀**（2026-11-11，主人：「从歌单页退出到歌曲
+ * 播放页时，底部进度条的过渡动画不是很连贯」）。
+ *
+ * 原来它们是裸的 `::view-transition-old/new(root)`：与 `global.css:609` 那组**同一个选择器、
+ * 同一个特异度**，而 `main.tsx` 里 rhine.css 排在 global.css 之后（`:58` 对 `:10`）⇒ 后写的赢。
+ * 于是**每一次换页**（歌单页 / 我的喜欢 / 歌曲浮层 → 播放页，走 `BottomBar` 的
+ * `startViewTransition`）跑的都是这套「旧页放大到 1.06 淡出 520ms + 新页从 0 淡入、
+ * 从 0.97 放大到 1 用 620ms」；`global.css` 那组「只淡出、新画面不做淡入」一条都没生效 ——
+ * 构建产物可以作证：`dist/assets/index-*.css` 里只剩这两条，`pi-vt-old-out` 那段 keyframes
+ * 还在但已经没人引用。
+ *
+ * 症状正好落在主人说的那一处：底栏药丸在窗口最下沿，缩放以**中心**为原点 ⇒ 它既是位移最大的
+ * 一处（新页那条起手比落位高约 10px、旧页那条一边淡出一边下沉约 21px），又要额外吃一次
+ * 「从全透明里浮上来」的淡入，读起来就是「不连贯」。
+ *
+ * 所以现在只有**莱茵风收场**（`components/RhineLayer.tsx` 点卡片进播放页那一下）会先在
+ * `<html>` 上挂 `data-vt="rhine"`；其它换页照旧走 `global.css` 的「只淡出」。
+ * 前缀让它多两个选择器单位（0-2-1 对 0-0-1）⇒ 挂着就它赢、摘掉就整条不匹配，与文件顺序无关。
+ * 下面那条 `prefers-reduced-motion` 用 `!important` 收尾，两种档位都照旧一键关掉。
  */
-::view-transition-old(root) {
+:root[data-vt='rhine']::view-transition-old(root) {
+  /* 这一套是**两边都动**的缩放：旧画面不需要压在上面（压了就把「新画面淡入放大」盖掉），
+     而 `global.css` 那条基础规则给它加了 `z-index: 1`（那是给「只淡出」用的）⇒ 这里显式清掉。 */
+  z-index: auto;
   animation: pi-rhine-leave 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-::view-transition-new(root) {
+:root[data-vt='rhine']::view-transition-new(root) {
   animation: pi-rhine-arrive 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 

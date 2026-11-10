@@ -689,6 +689,46 @@ function HomeCard({
 }
 
 /**
+ * 回播放页那一下，药丸要「钉在展开档」多久（ms，2026-11-11）。
+ *
+ * 为什么要钉：药丸的展开档（宽 ×1.5、高 64px）平时只由 CSS 的 `:hover` 给出来。而退场的那一层
+ * （`.pi-page-leaving` 旧页副本 / 正在淡出的 `.pi-listoverlay`）虽然整层 `pointer-events: none`，
+ * 它里面那条药丸自己声明了 `pointer-events: auto`（`styles/global.css` 的
+ * `.pi-collage-bar > .pi-home__bar`），命中因此还挂在它身上 ⇒ 底下播放页那条**整段过渡都是收起档**，
+ * 等旧层卸载（整页 `PAGE_LEAVE_MS = 640` / 浮层 320ms）之后才轮到它 `:hover`，
+ * 于是「过渡跑完还有第二段动画」：药丸从收起再长 300ms 到展开。
+ *
+ * 两条一起钉住 ⇒ 交接前后是同一个形状，两次淡出淡入叠在同一个像素位置上。
+ * 摘掉标记之后 `:hover` 接手：指针还在药丸上就一点变化都没有。
+ *
+ * 时长：要盖过最长的收场（640ms；而且真正的换页比 `arriveHome` 晚三帧 ≈50ms），再多留一点。
+ */
+const HOME_BAR_HOLD_MS = 760;
+
+/**
+ * 这一刻药丸要不要钉在展开档。
+ *
+ * **首帧就要算对**（`useState` 的惰性初值）：换页那一路里播放页是重新挂载的，若等 `useEffect`
+ * 里再置 true，挂载那一帧会先画成收起档、再「长」过去 —— 正是要消掉的那种跳。
+ */
+function useBarHold(): boolean {
+  const at = useUi((s) => s.homeBarHoldAt);
+  const [held, setHeld] = useState(() => at !== 0 && Date.now() - at < HOME_BAR_HOLD_MS);
+  useEffect(() => {
+    if (at === 0) return undefined;
+    const age = Date.now() - at;
+    if (age >= HOME_BAR_HOLD_MS) {
+      setHeld(false);
+      return undefined;
+    }
+    setHeld(true);
+    const timer = window.setTimeout(() => setHeld(false), HOME_BAR_HOLD_MS - age);
+    return () => window.clearTimeout(timer);
+  }, [at]);
+  return held;
+}
+
+/**
  * 底部浮动的进度条（用户第九轮第 1 条）。
  *
  * 第八轮按用户当时的图 1 把它做成「只留时间 + 进度条」；第九轮用户改主意了：默认收成
@@ -696,7 +736,8 @@ function HomeCard({
  * 指针停在音量键上再往上弹出一条**竖向**音量条（`input[type=range]` 用 CSS 转 90°）。
  *
  * 收起状态下这些键只是 `opacity: 0` + `pointer-events: none`，开合完全交给 CSS 的 `:hover`
- * （`.pi-home__bar` 的规则在 `styles/global.css`），所以这里不需要额外的 state。
+ * （`.pi-home__bar` 的规则在 `styles/global.css`）。唯一的例外是**回播放页的交接窗口**：
+ * 那 760ms 里由上面的 `useBarHold` 挂 `data-bar-held` 把药丸钉在展开档（原因见那段注释）。
  *
  * 进度直接读 store 里的 `positionMs`——`components/AudioEngine.tsx` 已经把 `<audio>` 的
  * `timeupdate` 回写进 `state/player.ts`（约 4Hz），所以这里**不自己 setInterval 轮询音频**。
@@ -729,6 +770,8 @@ export function HomeBar({ song }: { song: Song }): ReactNode {
    * 拖到哪儿都跟手；松手立刻恢复「指针离开就淡出」的原有行为。
    */
   const [volDragging, setVolDragging] = useState(false);
+  /** 回播放页的交接窗口里把药丸钉在展开档（见 `useBarHold` 的说明）。 */
+  const held = useBarHold();
 
   /*
    * 用户本轮第 1 条（推翻了上一轮那条的口径）：「进度条按住拖动，歌曲播放会实时变化，这个我不要。
@@ -819,7 +862,12 @@ export function HomeBar({ song }: { song: Song }): ReactNode {
   const playing = status === 'playing';
 
   return (
-    <div className="pi-home__bar" data-home-bar="true" data-playing={playing}>
+    <div
+      className="pi-home__bar"
+      data-home-bar="true"
+      data-bar-held={held ? 'true' : undefined}
+      data-playing={playing}
+    >
       {/* 药丸的常驻内容。它自己高度固定（44px）且贴着药丸下沿，所以药丸向上长高时
           这一行不动，「进度条本身长度/位置不变」这条才算真的成立。 */}
       <div className="pi-home__barlyn">
