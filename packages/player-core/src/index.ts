@@ -1,5 +1,6 @@
 export {
   advance,
+  appendToQueue,
   changeMode,
   createQueue,
   currentId,

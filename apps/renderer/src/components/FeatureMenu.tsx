@@ -31,6 +31,7 @@ import {
   type FeatureDefinition,
   type FeatureId,
 } from '../lib/feature-menu';
+import { useHeartbeatSwitch } from '../lib/heartbeat';
 import { usePatchSettings, useSettings } from '../lib/queries';
 import { useFeatureMenu } from '../state/feature-menu';
 import { useUi } from '../state/ui';
@@ -67,6 +68,8 @@ function featureValue(
     introOn: boolean;
     lowPerfOn: boolean;
     poster: boolean;
+    heartbeatOn: boolean;
+    heartbeatBusy: boolean;
   },
 ): string {
   switch (id) {
@@ -82,6 +85,8 @@ function featureValue(
       return context.lowPerfOn ? '已降低' : '全效';
     case 'background':
       return context.poster ? '漫游' : '莫奈';
+    case 'heartbeat':
+      return context.heartbeatBusy ? '连接中' : context.heartbeatOn ? '开' : '关';
     default:
       return '';
   }
@@ -226,7 +231,20 @@ export function FeatureMenu(): ReactNode {
   const closeToBackground = settings.data?.closeAction === 'background';
   const introOn = settings.data?.startupIntro !== false;
   const lowPerfOn = settings.data?.lowPerformanceMode === true;
-  const context = { rainOn, closeToBackground, introOn, lowPerfOn, poster };
+  /*
+   * 心动模式（2026-11-11）：开关状态与「翻转」都收在 `useHeartbeatSwitch()` 里 ——
+   * 设置页那张开关用的是**同一段逻辑**，两处不会各说各话（它读的是同一份 `['settings']` 缓存）。
+   */
+  const heartbeat = useHeartbeatSwitch();
+  const context = {
+    rainOn,
+    closeToBackground,
+    introOn,
+    lowPerfOn,
+    poster,
+    heartbeatOn: heartbeat.on,
+    heartbeatBusy: heartbeat.busy || heartbeat.pending,
+  };
   /*
    * 目录里只列**还没进菜单**的功能（主人本轮：已经加进左边的就不用在右边再显示了）。
    * 顺序按目录定义来，所以从菜单拖回来的那项会回到它的原位。
@@ -432,6 +450,10 @@ export function FeatureMenu(): ReactNode {
         return;
       case 'background':
         patch.mutate({ coverPosterBackground: !poster });
+        return;
+      case 'heartbeat':
+        /* 开启要先向网易云要歌（要到了才写设置），关掉只是停续货 —— 逻辑在 `lib/heartbeat.ts`。 */
+        heartbeat.toggle();
         return;
       default:
         return;

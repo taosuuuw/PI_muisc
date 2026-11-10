@@ -239,3 +239,29 @@ export function removeFromQueue(
     wasCurrent,
   };
 }
+
+/**
+ * 往队尾续一批歌（2026-11-11 心动模式的「这批放完了再接一批」）。
+ *
+ * 三条规矩：
+ *  · **正在播的那首、下标、模式都不动** —— 续货发生在歌与歌之间，不该让任何人换歌；
+ *  · 已经在队列里的 id 直接丢掉（网易云给的相邻两批可能重叠，重复进队会让「下一首」
+ *    反复播同一首）；
+ *  · `shuffleOrder` / `shuffleCursor` **原地不动**：`advance()` 发现序列长度和队列长度
+ *    对不上时会自己按新队列重排一次（见那里的 `shuffleOrder.length !== count` 分支），
+ *    所以这里不需要（也不该）替它决定新的随机顺序。
+ *
+ * 没有新歌时返回**原对象**（调用方可以用引用相等判断「什么都没发生」）。
+ */
+export function appendToQueue(state: QueueState, ids: readonly number[]): QueueState {
+  const existing = new Set(state.ids);
+  const fresh: number[] = [];
+  for (const id of ids) {
+    if (!Number.isFinite(id) || id <= 0) continue;
+    if (existing.has(id)) continue;
+    existing.add(id);
+    fresh.push(id);
+  }
+  if (fresh.length === 0) return state;
+  return { ...state, ids: [...state.ids, ...fresh] };
+}

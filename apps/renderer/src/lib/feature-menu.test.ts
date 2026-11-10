@@ -15,10 +15,18 @@ import {
 } from './feature-menu';
 
 describe('目录', () => {
-  it('id 唯一，且主人本轮点名的六项都在', () => {
+  it('id 唯一，且主人点名的六项 + 心动模式都在', () => {
     const ids = FEATURE_CATALOG.map((definition) => definition.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids).toEqual(['search', 'rain', 'close', 'intro', 'performance', 'background']);
+    expect(ids).toEqual([
+      'search',
+      'rain',
+      'close',
+      'intro',
+      'performance',
+      'background',
+      'heartbeat',
+    ]);
   });
 
   it('默认只有搜索', () => {

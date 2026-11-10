@@ -543,6 +543,75 @@ export class NcmClient {
     return fallback.map(mapSong).filter(isPresent);
   }
 
+  /** 「我喜欢的音乐」那个歌单 id 的记忆（每个进程只问一次 `/user/playlist`）。 */
+  private likedPlaylistCache: number | undefined;
+
+  /**
+   * 「我喜欢的音乐」的歌单 id。
+   *
+   * 心动模式那条接口要的 `pid` 是**歌单 id**，而这个 id 只有 `/user/playlist` 里才有
+   * （`specialType === 5`）。拿不到时退回 `uid` —— 网易云里「喜欢歌单」的 id 通常就等于
+   * 用户 id，这是个够用的兜底，不是精确解。
+   */
+  async likedPlaylistId(uid: number): Promise<number> {
+    if (this.likedPlaylistCache !== undefined) return this.likedPlaylistCache;
+    try {
+      const playlists = await this.myPlaylists(uid);
+      const liked = playlists.find((item) => item.specialType === NcmClient.LIKED_SPECIAL_TYPE);
+      this.likedPlaylistCache = liked?.id ?? uid;
+    } catch {
+      // 这一步失败不该让整个心动模式失败：退回 uid，让上游自己判。
+      this.likedPlaylistCache = uid;
+    }
+    return this.likedPlaylistCache;
+  }
+
+  /**
+   * 心动模式的**一轮推荐**（`/playmode/intelligence/list`）。
+   *
+   * 这个路由内嵌在 `NeteaseCloudMusicApi` 里（`module/playmode_intelligence_list.js`），
+   * 它把入参映成：`{ songId: id, playlistId: pid, startMusicId: sid || id, count, type: 'fromPlayOne' }`。
+   * 所以「id」其实是**种子歌 id**、「pid」是**歌单 id**、「sid」是续点（上一首播的），
+   * 三者缺一个都可能拿空 —— 这里用「当前这首歌 + 我的喜欢歌单」兜满。
+   *
+   * `count` 缺省 2：主人 2026-11-11 纠正的用法是「把一首红心歌给网易云、拿它给的**两条**推荐、
+   * 循环往复」—— 心跳模式是链式的，不是一次屯一批（详见 `state/player.ts` 的 `refillHeartbeat`）。
+   *
+   * 返回形状上游没有文档：可能是 `{ data: [歌…] }`、也可能是 `{ data: { data: [歌…] } }`，
+   * 每一项可能是歌本身，也可能包在 `songInfo` / `song` 里。三种都认，认不出就跳过
+   * （宁可恶化为「这轮没歌」，也不要抛一个看不懂的解析错误）。
+   */
+  async heartbeatTracks(uid: number, seedSongId: number, count = 2): Promise<Song[]> {
+    const playlistId = await this.likedPlaylistId(uid);
+    /*
+     * 冷启动（还没播过任何歌）没有种子：先从「我喜欢的音乐」里挑一首当起点。
+     * 拿不到就返回空 —— 调用方会把它当成「这批没歌」，不会把队列搞坏。
+     */
+    let seed = seedSongId;
+    if (!Number.isFinite(seed) || seed <= 0) {
+      const first = await this.likedTracks(uid, 0, 1).catch(() => undefined);
+      seed = first?.tracks[0]?.id ?? 0;
+    }
+    if (seed <= 0) return [];
+    const raw = asRecord(
+      await this.call('/playmode/intelligence/list', {
+        id: seed,
+        pid: playlistId,
+        sid: seed,
+        count,
+      }),
+    );
+    const data = raw?.['data'];
+    const rows = Array.isArray(data) ? data : asArray(asRecord(data)?.['data']);
+    return rows
+      .map((item) => {
+        const record = asRecord(item);
+        if (record === undefined) return undefined;
+        return mapSong(asRecord(record['songInfo']) ?? asRecord(record['song']) ?? record);
+      })
+      .filter(isPresent);
+  }
+
   /**
    * 歌单内的歌曲。
    * 注意 `/playlist/track/all` 不返回总数，所以 `hasMore` 只能用

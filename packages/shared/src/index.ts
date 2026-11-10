@@ -730,6 +730,18 @@ export interface Settings {
   volume: number;
   /** 播放模式；跟着设置一起持久化，重启后保持用户上次的选择。 */
   playMode: PlayMode;
+  /**
+   * 心动模式（2026-11-11 主人要求：把网易云的心动模式加进来，开关放在下滑功能菜单与详情设置页）。
+   *
+   * 它**不是** `PlayMode` 的第五档 —— 那四档管的是「队列怎么走」（顺序 / 单曲 / 随机 / 列表），
+   * 心动模式管的是「队列从哪来」：开着的时候播放器会用网易云的 `/playmode/intelligence/list`
+   * 一批批地补歌（你红心过的歌 + 相似推荐），关掉就停止补、当前队列照旧播完。
+   * 所以两样东西可以同时成立（「心动模式 + 随机播放」是有意义的组合）。
+   *
+   * 两个入口（下滑菜单的自定义功能、设置 → 播放）读写的是同一个字段，见
+   * `apps/renderer/src/lib/heartbeat.ts`。
+   */
+  heartbeatMode: boolean;
   /** 下载目录；空表示使用默认目录。 */
   downloadDir: string;
   /**
@@ -879,6 +891,8 @@ export const DEFAULT_SETTINGS: Settings = {
   scrobbleEnabled: true,
   volume: 0.8,
   playMode: 'order',
+  // 心动模式默认关：它会让队列被一批批替换成网易云给的推荐流，属于「用户明确想开才开」的行为。
+  heartbeatMode: false,
   downloadDir: '',
   // 默认不扫任何目录：本地曲库可能是几万首歌，未经用户指定不该去读磁盘。
   localLibraryDir: '',

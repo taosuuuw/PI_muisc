@@ -59,6 +59,14 @@ import type { Services } from './services.js';
 
 /** 私人雷达一次取多少首。雷达内容每天变，30 首足够撑起一个区块。 */
 const RADAR_TRACK_LIMIT = 30;
+/**
+ * 心动模式一轮取几条（2026-11-11 主人纠正：「把一首红心歌曲给网易云，然后拿它给的
+ * 两个推荐，循环往复」）⇒ 一轮 2 条，链式往下接，不是一次屯一批。
+ *
+ * 必须显式给：网易云那条路由的 `count` 缺省会退成 1
+ * （`module/playmode_intelligence_list.js` 里 `count: query.count || 1`）。
+ */
+const HEARTBEAT_PER_ROUND = 2;
 
 const DEV = Boolean(process.env.PI_DEV);
 /**
@@ -445,6 +453,28 @@ export function registerIpc(
     await services.requireUserId();
     await requireNcm();
     return { tracks: await services.ncm.recommendTracks() };
+  });
+
+  /*
+   * 心动模式（2026-11-11）：一批「你红心过的歌 + 相似推荐」。
+   *
+   * 顺序照抄上面几条 library：先 `requireUserId()`（未登录要给「请先登录」这条人话），
+   * 再 `requireNcm()`（内嵌 API 就绪），最后才是取数。`lastSongId` 是续点（当前播到哪首），
+   * 拿不到就让后端从「我喜欢的音乐」里挑一首当起点（见 `NcmClient.heartbeatTracks`）。
+   */
+  register<
+    { lastSongId?: number; count?: number },
+    { tracks: Song[] }
+  >(CH.libraryHeartbeat, async (payload) => {
+    const uid = await services.requireUserId();
+    await requireNcm();
+    return {
+      tracks: await services.ncm.heartbeatTracks(
+        uid,
+        payload.lastSongId ?? 0,
+        payload.count ?? HEARTBEAT_PER_ROUND,
+      ),
+    };
   });
 
   register<{ playlistId: number; offset?: number; limit?: number }, TrackPage>(

@@ -278,6 +278,8 @@
   border: 0;
   border-radius: 50%;
   background: transparent;
+  /* 心动模式的发光环与点击时的光环 / 火星都绝对定位在它里面（2026-11-11）。 */
+  position: relative;
   color: var(--pi-text-tertiary);
   cursor: pointer;
   transition:
@@ -297,13 +299,151 @@
   color: var(--pi-primary);
 }
 
-.pi-home__card .pi-home__like[data-card-like='true'] svg {
+/* 只填「图标」那一枚：光晕与点击光环是同一枚图标的另一个实例，填实了就只剩一坨光斑。 */
+.pi-home__card .pi-home__like[data-card-like='true'] .pi-home__like-glyph svg {
   fill: currentColor;
 }
 
 .pi-home__card .pi-home__like:disabled {
   cursor: default;
   opacity: 0.6;
+}
+
+/* ---- 爱心：心动模式的发光边框 + 点击动画（2026-11-11 主人两条要求） ----------------
+ *
+ * ① 「左下角的歌曲卡片的红心，在心动模式下加一个红橙渐变的发光边框」；
+ * ② 「点击红心加上一个生动的动画」。
+ *
+ * 两条都只动 `transform` / `opacity`（外加一层 `drop-shadow` 的暖光），不碰布局，
+ * 所以名片的高度、爱心在行里的位置一个像素都不变。
+ */
+
+/* 2026-11-11 第 2 轮主人：「希望这个发光边缘是贴着爱心的」。原来那圈画在 24px 命中区上，
+ * 看着像「爱心外面套了个圆环」。改成拿**心形自己**当光源：再叠一层同样的心形压在图标正下面，
+ * 光靠 `drop-shadow` 从它自己的轮廓散出去 —— 阴影形状永远等于元素自己的 alpha，所以光边
+ * 一定贴着心形，以后换图标也自动跟着换。近的一圈偏红、远的一圈偏橙，红橙渐变落在光晕上。 */
+/* 未收藏的那颗才染暖色（`data-card-like='false'`）：**已收藏的继续吃主色**，否则在心动模式里
+   点一下收藏，颜色一个像素都不变，只剩动画在说「好像成功了」。 */
+.pi-home__card .pi-home__like[data-heartbeat='true']:not([data-card-like='true']) {
+  color: #ff7a3d;
+}
+
+.pi-home__like-aura {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #ff5f2e;
+  pointer-events: none;
+  filter: drop-shadow(0 0 2px rgba(255, 59, 48, 0.95)) drop-shadow(0 0 7px rgba(255, 138, 40, 0.72));
+  /* 心跳式的呼吸：慢、幅度小，静置看是「一直亮着」，不会抢看歌词的注意力。 */
+  animation: pi-like-heartbeat-glow 2.6s ease-in-out infinite;
+}
+
+/* 光晕那层要**填实**：描边太细，模糊之后几乎发不出亮度。填实之后它被上面的实心图标
+   盖住，露出来的只有贴着色心轮廓的那一圈光和四周的光晕 —— 「贴着爱心」就是靠这个。 */
+.pi-home__like-aura svg {
+  fill: currentColor;
+}
+
+/* 2026-11-11 第 2 轮主人：「心动模式下点亮的爱心是实心的」—— 空心描边读不出「亮着」，
+   模式开着时一律填实（颜色照旧：没收藏是暖色，收藏了是主色）。 */
+.pi-home__card .pi-home__like[data-heartbeat='true'] .pi-home__like-glyph svg {
+  fill: currentColor;
+}
+
+@keyframes pi-like-heartbeat-glow {
+  0%,
+  100% {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.09);
+  }
+}
+
+/* 图标自己要有定位与层叠：光晕那层是绝对定位的，不给这里的 z-index 会把爱心盖掉。 */
+.pi-home__like-glyph {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+}
+
+/* 点一下：图标弹一下。`both` 让首帧就生效，所以「换 key 重挂」时不会先闪一下原尺寸。
+   只在点过之后才挂动画（`data-burst`）：名片首次出现时不该自己弹一下。 */
+
+.pi-home__like-glyph[data-burst='true'] {
+  animation: pi-like-pop 0.52s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+@keyframes pi-like-pop {
+  0% {
+    transform: scale(0.7);
+  }
+  36% {
+    transform: scale(1.34);
+  }
+  62% {
+    transform: scale(0.94);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* 点一下：一圈**心形**的光环往外扩到淡掉（原来是圆环 —— 静置边框已经贴着心形了，
+   点击再冒个圆上去就不是一套形状）。 */
+.pi-home__like-pulse {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #ff7a2e;
+  pointer-events: none;
+  animation: pi-like-pulse 0.62s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes pi-like-pulse {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.72);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.1);
+  }
+}
+
+/* 五颗小火星往外飞（方向由行内 `--spark-x/y` 给，见 `HomePage.tsx` 的 `LIKE_SPARKS`）。 */
+.pi-home__like-spark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: #ffb347;
+  box-shadow: 0 0 6px rgba(255, 140, 40, 0.9);
+  pointer-events: none;
+  animation: pi-like-spark 0.62s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes pi-like-spark {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.4);
+  }
+  18% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    /* 用 `calc` 把位移叠在居中那一半上：火星从爱心正中往外飞，而不是从左上角。 */
+    transform: translate(-50%, -50%) translate(var(--spark-x, 0px), var(--spark-y, 0px)) scale(0.85);
+  }
 }
 
 /* 提示行（收藏成功 / 要登录 / 链接已复制）：`.pi-home__toast` 本体在 global.css 里，
@@ -316,5 +456,15 @@
   .pi-home__card .pi-home__coverbtn,
   .pi-home__card .pi-home__like {
     transition: none;
+  }
+  /* 系统开了「减少动态效果」：心跳光保持常亮不呼吸，点击动画整组不做
+     （光环与火星直接不画，免得停在首帧变成一圈死光）。 */
+  .pi-home__like-aura,
+  .pi-home__like-glyph[data-burst='true'] {
+    animation: none;
+  }
+  .pi-home__like-pulse,
+  .pi-home__like-spark {
+    display: none;
   }
 }

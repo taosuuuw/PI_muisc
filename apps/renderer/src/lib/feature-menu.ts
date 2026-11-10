@@ -28,7 +28,12 @@ export type FeatureId =
   /** 降低性能开销（`Settings.lowPerformanceMode`）。 */
   | 'performance'
   /** 封面海报背景（`Settings.coverPosterBackground`：莫奈 / 漫游）。 */
-  | 'background';
+  | 'background'
+  /**
+   * 心动模式（`Settings.heartbeatMode`，2026-11-11 主人要求）：
+   * 开着时队列快放完就向网易云要下一批「你红心过的歌 + 相似推荐」续上。
+   */
+  | 'heartbeat';
 
 export interface FeatureDefinition {
   id: FeatureId;
@@ -92,6 +97,17 @@ export const FEATURE_CATALOG: readonly FeatureDefinition[] = [
     label: '封面背景',
     hint: '封面海报：莫奈 / 漫游',
     icon: 'album',
+    navigates: false,
+  },
+  {
+    /*
+     * 心动模式（2026-11-11 主人要求：「把网易云的心动模式加入，功能开关添加在下滑菜单的
+     * 自定义功能里和详情设置页里」）。和上面五项一样落在 `Settings` 的字段上，不新造状态。
+     */
+    id: 'heartbeat',
+    label: '心动模式',
+    hint: '按你的红心一首接一首续下去',
+    icon: 'heart',
     navigates: false,
   },
 ];

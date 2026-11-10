@@ -368,6 +368,26 @@ const MODE_ICON: Readonly<Record<PlayMode, IconName>> = {
   sequence: 'order',
 };
 
+/**
+ * 点爱心时飞散的火星（2026-11-11 主人：「点击红心加上一个生动的动画」）。
+ *
+ * 偏移写死成五颗：只有几颗，没必要为了「均匀散开」在运行时算三角函数；
+ * 而且手调出来的这组（上、左上、右上、左下、右下）比代码生成的更像「炸开」。
+ * 值就是相对爱心中心的位移，CSS 里拿去做 `translate`。
+ */
+const LIKE_SPARKS = [
+  { dx: 0, dy: -15 },
+  { dx: 11, dy: -9 },
+  { dx: -11, dy: -9 },
+  { dx: 13, dy: 5 },
+  { dx: -13, dy: 5 },
+] as const;
+
+/** 把一颗火星的偏移写成 CSS 变量（`--spark-x/y`），交给 `pi-like-spark` 那条 keyframes。 */
+function sparkStyle(spark: { readonly dx: number; readonly dy: number }): CSSProperties {
+  return { '--spark-x': `${spark.dx}px`, '--spark-y': `${spark.dy}px` } as CSSProperties;
+}
+
 function HomeCard({
   song,
   revealed,
@@ -404,6 +424,13 @@ function HomeCard({
   const toggleLike = useToggleLike();
   const liked = likeCheck.data?.liked.includes(song.id) === true;
   const [toast, setToast] = useState<string | null>(null);
+  /**
+   * 点了几次爱心（2026-11-11）：`0` = 还没点过。非 0 之后每次 +1，靠它给
+   * 光环 / 火星 / 图标换 `key` —— 换 key 就是重新挂载，CSS 的一次性动画才会重播。
+   */
+  const [likeBurst, setLikeBurst] = useState(0);
+  /** 心动模式开着没有：只在开着时给爱心加那圈红橙渐变的发光边框（见 `up-next-card.css`）。 */
+  const heartbeat = usePlayer((state) => state.heartbeat);
 
   useEffect(() => {
     if (!toast) return;
@@ -664,18 +691,59 @@ function HomeCard({
           <div className="pi-home__quality" data-card-quality>
             <StatusLine song={song} />
           </div>
+          {/*
+            爱心（2026-11-11 主人两轮要求）：
+            - `data-heartbeat` = 心动模式开着 ⇒ 爱心填实，并在它下面垫一层同样大小的
+              心形光晕（`__aura`），光从心形自己的轮廓散出去，所以发光边缘贴着爱心；
+            - 点一下要「生动」：图标弹一下（`__glyph` 换 key 重播动画）、
+              一圈心形光环往外扩（`__pulse`）、几颗火星往外飞（`__spark`）。
+            后三样都是「挂上去就播一次」的一次性动画，所以用 key 让它们每次点击重新挂载；
+            全屏禁止动效时 CSS 会把它们整组关掉（见 `up-next-card.css` 那一节）。
+          */}
           <button
             type="button"
             className="pi-home__like"
             data-card-like={liked ? 'true' : 'false'}
             data-on={liked}
+            data-heartbeat={heartbeat ? 'true' : undefined}
             aria-pressed={liked}
             title={likeTitle}
             aria-label={liked ? '取消收藏' : '收藏到我喜欢'}
-            onClick={onLike}
+            onClick={() => {
+              setLikeBurst((count) => count + 1);
+              onLike();
+            }}
             disabled={toggleLike.isPending}
           >
-            <Icon name="heart" size={16} />
+            {/* 心动模式的光晕：同一枚心形压在图标下面，光从它的轮廓散出去（光边才贴着心）。 */}
+            {heartbeat ? (
+              <span className="pi-home__like-aura" aria-hidden="true">
+                <Icon name="heart" size={16} />
+              </span>
+            ) : null}
+            <span
+              key={`glyph-${likeBurst}`}
+              className="pi-home__like-glyph"
+              /* `data-burst` 只在点过之后才有：首帧挂载时不该莫名其妙弹一下。 */
+              data-burst={likeBurst > 0 ? 'true' : undefined}
+            >
+              <Icon name="heart" size={16} />
+            </span>
+            {likeBurst > 0 ? (
+              <>
+                <span key={`pulse-${likeBurst}`} className="pi-home__like-pulse" aria-hidden="true">
+                  <Icon name="heart" size={16} />
+                </span>
+                {LIKE_SPARKS.map((spark) => (
+                  <span
+                    key={`spark-${likeBurst}-${spark.dx}-${spark.dy}`}
+                    className="pi-home__like-spark"
+                    style={sparkStyle(spark)}
+                    aria-hidden="true"
+                  />
+                ))}
+              </>
+            ) : null}
           </button>
         </div>
       </div>

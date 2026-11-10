@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import {
   EMPTY_QUEUE,
   advance,
+  appendToQueue,
   changeMode,
   createQueue,
   currentId,
@@ -13,13 +14,7 @@ import {
   type AdvanceOrigin,
   type QueueState,
 } from '@pi/player-core';
-import type {
-  PlayMode,
-  ResolvedAudio,
-  ResolveAttempt,
-  Settings,
-  Song,
-} from '@pi/shared';
+import type { PlayMode, ResolvedAudio, ResolveAttempt, Settings, Song } from '@pi/shared';
 
 /** 设置里那一档歌词源（`Settings['lyricSource']`），避免为一处类型再引一个名字。 */
 type LyricSourceMode = Settings['lyricSource'];
@@ -122,6 +117,16 @@ interface PlayerState {
   volume: number;
   muted: boolean;
   mode: PlayMode;
+  /**
+   * 心动模式开着没有（2026-11-11 主人要求）。
+   *
+   * 与 `mode` 是**两件事**：`mode` 管「队列怎么走」，这个管「队列从哪来」——
+   * 开着时队列快放到头就向网易云要下一批（`/playmode/intelligence/list`）续在队尾。
+   * 权威值在 `Settings.heartbeatMode`，这里是从设置抄过来的运行时副本（`hydrate` 时同步）。
+   */
+  heartbeat: boolean;
+  /** 正在向网易云要下一批（防止同一时刻发两个请求、一次续两批）。 */
+  heartbeatBusy: boolean;
   /** 从设置里恢复音量与播放模式（由 `<AudioEngine>` 调用一次）。 */
   hydrate: (settings: Settings) => void;
   /**
@@ -149,6 +154,14 @@ interface PlayerState {
   setVolume: (volume: number) => void;
   setMuted: (muted: boolean) => void;
   cycleMode: () => void;
+  /**
+   * 开启心动模式：先向网易云要一批歌，**要到了才开始接管播放**（拿不到就什么都不改，
+   * 免得「开关开了但没有歌」）。成功后把那一批换成当前队列、从第一首开始播。
+   * 返回值告诉调用方「真开了没有」，两个入口（下滑菜单 / 设置页）据此决定要不要写设置。
+   */
+  startHeartbeat: () => Promise<boolean>;
+  /** 关掉心动模式：**不动当前队列**（已经续进来的歌照旧播），只是不再补货。 */
+  stopHeartbeat: () => void;
   reportTime: (positionMs: number, durationMs: number) => void;
   reportEnded: () => void;
   reportError: (message: string) => void;
@@ -226,6 +239,35 @@ function otherDeck(id: DeckId): DeckId {
  * 所以顺序播放停在末尾后按播放键时，位置差这么一点也当成「到头了」→ 从头放（见 `toggle()`）。
  */
 const END_EPSILON_MS = 350;
+
+/**
+ * 心动模式：**一轮**向网易云要几条（2026-11-11 主人纠正：「拿它给的两个推荐，循环往复」）。
+ */
+const HEARTBEAT_PER_ROUND = 2;
+
+/**
+ * 心动模式：队尾后面还够这么多条就不用再要。
+ *
+ * 链式续法的队列永远只有「当前 + 两条」，所以门槛就是 2 —— 播掉一条就补两条，
+ * 队列长度稳定在 3 左右，一直往前长（详见 `refillHeartbeat` 的注释）。
+ */
+const HEARTBEAT_AHEAD = 2;
+
+/**
+ * 心动模式下队列的形状：**「当前这一首 + 最多两条未播」**（2026-11-11 主人第 3 轮）。
+ *
+ * 恢复现场（`restoreLast`）与「播放全部」（`play`）都会把一整张列表塞进队列。模式开着时
+ * 续歌门槛看的是「后面还够不够两条」，长队列永远够 ⇒ 续歌逻辑一次都不动手，界面上却挂着
+ * 一张几十首的播放列表，与「一首换两条、循环往复」对不上。所以模式开着时队列一律收成这个
+ * 形状；`index` 归零是因为第 0 位就是正在播的那首（同 `refillHeartbeat` 换队列那一段）。
+ */
+function heartbeatQueue(queue: QueueState): QueueState {
+  const playing = currentId(queue);
+  if (playing === undefined) return queue;
+  const keep = [playing, ...queue.ids.slice(queue.index + 1, queue.index + 1 + HEARTBEAT_AHEAD)];
+  if (queue.index === 0 && queue.ids.length === keep.length) return queue;
+  return createQueue(keep, 0, queue.mode);
+}
 
 /** 音量拖动会触发几十次，落盘去抖一下，避免把设置文件写爆。 */
 function persistVolume(volume: number): void {
@@ -395,7 +437,8 @@ async function armNextTrack(): Promise<void> {
         armed.plan = planTransition({
           outgoing: peekTrackProfile(outgoingSong.id),
           incoming: peekTrackProfile(song.id),
-          remainingSec: duration !== undefined ? Math.max(0, duration - active.currentTime) : CROSSFADE_SEC,
+          remainingSec:
+            duration !== undefined ? Math.max(0, duration - active.currentTime) : CROSSFADE_SEC,
           outgoingDurationSec: duration,
           fallbackDurationSec: CROSSFADE_SEC,
         });
@@ -606,7 +649,13 @@ export const usePlayer = create<PlayerState>((set, get) => {
       // 元素从这一刻起指的是这一首，之后的 timeupdate 才属于它。
       clockArmed = true;
       applyVolume(get().volume, get().muted);
-      set({ src: result.src, audio: result.audio, status: 'playing', notice: null, loadingGate: false });
+      set({
+        src: result.src,
+        audio: result.audio,
+        status: 'playing',
+        notice: null,
+        loadingGate: false,
+      });
       skipGuard = 0;
       await playElement();
       // 新歌从静音升到满幅：这是 P1「不硬切」的另一半（收尾淡出 + 起头淡入）。
@@ -629,8 +678,85 @@ export const usePlayer = create<PlayerState>((set, get) => {
       const nextSongId = peekNextId(get().queue);
       const nextSong = nextSongId === null ? undefined : get().songs[nextSongId];
       if (nextSong) void prefetchLyric(nextSong, get().lyricMode);
+      /*
+       * 心动模式补货（2026-11-11）：这一首已经开起来了，顺手看看队列快到头没有。
+       * **不 await**：补货是背景动作，绝不能挡「点了歌到听见声」这条主路；
+       * 拿回来的歌只追加到队尾，正在播的这首与下标一个都不动。
+       */
+      void refillHeartbeat();
     } catch (error) {
       set({ status: 'error', error: errorMessage(error), loadingGate: false });
+    }
+  }
+
+  /**
+   * 心动模式续货（2026-11-11 主人纠正取歌方式）。
+   *
+   * 原话：「不是要一批 30 首歌，而是把一首红心歌曲给网易云，然后拿它给的两个推荐，循环往复」。
+   * 所以这里不是「一次性屯 30 首」，而是**每播一首就拿这一首再去要两条**，接在队尾：
+   *   红心歌 A → 网易云给 B、C → 播到 B 时再拿 B 要 D、E → …
+   * 队列因此始终只有「当前 + 后面两条」这么短，一直往前长。
+   *
+   * 两处设计：
+   *  · **门槛看「后面还够不够两条」**（`HEARTBEAT_AHEAD`），不看「剩几首」——
+   *    链式续法的队列永远很短，用「剩几首」判永远都像快到头；
+   *  · 续之前把**已经播过的**从队列里摘掉（只留当前 + 未播的）。队列不无限增长，
+   *    去重才只对「眼下这几首」生效 —— 否则播了几十首之后，网易云给的都是队列里已有的，
+   *    `appendToQueue` 把它们全丢掉，链条就断了。
+   *
+   * 为什么挂在 `loadCurrent()` 的尾巴上、而不是 `next()` 里：`next()` 是「同步 `advance()`
+   * → 异步 `loadCurrent()`」的两段式，中间还有预取与交叉的那套令牌校验（`armNextTrack` /
+   * `startCrossfade` 拿 `queue` 对象引用当令牌）。在那里插一个 `await` 取货，很容易变成
+   * 「下一首放不出来 / 连跳两首 / 交叉刚起手就被判作废」。挂在尾巴上就没有这个问题：
+   * 它是**已经开播之后**的后台动作，失败也只是「这一轮没续上」。
+   */
+  async function refillHeartbeat(): Promise<void> {
+    const state = get();
+    if (!state.heartbeat || state.heartbeatBusy) return;
+    /*
+     * 先把队列收成「当前 + 两条」：每首歌开播后都会跑一次，所以「播放全部」塞进来的长队列
+     * 在这里就被收掉（不这么做的话，下面那个门槛永远判定「后面还够」，模式等于没开）。
+     */
+    const shaped = heartbeatQueue(state.queue);
+    if (shaped !== state.queue) set({ queue: shaped });
+    const ahead = get().queue.ids.length - get().queue.index - 1;
+    if (ahead >= HEARTBEAT_AHEAD) return;
+    const seed = state.currentSong;
+    set({ heartbeatBusy: true });
+    try {
+      const { tracks } = await invoke(CH.libraryHeartbeat, {
+        ...(seed === null ? {} : { lastSongId: seed.id }),
+        count: HEARTBEAT_PER_ROUND,
+      });
+      if (!get().heartbeat) return; // 等结果期间用户把模式关了：这批不要了
+      const queue = get().queue;
+      const playing = currentId(queue);
+      const keep = playing === undefined ? [] : [playing, ...queue.ids.slice(queue.index + 1)];
+      const fresh = tracks.filter((song) => !keep.includes(song.id)).slice(0, HEARTBEAT_PER_ROUND);
+      if (fresh.length === 0) {
+        set({
+          notice:
+            '心动模式：网易云没给到「没放过的」新歌（可能未登录、或接口在风控），队列放完就停。',
+        });
+        return;
+      }
+      const record = { ...get().songs };
+      for (const song of fresh) record[song.id] = song;
+      /*
+       * 换成「当前 + 未播的」再追加：`createQueue` 会把下标归零，而第 0 位正是正在播的那首
+       * ⇒ 换队列这一下不会让任何人换歌（`currentId` 前后一致，预取那边也不会误判）。
+       */
+      set({
+        songs: record,
+        queue: appendToQueue(
+          createQueue(keep, 0, queue.mode),
+          fresh.map((song) => song.id),
+        ),
+      });
+    } catch (error) {
+      set({ notice: `心动模式：续歌失败（${errorMessage(error)}）` });
+    } finally {
+      set({ heartbeatBusy: false });
     }
   }
 
@@ -671,6 +797,8 @@ export const usePlayer = create<PlayerState>((set, get) => {
     volume: 0.8,
     muted: false,
     mode: 'order',
+    heartbeat: false,
+    heartbeatBusy: false,
 
     hydrate: (settings) => {
       // 换档位（例如从「交叉」切回「淡变」）时，正在酝酿的那一轮过渡要作废。
@@ -678,9 +806,24 @@ export const usePlayer = create<PlayerState>((set, get) => {
       applyVolume(settings.volume, get().muted);
       const songTransition = settings.songTransition ?? 'crossfade';
       // 顺带记下歌词源档位：等歌词时用它拼缓存键（必须和 `useLyric` 同一份，否则白等）。
+      const nextHeartbeat = settings.heartbeatMode === true;
       set({
         volume: settings.volume,
         mode: settings.playMode,
+        /*
+         * 心动模式的运行时副本跟着设置走（2026-11-11）。
+         *
+         * 这里**只抄状态、不发请求**：启动时设置是 true 的话，代表「用户上次开着」——
+         * 让补货逻辑在下一首开播时接上就行，不要在启动瞬间就去联网要歌（那会打断
+         * 恢复队列、也会在没登录时冒一条失败提示）。
+         */
+        heartbeat: nextHeartbeat,
+        /*
+         * 模式从「关」变「开」（含启动时上次就开着）：队列当场收成「当前 + 两条」。
+         * 启动恢复（`lib/last-played.ts` 的 `restoreLast`）通常比设置先到，它把上次那整张
+         * 列表塞进了队列 —— 收在这里，界面才不会先挂出一张几十首的播放列表。
+         */
+        queue: nextHeartbeat && !get().heartbeat ? heartbeatQueue(get().queue) : get().queue,
         lyricMode: settings.lyricSource,
         // 老设置里没有这个字段：缺省按「淡变」算，与 DEFAULT_SETTINGS 一致。
         songTransition,
@@ -720,7 +863,10 @@ export const usePlayer = create<PlayerState>((set, get) => {
         songs: record,
         queue: createQueue(
           list.map((item) => item.id),
-          Math.max(0, list.findIndex((item) => item.id === song.id)),
+          Math.max(
+            0,
+            list.findIndex((item) => item.id === song.id),
+          ),
           get().mode,
         ),
         currentSong: song,
@@ -830,7 +976,11 @@ export const usePlayer = create<PlayerState>((set, get) => {
           if (get().src !== state.src) return;
         }
         if (atSequenceEnd) getAudio().currentTime = 0;
-        set(atSequenceEnd ? { status: 'playing', positionMs: 0, notice: null } : { status: 'playing' });
+        set(
+          atSequenceEnd
+            ? { status: 'playing', positionMs: 0, notice: null }
+            : { status: 'playing' },
+        );
         try {
           await playElement();
           // 恢复播放：从暂停时的当前增益（可能已经淡到 0）升回满幅。
@@ -854,7 +1004,9 @@ export const usePlayer = create<PlayerState>((set, get) => {
       // 句提示，免得用户以为按键坏了。之后按播放键会发生什么见 `toggle()`。
       if (queue === state.queue && state.queue.mode === 'sequence') {
         getAudio().pause();
-        set(origin === 'manual' ? { status: 'paused', notice: '已到列表末尾' } : { status: 'paused' });
+        set(
+          origin === 'manual' ? { status: 'paused', notice: '已到列表末尾' } : { status: 'paused' },
+        );
         return;
       }
       set({ queue });
@@ -896,6 +1048,82 @@ export const usePlayer = create<PlayerState>((set, get) => {
       const mode = nextMode(get().mode);
       set({ mode, queue: changeMode(get().queue, mode) });
       void invoke(CH.settingsPatch, { playMode: mode }).catch(() => {});
+    },
+
+    /*
+     * 心动模式（2026-11-11 主人要求）。
+     *
+     * 语义：**开启 = 现在就要一批「你红心过的歌 + 相似推荐」，并且从此队列快放完就自动续**。
+     * 所以这里先要歌、要到了才真的接管 —— 要不到就什么都不改（开关不会开了却没歌）。
+     *
+     * `heartbeat` 这个运行时标志**只有 `hydrate` 一个写入点**（它抄的是
+     * `Settings.heartbeatMode`）：这里的动作成功后由调用方（`lib/heartbeat.ts`）写设置，
+     * 设置一变 `hydrate` 就把标志打开。不在这里顺手置真，是为了不出现「两处都写、
+     * 一次过期的设置回读把它又关掉」这种竞态。
+     */
+    async startHeartbeat() {
+      if (get().heartbeat) return true;
+      if (get().heartbeatBusy) return false;
+      const seed = get().currentSong;
+      set({ heartbeatBusy: true });
+      try {
+        const { tracks } = await invoke(CH.libraryHeartbeat, {
+          ...(seed === null ? {} : { lastSongId: seed.id }),
+          count: HEARTBEAT_PER_ROUND,
+        });
+        if (tracks.length === 0) {
+          set({
+            notice: '心动模式没开起来：网易云没给到歌（可能未登录，或者这个接口暂时在风控）。',
+          });
+          return false;
+        }
+        /*
+         * 等结果期间用户可能已经切了歌：以**这一刻**正在播的为准，把它排在队首。
+         * 开模式不该把手上的歌切走 —— 下面只换队列、不调 `loadCurrent`。
+         */
+        const current = get().currentSong;
+        /*
+         * 只收一轮那两条：`count` 是「请给我几条」，接口不保证照办（给多了、给少了都可能）。
+         * 开模式这一下单看队列会像「刚起步就挂了一张歌单」，所以这里自己按 2 截断。
+         */
+        const picks = tracks.slice(0, HEARTBEAT_PER_ROUND);
+        const list =
+          current === null ? picks : [current, ...picks.filter((song) => song.id !== current.id)];
+        const record = { ...get().songs };
+        for (const song of list) record[song.id] = song;
+        // 接口已经标明「无版权」的照旧先记下来，省得第一次切过去必然失败一次。
+        const blocked = list.filter((song) => song.playable === false).map((song) => song.id);
+        set({
+          songs: record,
+          queue: createQueue(
+            list.map((song) => song.id),
+            0,
+            get().mode,
+          ),
+          unplayable: Array.from(new Set([...get().unplayable, ...blocked])),
+          notice: null,
+          error: null,
+        });
+        /*
+         * 有歌在播：队列第 0 位就是它，`<audio>` 一个字节都没动，它会照常放完；
+         * 预取（`peekNextId`）看到的下一位正是心动模式给的**第一首**。
+         * 一首都没有（冷启动 / 刚清过队列）才真去装填并开始播。
+         */
+        if (current === null) {
+          await loadCurrent();
+        }
+        return true;
+      } catch (error) {
+        set({ notice: `心动模式没开起来（${errorMessage(error)}）` });
+        return false;
+      } finally {
+        set({ heartbeatBusy: false });
+      }
+    },
+
+    stopHeartbeat() {
+      /* 只关「以后还续不续」：已经续进来的歌留在队列里，照旧播完。 */
+      set({ heartbeat: false });
     },
 
     reportTime(positionMs, durationMs) {

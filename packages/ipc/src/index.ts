@@ -517,6 +517,19 @@ export const PagedRequestSchema = z.object({
   limit: z.number().int().min(1).max(200).default(100),
 });
 
+/**
+ * 心动模式要一次推荐（2026-11-11）：`lastSongId` 是「种子」——拿这一首去换它的两条推荐；
+ * 还没播过（冷启动）就不传，让接口从头给。
+ *
+ * `count` 缺省 2：心动模式是**链式**的（一首换两条、拿其中一条再换），不是「一次屯一批」；
+ * 而且网易云那条路由的 `count` 缺省会退成 1（`module/playmode_intelligence_list.js`
+ * 里 `count: query.count || 1`），所以必须显式给。
+ */
+export const HeartbeatRequestSchema = z.object({
+  lastSongId: z.number().int().positive().optional(),
+  count: z.number().int().min(1).max(20).default(2),
+});
+
 export const PlaylistTracksRequestSchema = PagedRequestSchema.extend({
   playlistId: z.number().int().positive(),
 });
@@ -919,6 +932,11 @@ export const SettingsSchema = z.object({
   // 用户 m03805 第 4 条：补上网易云的第四种「顺序播放」。老设置文件里只有前三个值，
   // 仍然是这个枚举的合法成员，所以持久化的设置不需要迁移。
   playMode: z.enum(['order', 'repeat-one', 'shuffle', 'sequence']),
+  /**
+   * 心动模式开关（2026-11-11）：开着时队列按 `/playmode/intelligence/list` 一批批续上，
+   * 关掉就停止续、当前队列照旧播完。与 `playMode` 是两件事（见 `Settings.heartbeatMode`）。
+   */
+  heartbeatMode: z.boolean(),
   downloadDir: z.string(),
   localLibraryDir: z.string(),
   /**
@@ -1175,6 +1193,7 @@ export const CH = {
   libraryLiked: 'library:liked',
   libraryMyPlaylists: 'library:my-playlists',
   libraryRecommend: 'library:recommend',
+  libraryHeartbeat: 'library:heartbeat',
   libraryPersonalized: 'library:personalized',
   libraryRadar: 'library:radar',
   libraryNewSongs: 'library:new-songs',
@@ -1336,6 +1355,11 @@ export interface RouteMap {
   [CH.libraryLiked]: { input: z.input<typeof PagedRequestSchema>; output: TrackPage };
   [CH.libraryMyPlaylists]: { input: void; output: { playlists: Playlist[] } };
   [CH.libraryRecommend]: { input: void; output: { tracks: Song[] } };
+  /** 心动模式：一批「你红心过的歌 + 相似推荐」；要登录（拿不到红心歌单就当失败）。 */
+  [CH.libraryHeartbeat]: {
+    input: z.input<typeof HeartbeatRequestSchema>;
+    output: { tracks: Song[] };
+  };
   /** 推荐歌单：非个性化也有内容，所以未登录也允许调。 */
   [CH.libraryPersonalized]: {
     input: z.input<typeof LimitRequestSchema>;
@@ -1473,6 +1497,7 @@ export const INPUT_SCHEMAS: Record<string, z.ZodType> = {
   [CH.ncmLikeCheck]: LikeCheckRequestSchema,
   [CH.authQrCheck]: QrCheckRequestSchema,
   [CH.libraryRecent]: PagedRequestSchema,
+  [CH.libraryHeartbeat]: HeartbeatRequestSchema,
   [CH.libraryLiked]: PagedRequestSchema,
   [CH.libraryPlaylistTracks]: PlaylistTracksRequestSchema,
   [CH.libraryPlaylistCreate]: PlaylistCreateRequestSchema,

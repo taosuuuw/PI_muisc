@@ -15,6 +15,7 @@ import {
   MODE_LABEL,
   PLAYLIST_MODES,
   advance,
+  appendToQueue,
   changeMode,
   createQueue,
   currentId,
@@ -269,5 +270,47 @@ describe('removeFromQueue —— 从队列删一首', () => {
     const state = createQueue([1, 2], 0);
     expect(removeFromQueue(state, 5).state).toBe(state);
     expect(removeFromQueue(state, -1).state).toBe(state);
+  });
+});
+
+/**
+ * 「往队尾续一批」（2026-11-11 心动模式）：续货发生在歌与歌之间，不该让任何人换歌。
+ *
+ * 三条要钉住：① 正在播的那首与下标一个都不动；② 已经在本队里的 id 被丢掉
+ * （网云相邻两批可能重叠，重复进队会让「下一首」反复播同一首）；③ shuffle 的序列不动——
+ * `advance()` 发现长度对不上时会自己重排，这里替它决定顺序只会把游标搞乱。
+ */
+describe('appendToQueue', () => {
+  it('接在队尾，正在播的那首与下标不动', () => {
+    const state = createQueue(IDS, 1, 'order');
+    const next = appendToQueue(state, [44, 55]);
+    expect([...next.ids]).toEqual([11, 22, 33, 44, 55]);
+    expect(next.index).toBe(1);
+    expect(currentId(next)).toBe(22);
+    expect(next.mode).toBe('order');
+  });
+
+  it('已经在队列里的 id 丢掉（只留真正的新歌）', () => {
+    const state = createQueue(IDS, 0, 'order');
+    const next = appendToQueue(state, [33, 44, 44, 11]);
+    expect([...next.ids]).toEqual([11, 22, 33, 44]);
+  });
+
+  it('没有新歌时返回原对象（调用方可以按引用判断「什么都没发生」）', () => {
+    const state = createQueue(IDS, 0, 'order');
+    expect(appendToQueue(state, [11, 22])).toBe(state);
+    expect(appendToQueue(state, [])).toBe(state);
+    expect(appendToQueue(state, [0, -3, Number.NaN])).toBe(state);
+  });
+
+  it('shuffle 的序列原样留着：advance 发现长度对不上会自己重排', () => {
+    const shuffled = createQueue(IDS, 0, 'shuffle', () => 0);
+    const next = appendToQueue(shuffled, [44]);
+    expect([...next.ids].length).toBe(4);
+    expect(next.shuffleOrder).toBe(shuffled.shuffleOrder);
+    expect(next.shuffleCursor).toBe(shuffled.shuffleCursor);
+    // 重排之后游标落在新序列里，且不会指到不存在的下标。
+    const advanced = advance(next, 'manual', () => 0);
+    expect([...advanced.ids]).toContain(currentId(advanced));
   });
 });
