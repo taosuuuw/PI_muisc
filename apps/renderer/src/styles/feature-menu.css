@@ -408,9 +408,20 @@
 }
 .pi-fmenu__card[data-tier='compact'] .pi-fmenu__label {
   font-size: 16px;
+  /* 行盒定死一行：同一排每张卡的「图标 / 标题 / 当前值」三行要落在同一条线上。 */
+  line-height: 1.35;
+  min-height: 1.35em;
 }
 .pi-fmenu__card[data-tier='compact'] .pi-fmenu__value {
   font-size: 12px;
+  line-height: 1.4;
+  /*
+   * 值这一行**永远留两行的位置**（2 × 1.4）。卡片是 `align-content: center` 居中的：
+   * 值换行的卡（「找歌 / 歌手 / 歌单」）内容块高一截，整块就往上挪半行，于是它的图标和
+   * 标题跟同排的卡对不齐（2026-11-11 主人：「统一下滑菜单 6 个卡片时，图标的高度和文字高度」）。
+   * 留够两行，值短的和换行的内容块一样高，居中之后自然对齐。
+   */
+  min-height: 2.8em;
 }
 
 /* 左边功能页 + 右边功能目录：两块并排居中（目录不再盖在卡片上）。 */
