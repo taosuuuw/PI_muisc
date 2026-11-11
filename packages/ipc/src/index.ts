@@ -833,6 +833,8 @@ export const RuntimeInfoSchema = z.object({
    * 连续两次就会自动关掉硬件加速；跑满 90 秒没崩会清零，过期记录也不再算数。
    */
   gpuCrashes: z.number().int().min(0),
+  /** 这一次启动的窗口是不是透明创建的（桌面透明的开关要重启才生效）。 */
+  desktopTransparentWindow: z.boolean(),
 });
 
 export const AccountCapabilitySchema = z.object({
@@ -937,6 +939,8 @@ export const SettingsSchema = z.object({
    * 关掉就停止续、当前队列照旧播完。与 `playMode` 是两件事（见 `Settings.heartbeatMode`）。
    */
   heartbeatMode: z.boolean(),
+  /** 桌面透明（2026-11-11）：铺成桌面封面时把页面背景让开，透出原壁纸；见 `Settings.desktopTransparent`。 */
+  desktopTransparent: z.boolean(),
   downloadDir: z.string(),
   localLibraryDir: z.string(),
   /**

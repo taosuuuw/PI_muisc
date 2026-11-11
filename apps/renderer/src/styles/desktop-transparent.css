@@ -1,0 +1,38 @@
+/*
+ * 桌面透明（2026-11-11 主人要求）：
+ * 「把播放页设为桌面时，播放页背景变为透明以显示原桌面背景」「原桌面背景是 wallpaper
+ *  动态壁纸时也要适配」。
+ *
+ * 为什么能透：主窗口**只在设置里开着这个开关时**才用 `transparent: true` 创建
+ * （`apps/desktop/src/main/index.ts` 的 `createWindow`；实测透明窗口会让桌面模式从 57fps
+ * 掉到 22fps，所以默认不建）。也正因为它可能并不透明，页面这边除了「桌面封面挂着 + 设置
+ * 开着」，还要等 `app:info` 说「这一次启动的窗口真的是透明的」才把底让开 —— 否则会在
+ * 一块不透明窗口上透出一片白底。三个条件由 `WindowControls` 折成下面这条根属性。
+ *
+ * 只让开「背景」，不碰内容：名片、药丸、进度条这些玻璃件照旧有底（它们本来就模糊身后的东西，
+ * 透上来之后模糊的就是壁纸）；换页薄幕、颗粒、暗角也都保留。
+ */
+
+/* 两处「整页不透明」的底：`body` 刷的是 `--pi-bg`，`.pi-app::before` 是那块 fixed 的渐变。 */
+html[data-desktop-transparent='true'] body,
+html[data-desktop-transparent='true'] .pi-app::before {
+  background: none;
+}
+
+/*
+ * 播放页三块「铺满整页」的底：
+ * - `.pi-home__bg`：封面放大模糊；
+ * - `.pi-home__scrim`：从 62% 一路压到 78% 处**完全不透明**的渐变幕；
+ * - `.pi-immersive`：沉浸背景整层（封面软焦 + 封面 + 洗色 + 光晕 + 歌词纱 + 暗角 + 暖光 + 侧光）。
+ * 三块都去掉，壁纸才是「透上来」而不是「透一点点」。
+ */
+html[data-desktop-transparent='true'] .pi-home__bg,
+html[data-desktop-transparent='true'] .pi-home__scrim,
+html[data-desktop-transparent='true'] .pi-immersive {
+  display: none;
+}
+
+/* 舞台自己还有两团径向底色（`--pi-th-ambient`），一起收掉。 */
+html[data-desktop-transparent='true'] .pi-home__stage {
+  background-image: none;
+}

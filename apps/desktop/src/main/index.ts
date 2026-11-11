@@ -45,6 +45,7 @@ import {
   enableDesktopCover,
   killDesktopCoverChild,
 } from './desktop-cover.js';
+import { setWindowDesktopTransparent, windowIsDesktopTransparent } from './window-flags.js';
 import { mouseForwardRunning, mouseForwardStats, resetMouseForwardStats } from './mouse-forward.js';
 import { buildThumbarGlyph, describeThumbar, thumbarSpecs } from './thumbar.js';
 import { EVT, type MediaStateReport } from '@pi/ipc';
@@ -689,6 +690,8 @@ function armBackgroundHotkey(): boolean {
 
 /** 防抖：开关一次要起一个 PowerShell 子进程，连点两下别叠两次挂载。 */
 let desktopCoverBusy = false;
+/** 已经排了一次「换窗口重建」的重启：设置页连点两下不能排两次。 */
+let desktopTransparentRelaunching = false;
 
 /** 把当前状态推给渲染层（窗口右上角那颗键靠它点亮 / 熄灭）。 */
 function notifyDesktopCover(enabled: boolean): void {
@@ -724,6 +727,55 @@ async function toggleDesktopCover(): Promise<{ enabled: boolean }> {
   refreshTrayMenu();
   notifyDesktopCover(true);
   return { enabled: true };
+}
+
+/**
+ * 桌面透明的开关一动，窗口就得按新方式重建（`transparent` 只能在创建时给），所以直接替主人重启。
+ *
+ * 为什么自动：手动关开一次应用是唯一正确的生效方式，但没人会记得，结果就是「开关开了却没反应」。
+ *
+ * 延迟 600ms 是留给补丁落盘和界面反馈的 —— 不然窗口会在点击动画中途消失。冒烟 / 自动验收里
+ * 不重启：那些脚本会成批点设置，被自己重启打断就跑不完。
+ */
+/** 重启前把「当时正铺在桌面上」记一笔，重启后好原样铺回去。 */
+const COVER_RESTORE_FILE = 'desktop-cover-restore.json';
+
+function coverRestorePath(): string {
+  return path.join(app.getPath('userData'), COVER_RESTORE_FILE);
+}
+
+/** 启动时看一眼上次是不是「为了重建窗口才重启的」；是就在窗口出来后自动铺回桌面。 */
+function restoreDesktopCoverIfRequested(): void {
+  const file = coverRestorePath();
+  if (!existsSync(file)) return;
+  try {
+    rmSync(file, { force: true });
+  } catch {
+    /* 删不掉也继续：宁可多铺一次，也别让启动卡在这 */
+  }
+  setTimeout(() => {
+    void toggleDesktopCover().catch((error: unknown) => {
+      console.warn('[pi] 重启后自动铺回桌面失败：', error);
+    });
+  }, 1500);
+}
+
+function relaunchForDesktopTransparency(): void {
+  if (desktopTransparentRelaunching) return;
+  if (Object.keys(process.env).some((key) => key.startsWith('PI_SMOKE'))) return;
+  desktopTransparentRelaunching = true;
+  /* 主人点这个开关时多半正看着「桌面封面」，重启后要自动铺回去，不然窗口会突然跳回前台。 */
+  if (desktopCoverEnabled()) {
+    try {
+      writeFileSync(coverRestorePath(), '{"restore":true}', 'utf8');
+    } catch {
+      /* 记不下来就算了：最多是重启后要主人再按一次 Alt+Q */
+    }
+  }
+  setTimeout(() => {
+    app.relaunch();
+    app.exit(0);
+  }, 600);
 }
 
 /** 把「窗口露在屏幕上没有」推给渲染层（收进托盘 / 最小化 = false）。 */
@@ -776,8 +828,7 @@ function notifyMemoryPressure(level: 'moderate' | 'critical'): void {
         memoryTrimState = 'ok:' + level;
       })
       .catch((error: unknown) => {
-        memoryTrimState =
-          'send-failed:' + (error instanceof Error ? error.message : String(error));
+        memoryTrimState = 'send-failed:' + (error instanceof Error ? error.message : String(error));
       });
   } catch (error) {
     // 已被占用 / 协议版本不支持：记下来，下一次窗口隐藏时还有一次机会。
@@ -1031,7 +1082,32 @@ function createWindow(): void {
     minWidth: 960,
     minHeight: 620,
     show: false,
-    backgroundColor: '#FFFFFF',
+    /*
+     * 桌面透明（2026-11-11）：透明窗口**只在设置里开着时才建**，不是一直开着。
+     *
+     * 一开始担心逐像素透明会拖慢桌面模式的合成 —— 实测**不成立**（同一首歌、播放中、桌面
+     * 真的露出来、硬件加速：不透明 144fps / 透明 142fps，差别在噪声里）。真正让帧率掉到 20
+     * 上下的是「GPU 崩溃计数到 2 就自动降级软件渲染」那条保护。所以这里不按性能取舍，按
+     * 「谁需要谁承担」：透明窗口在 Windows 上还有阴影、缩放这些边角差异，不用的人不必卷进来。
+     *
+     * `transparent` 只能在创建窗口时给、运行中改不了 ⇒ 开关一动就自动重启一次
+     * （`relaunchForDesktopTransparency`，正铺在桌面上时重启后会自动铺回去）；
+     * `app:info` 的 `desktopTransparentWindow` 会把「这一次启动到底透不透明」如实告诉渲染层，
+     * 免得设置打开了、窗口还是老的，页面透出一块白底。
+     *
+     * `transparent` 只能在创建窗口时给、运行中改不了 ⇒ 开关一动就自动重启一次
+     * （`relaunchForDesktopTransparency`，正铺在桌面上时重启后会自动铺回去）；
+     * `app:info` 的 `desktopTransparentWindow` 会把「这一次启动到底透不透明」如实告诉渲染层，
+     * 免得设置打开了、窗口还是老的，页面透出一块白底。
+     *
+     * 另两条实测结论：壁纸层里挂进 WorkerW 之后逐像素透明**真的能用**（前提是文件上面那段
+     * `CalculateNativeWinOcclusion` 是关的）；边缘拖拽缩放**必须显式 `resizable: true`**，
+     * 否则透明窗口下会悄悄失效（不透明窗口缩得动、透明窗口纹丝不动）。
+     */
+    resizable: true,
+    ...(isWin && windowIsDesktopTransparent()
+      ? { backgroundColor: '#00000000', transparent: true }
+      : { backgroundColor: '#FFFFFF' }),
     ...(iconPath ? { icon: iconPath } : {}),
     // 各平台用各自最稳的标题栏方案：
     // - Windows：整条标题栏**直接取消**——`frame: false` 做出无边框窗口，`titleBarStyle` /
@@ -1040,6 +1116,8 @@ function createWindow(): void {
     //   （第十一轮第 5 条，用户 m03279）。
     //   **故意不设 `thickFrame: false`**：保持默认 true 才有「从窗口边缘拖拽缩放」与窗口阴影，
     //   设成 false 会得到一块既不能从边上拉大、又没有阴影的铁片。
+    //   （2026-11-11 补记：桌面透明要求窗口透明，透明窗口拿不到厚边框 ⇒ 阴影让位、拖拽仍在，
+    //   实测与取舍见上面 `backgroundColor` 那段。）
     // - macOS：hiddenInset 保留系统红绿灯（红绿灯由系统给，别再自绘三键）
     // - Linux：保留系统边框（发行版差异太大，自绘容易出问题）
     ...(isWin ? { frame: false } : {}),
@@ -1188,6 +1266,12 @@ function createWindow(): void {
   /** 页面加载成功就把「渲染进程重试」的计数清零（见上面 `render-process-gone` 那段自愈）。 */
   mainWindow.webContents.on('did-finish-load', () => {
     notifyWindowVisibility(mainWindow?.isVisible() === true);
+    /*
+     * 桌面封面的状态只有主进程手里有，而渲染层开机时当成「没挂」。页面在**已经铺在桌面上**的
+     * 状态下重载（或为了换窗口而自动重启）时，那份状态就得补推一次 —— 不然页面以为自己是
+     * 普通窗口，把不透明的底重新刷上去，壁纸就被盖住了。
+     */
+    notifyDesktopCover(desktopCoverEnabled());
     if (renderRelaunchAttempts > 0) {
       console.info(`[pi] 渲染进程第 ${renderRelaunchAttempts} 次重试后加载成功`);
       renderRelaunchAttempts = 0;
@@ -20286,7 +20370,9 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
            *     （preMount / gapFree / fade）。
            * 两边都留着判，是为了「换了一种既有实现的兜底」不会悄悄失效。
            */
-          const copyContractOk = arriveDuring.canVt ? !arriveDuring.leavePage : arriveDuring.leavePage;
+          const copyContractOk = arriveDuring.canVt
+            ? !arriveDuring.leavePage
+            : arriveDuring.leavePage;
           r20ArriveOk =
             arriveDuring.arrive === 'true' &&
             noBloomOk &&
@@ -22681,6 +22767,10 @@ void app.whenReady().then(async () => {
     () => mainWindow,
     (next) => {
       closeAction = next.closeAction;
+      // 桌面透明的开关变了：窗口得按新方式重建，直接重启一次（见 relaunchForDesktopTransparency）。
+      if ((next.desktopTransparent === true) !== windowIsDesktopTransparent()) {
+        relaunchForDesktopTransparency();
+      }
       // 只有键位真的变了才重注册：设置页改音量、开关也会走这个回调。
       if (
         next.globalShortcuts.toggleWindow !== globalShortcutKeys.toggleWindow ||
@@ -22709,7 +22799,20 @@ void app.whenReady().then(async () => {
     return;
   }
 
+  /*
+   * 桌面透明的窗口能力只能在创建时决定 ⇒ 开窗前先读一次设置（读不到就当关着，走老路）。
+   * 之后开关一变就走 `relaunchForDesktopTransparency()` 自动重启，`app:info` 会把真实状态报给渲染层。
+   */
+  try {
+    setWindowDesktopTransparent(
+      process.platform === 'win32' && (await services.getSettings()).desktopTransparent === true,
+    );
+  } catch {
+    setWindowDesktopTransparent(false);
+  }
+
   createWindow();
+  restoreDesktopCoverIfRequested();
 
   // 卡死看门狗：正式运行时挂上（冒烟里不挂，否则它会把冒烟自己的探活当成卡死）。
   if (

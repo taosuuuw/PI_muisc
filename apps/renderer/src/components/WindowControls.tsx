@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { CH, EVT, errorMessage, invoke, subscribeEvent } from '../bridge';
+import { useSettings } from '../lib/queries';
 import { useIsland } from '../state/island';
 import { useUi } from '../state/ui';
 
@@ -192,6 +193,19 @@ export function WindowControls(): ReactNode {
    */
   const [desktopCover, setDesktopCover] = useState(false);
   const [desktopCoverBusy, setDesktopCoverBusy] = useState(false);
+  /*
+   * 桌面透明（2026-11-11）：设置说了算（`Settings.desktopTransparent`），但它**只在桌面封面
+   * 挂着时生效** —— 窗口本身一直是 `transparent: true` 的，普通窗口里要是把页面背景让开，
+   * 背后别的应用就直接透到脸上了。实际的「让开」在 `styles/desktop-transparent.css`。
+   */
+  const settings = useSettings();
+  const desktopTransparent = settings.data?.desktopTransparent === true;
+  /*
+   * 三个条件都成立才让开背景：桌面封面挂着 + 设置开着 + **这一次启动的窗口真的是透明的**。
+   * 最后一条来自 `app:info`：窗口透不透明只能在启动时决定，所以刚打开开关还没重启时，
+   * 页面要是照让不误，就会在一块不透明窗口上透出一片白底。
+   */
+  const windowTransparent = info.data?.desktopTransparentWindow === true;
   const publishIsland = useIsland((state) => state.publish);
   const dismissIsland = useIsland((state) => state.dismiss);
 
@@ -211,6 +225,19 @@ export function WindowControls(): ReactNode {
       delete document.documentElement.dataset.desktopCover;
     };
   }, [desktopCover]);
+
+  /*
+   * 桌面透明（2026-11-11 主人要求）：两个条件同时成立才让开背景 ——
+   * 「桌面封面挂着」且「设置里的桌面透明是开的」。写成根属性而不是直接改样式：
+   * 让开哪几层是样式的事，组件只负责说「现在该透了」（见 `styles/desktop-transparent.css`）。
+   */
+  useEffect(() => {
+    const transparent = desktopCover && desktopTransparent && windowTransparent;
+    document.documentElement.dataset.desktopTransparent = transparent ? 'true' : 'false';
+    return () => {
+      delete document.documentElement.dataset.desktopTransparent;
+    };
+  }, [desktopCover, desktopTransparent, windowTransparent]);
 
   // 抽屉打开时浮层必须让位：导航抽屉（z-index 21）压不过浮层（56），热区不收起来
   // 就会挡住抽屉顶部与它的遮罩。

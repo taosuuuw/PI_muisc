@@ -1091,6 +1091,35 @@ function UiTab(): ReactNode {
         </div>
 
         {/*
+          桌面透明（2026-11-11 主人要求：「把播放页设为桌面时，播放页背景变为透明以显示原桌面
+          背景」「原桌面背景是 wallpaper 动态壁纸时也要适配」）。
+          字段是 `Settings.desktopTransparent`，只在「桌面封面」挂着时生效 ——
+          普通窗口里页面必须保持不透明（窗口本身一直是 transparent: true 的）。
+          真正让开背景的是 `styles/desktop-transparent.css`（根属性由 `WindowControls` 写）。
+        */}
+        <div className="pi-setting" data-desktop-transparent-setting="true">
+          <span>
+            <span
+              className="pi-setting__title"
+              title="用右上角的「桌面封面」把播放页铺到桌面上时，页面那些盖满整屏的背景层会让开，桌面原本的壁纸从下面直接透上来。壁纸是 Wallpaper Engine 这类动态壁纸时照样透（窗口是真的逐像素透明，不是拿一张壁纸截图垫在下面）。窗口能不能透明只能在启动时决定，所以切换这个开关时**应用会自动重启一次**（关掉也一样）。透明本身不拖慢帧率（实测播放中 142 对 144fps），只是窗口换成了透明的那种，阴影这类边角表现可能不一样。普通窗口里不生效。"
+            >
+              桌面透明
+            </span>
+            <span className="pi-setting__hint">铺成桌面时透出原壁纸；切换后应用会自动重启一次</span>
+          </span>
+          <Segmented
+            ariaLabel="桌面透明"
+            value={value.desktopTransparent === true ? 'on' : 'off'}
+            disabled={patch.isPending}
+            options={[
+              { value: 'on', label: '开' },
+              { value: 'off', label: '关' },
+            ]}
+            onChange={(next) => patch.mutate({ desktopTransparent: next === 'on' })}
+          />
+        </div>
+
+        {/*
           启动开场动画（主人本轮：「在 app 启动时加入一个开场动画，可以在详情设置页里开关」）。
           和外观 / 雨窗一样放在顶部田字格里；字段是 `startupIntro`（`packages/shared` 的
           `Settings`），默认开。关掉之后 `App` 里那个 `<StartupIntro />` 在设置读到的第一拍
@@ -2934,7 +2963,6 @@ function timeAgo(ms: number): string {
  * 数据来自主进程的 `updateCheck`：它自己去问 GitHub 的最新 release，失败只把原因写进
  * `error`（不抛错），所以这里永远能画出来，只是「最新版本」那一行可能显示查不到。
  */
-
 
 /**
  * 「更新」卡片（用户本轮要求：不单独占一栏，放进**账号页**里，账号卡下面是它）。

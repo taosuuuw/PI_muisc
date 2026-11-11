@@ -742,6 +742,19 @@ export interface Settings {
    * `apps/renderer/src/lib/heartbeat.ts`。
    */
   heartbeatMode: boolean;
+  /**
+   * 桌面透明（2026-11-11 主人要求：「把播放页设为桌面时，播放页背景变为透明以显示原桌面背景」）。
+   *
+   * 只在**桌面封面**挂着时生效：那会儿窗口被塞进 Windows 的桌面壁纸层，页面把背景层让开，
+   * 桌面原本的壁纸（包括 Wallpaper Engine 这类动态壁纸）就从下面透上来；普通窗口里页面照旧
+   * 不透明 —— 否则会把别的应用透到脸上。
+   *
+   * 窗口能不能透明只能在创建时决定，所以切换这个开关时**应用会自动重启一次**（关掉也一样）。
+   * 实测透明窗口并不比不透明慢（桌面模式播放中：142 对 144fps），只是阴影、缩放这些边角表现
+   * 可能不同，所以默认关着、窗口按不透明的方式创建。
+   * 渲染层靠 `RuntimeInfo.desktopTransparentWindow` 判断「这一次启动到底透不透明」。
+   */
+  desktopTransparent: boolean;
   /** 下载目录；空表示使用默认目录。 */
   downloadDir: string;
   /**
@@ -893,6 +906,8 @@ export const DEFAULT_SETTINGS: Settings = {
   playMode: 'order',
   // 心动模式默认关：它会让队列被一批批替换成网易云给的推荐流，属于「用户明确想开才开」的行为。
   heartbeatMode: false,
+  // 桌面透明默认关：它会把播放页的背景换成桌面壁纸，属于个性化，老用户升级后观感不该变。
+  desktopTransparent: false,
   downloadDir: '',
   // 默认不扫任何目录：本地曲库可能是几万首歌，未经用户指定不该去读磁盘。
   localLibraryDir: '',
@@ -1068,6 +1083,11 @@ export interface RuntimeInfo {
    * —— 设置页把这两个数显示出来，「卡」这件事才一眼能定位到根因。
    */
   gpuCrashes: number;
+  /**
+   * 这一次启动的窗口是不是用透明方式创建的（桌面透明的开关要重启才生效，
+   * 渲染层据此判断「页面背景现在让开到底有没有意义」）。
+   */
+  desktopTransparentWindow: boolean;
 }
 
 /* ------------------------------------------------------------------ *

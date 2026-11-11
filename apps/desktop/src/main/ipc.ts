@@ -56,6 +56,7 @@ import {
 } from '@pi/shared';
 import { NcmClient } from '@pi/ncm-client';
 import type { Services } from './services.js';
+import { windowIsDesktopTransparent } from './window-flags.js';
 
 /** 私人雷达一次取多少首。雷达内容每天变，30 首足够撑起一个区块。 */
 const RADAR_TRACK_LIMIT = 30;
@@ -196,7 +197,10 @@ async function checkForUpdate(): Promise<UpdateInfo> {
       },
     });
     if (!response.ok) {
-      updateCache = { at: Date.now(), info: { ...base, error: `GitHub 返回 HTTP ${response.status}` } };
+      updateCache = {
+        at: Date.now(),
+        info: { ...base, error: `GitHub 返回 HTTP ${response.status}` },
+      };
       return updateCache.info;
     }
     const body = (await response.json()) as {
@@ -295,6 +299,8 @@ export function registerIpc(
     safeStorage: services.getSafeStorageStatus(),
     softwareRendering: Boolean(process.env.PI_SOFTWARE_RENDERING),
     gpuCrashes: readGpuCrashes(),
+    /* 桌面透明要靠透明窗口，而它只能在创建时决定 ⇒ 如实回报「这一次启动真的透明吗」。 */
+    desktopTransparentWindow: windowIsDesktopTransparent(),
   }));
 
   register<void, AccountCapability>(CH.accountCapability, () => services.getCapability());
@@ -462,20 +468,20 @@ export function registerIpc(
    * 再 `requireNcm()`（内嵌 API 就绪），最后才是取数。`lastSongId` 是续点（当前播到哪首），
    * 拿不到就让后端从「我喜欢的音乐」里挑一首当起点（见 `NcmClient.heartbeatTracks`）。
    */
-  register<
-    { lastSongId?: number; count?: number },
-    { tracks: Song[] }
-  >(CH.libraryHeartbeat, async (payload) => {
-    const uid = await services.requireUserId();
-    await requireNcm();
-    return {
-      tracks: await services.ncm.heartbeatTracks(
-        uid,
-        payload.lastSongId ?? 0,
-        payload.count ?? HEARTBEAT_PER_ROUND,
-      ),
-    };
-  });
+  register<{ lastSongId?: number; count?: number }, { tracks: Song[] }>(
+    CH.libraryHeartbeat,
+    async (payload) => {
+      const uid = await services.requireUserId();
+      await requireNcm();
+      return {
+        tracks: await services.ncm.heartbeatTracks(
+          uid,
+          payload.lastSongId ?? 0,
+          payload.count ?? HEARTBEAT_PER_ROUND,
+        ),
+      };
+    },
+  );
 
   register<{ playlistId: number; offset?: number; limit?: number }, TrackPage>(
     CH.libraryPlaylistTracks,

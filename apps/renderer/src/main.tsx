@@ -59,6 +59,9 @@ import './styles/rhine.css';
 // 主人本轮：下滑打开的功能菜单（）——
 // 一块磨砂面板 + 可拖动的功能卡片 + 右上角增删功能的小面板。
 import './styles/feature-menu.css';
+// 桌面透明（2026-11-11）：只在「桌面封面 + 桌面透明」同时成立时把页面背景让开。
+// 排在这里（最后）是为了它在「谁把底盖住了」这件事上不被前面的规则抢先生效。
+import './styles/desktop-transparent.css';
 
 const container = document.getElementById('root');
 if (!container) {
