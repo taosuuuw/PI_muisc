@@ -162,6 +162,13 @@ interface PlayerState {
   startHeartbeat: () => Promise<boolean>;
   /** 关掉心动模式：**不动当前队列**（已经续进来的歌照旧播），只是不再补货。 */
   stopHeartbeat: () => void;
+  /**
+   * 心动模式续货：队列后面不够 `HEARTBEAT_AHEAD` 首时，向网易云再要一批**追加到队尾**。
+   *
+   * 不需要谁去调它——文件末尾那条「当前这首歌换人了」的订阅会在每次切歌后自己触发
+   * （硬切、交叉过渡、手动下一首都走同一处）。它是后台动作：不 await、失败了只丢一条提示。
+   */
+  refillHeartbeat: () => Promise<void>;
   reportTime: (positionMs: number, durationMs: number) => void;
   reportEnded: () => void;
   reportError: (message: string) => void;
@@ -248,16 +255,17 @@ const HEARTBEAT_PER_ROUND = 2;
 /**
  * 心动模式：队尾后面还够这么多条就不用再要。
  *
- * 链式续法的队列永远只有「当前 + 两条」，所以门槛就是 2 —— 播掉一条就补两条，
- * 队列长度稳定在 3 左右，一直往前长（详见 `refillHeartbeat` 的注释）。
+ * 链式续法每轮给两条，这个数决定「队列里挂几首没播的」：留 4 首就是「当前 + 四首」，
+ * 播掉两首补一次 —— 播放列表看着一直在长，也不会因为一轮接口抖动就断档
+ * （详见 `refillHeartbeat` 的注释）。
  */
-const HEARTBEAT_AHEAD = 2;
+const HEARTBEAT_AHEAD = 4;
 
 /**
- * 心动模式下队列的形状：**「当前这一首 + 最多两条未播」**（2026-11-11 主人第 3 轮）。
+ * 心动模式下队列的形状：**「当前这一首 + 最多 `HEARTBEAT_AHEAD` 条未播」**（2026-11-11 主人第 3 轮）。
  *
  * 恢复现场（`restoreLast`）与「播放全部」（`play`）都会把一整张列表塞进队列。模式开着时
- * 续歌门槛看的是「后面还够不够两条」，长队列永远够 ⇒ 续歌逻辑一次都不动手，界面上却挂着
+ * 续歌门槛看的是「后面还够不够 `HEARTBEAT_AHEAD` 条」，长队列永远够 ⇒ 续歌逻辑一次都不动手，界面上却挂着
  * 一张几十首的播放列表，与「一首换两条、循环往复」对不上。所以模式开着时队列一律收成这个
  * 形状；`index` 归零是因为第 0 位就是正在播的那首（同 `refillHeartbeat` 换队列那一段）。
  */
@@ -695,26 +703,26 @@ export const usePlayer = create<PlayerState>((set, get) => {
    * 原话：「不是要一批 30 首歌，而是把一首红心歌曲给网易云，然后拿它给的两个推荐，循环往复」。
    * 所以这里不是「一次性屯 30 首」，而是**每播一首就拿这一首再去要两条**，接在队尾：
    *   红心歌 A → 网易云给 B、C → 播到 B 时再拿 B 要 D、E → …
-   * 队列因此始终只有「当前 + 后面两条」这么短，一直往前长。
+   * 队列因此始终只有「当前 + 后面几首」这么短，一直往前长。
    *
    * 两处设计：
-   *  · **门槛看「后面还够不够两条」**（`HEARTBEAT_AHEAD`），不看「剩几首」——
+   *  · **门槛看「后面还够不够 `HEARTBEAT_AHEAD` 首」**，不看「剩几首」——
    *    链式续法的队列永远很短，用「剩几首」判永远都像快到头；
    *  · 续之前把**已经播过的**从队列里摘掉（只留当前 + 未播的）。队列不无限增长，
    *    去重才只对「眼下这几首」生效 —— 否则播了几十首之后，网易云给的都是队列里已有的，
    *    `appendToQueue` 把它们全丢掉，链条就断了。
    *
-   * 为什么挂在 `loadCurrent()` 的尾巴上、而不是 `next()` 里：`next()` 是「同步 `advance()`
+   * 为什么不塞进 `next()` 里等它装好歌：`next()` 是「同步 `advance()`
    * → 异步 `loadCurrent()`」的两段式，中间还有预取与交叉的那套令牌校验（`armNextTrack` /
    * `startCrossfade` 拿 `queue` 对象引用当令牌）。在那里插一个 `await` 取货，很容易变成
-   * 「下一首放不出来 / 连跳两首 / 交叉刚起手就被判作废」。挂在尾巴上就没有这个问题：
-   * 它是**已经开播之后**的后台动作，失败也只是「这一轮没续上」。
+   * 「下一首放不出来 / 连跳两首 / 交叉刚起手就被判作废」。所以它只在**已经开播之后**跑，
+   * 失败也只是「这一轮没续上」；触发点是文件末尾那条「当前这首歌换人了」的订阅。
    */
   async function refillHeartbeat(): Promise<void> {
     const state = get();
     if (!state.heartbeat || state.heartbeatBusy) return;
     /*
-     * 先把队列收成「当前 + 两条」：每首歌开播后都会跑一次，所以「播放全部」塞进来的长队列
+     * 先把队列收成「当前 + `HEARTBEAT_AHEAD` 首」：每首歌开播后都会跑一次，所以「播放全部」塞进来的长队列
      * 在这里就被收掉（不这么做的话，下面那个门槛永远判定「后面还够」，模式等于没开）。
      */
     const shaped = heartbeatQueue(state.queue);
@@ -732,7 +740,22 @@ export const usePlayer = create<PlayerState>((set, get) => {
       const queue = get().queue;
       const playing = currentId(queue);
       const keep = playing === undefined ? [] : [playing, ...queue.ids.slice(queue.index + 1)];
-      const fresh = tracks.filter((song) => !keep.includes(song.id)).slice(0, HEARTBEAT_PER_ROUND);
+      let fresh = tracks.filter((song) => !keep.includes(song.id)).slice(0, HEARTBEAT_PER_ROUND);
+      if (fresh.length === 0) {
+        /*
+         * 这一轮给的全在窗口里：**多要几条再挑一次**。
+         * 接口是按「当前这首」给相邻推荐，窗口里挂着四五首时很容易撞车；撞车就放弃的话，
+         * 表现正是「放着放着不续了」。这一下仍然只收 `HEARTBEAT_PER_ROUND` 条。
+         */
+        const wider = await invoke(CH.libraryHeartbeat, {
+          ...(seed === null ? {} : { lastSongId: seed.id }),
+          count: HEARTBEAT_PER_ROUND * 4,
+        });
+        if (!get().heartbeat) return; // 这一下也是网络往返，期间同样可能被关掉
+        fresh = wider.tracks
+          .filter((song) => !keep.includes(song.id))
+          .slice(0, HEARTBEAT_PER_ROUND);
+      }
       if (fresh.length === 0) {
         set({
           notice:
@@ -1003,6 +1026,16 @@ export const usePlayer = create<PlayerState>((set, get) => {
       // 完全一样）：元素暂停、状态回到 `paused`，指针仍然停在最后一首上；手动那一下额外给一
       // 句提示，免得用户以为按键坏了。之后按播放键会发生什么见 `toggle()`。
       if (queue === state.queue && state.queue.mode === 'sequence') {
+        /*
+         * 心动模式例外：这段队列是链式续进来的，走到末尾只说明「这一小段放完了」，
+         * 不是用户听完了 —— 停在这里就是「听了三四首就没声了」。所以回头从段首接着放，
+         * 续货交给「当前这首歌换人了」那条订阅（见文件末尾）。
+         */
+        if (get().heartbeat) {
+          set({ queue: jumpTo(state.queue, 0) });
+          await loadCurrent();
+          return;
+        }
         getAudio().pause();
         set(
           origin === 'manual' ? { status: 'paused', notice: '已到列表末尾' } : { status: 'paused' },
@@ -1126,6 +1159,8 @@ export const usePlayer = create<PlayerState>((set, get) => {
       set({ heartbeat: false });
     },
 
+    refillHeartbeat,
+
     reportTime(positionMs, durationMs) {
       // 元素还没指到「这首歌」时（切歌解析中、启动恢复）报上来的时间都可能是上一首的：丢掉。
       if (!clockArmed) return;
@@ -1150,6 +1185,26 @@ export const usePlayer = create<PlayerState>((set, get) => {
       if (!playing && status === 'playing') set({ status: 'paused' });
     },
   };
+});
+
+/*
+ * 心动模式补货的触发点（2026-11-12）：**只要「正在播的这首换人了」就补一次**。
+ *
+ * 补货原来只挂在 `loadCurrent()` 的尾巴上，而默认档位（交叉 / 智能过渡）切歌走的是
+ * `startCrossfade()`——它只 `set({ queue, currentSong })`，**根本不经过 `loadCurrent`**。
+ * 于是开了心动模式也只拿到开场那一批：网易云给的两首放完，就在这三首里原地绕圈，
+ * 播放列表再也不长一首。订在「当前这首歌变了」这一个事实上，硬切、交叉、手动下一首、
+ * 跳播全都覆盖，不用再往每一条切歌路径上各贴一次调用。
+ *
+ * 两个条件都是刻意的：
+ *  · `status === 'playing'`：启动恢复（`restoreLast`）也会换 `currentSong`，但它停在
+ *    `paused`，不该在启动瞬间就去联网要歌；
+ *  · 补货是后台动作（不 await、失败只留提示），绝不许挡住出声。
+ */
+usePlayer.subscribe((state, previous) => {
+  if (state.currentSong?.id === previous.currentSong?.id) return;
+  if (state.status !== 'playing') return;
+  void state.refillHeartbeat();
 });
 
 /**

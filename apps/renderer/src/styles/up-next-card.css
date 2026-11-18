@@ -340,16 +340,26 @@
   animation: pi-like-heartbeat-glow 2.6s ease-in-out infinite;
 }
 
-/* 光晕那层要**填实**：描边太细，模糊之后几乎发不出亮度。填实之后它被上面的实心图标
-   盖住，露出来的只有贴着色心轮廓的那一圈光和四周的光晕 —— 「贴着爱心」就是靠这个。 */
+/* 光晕那层：**已收藏**时填实（被上面那颗实心心盖住，露出来的就是贴着轮廓的一圈光）；
+   没收藏时只留描边（见下面那条）：填实的话光会从空心图标中间透出来，看起来又变实心了。 */
 .pi-home__like-aura svg {
   fill: currentColor;
 }
 
-/* 2026-11-11 第 2 轮主人：「心动模式下点亮的爱心是实心的」—— 空心描边读不出「亮着」，
-   模式开着时一律填实（颜色照旧：没收藏是暖色，收藏了是主色）。 */
-.pi-home__card .pi-home__like[data-heartbeat='true'] .pi-home__like-glyph svg {
-  fill: currentColor;
+/* 2026-11-12 主人：「不是加入在我喜欢的歌曲，在心动模式下不能显示实心的爱心」——
+ * 实心的**唯一**判据是「已收藏」（`data-card-like='true'`，见上面那条）；
+ * 心动模式只负责加那圈红橙光，不改变「有没有收藏」这件事 —— 否则一首没收藏的歌
+ * 也亮着实心，读起来就是「已经在我喜欢里」了。
+ * 没收藏时连光晕也改成空心描边：光晕是填实的，光会从图标的空心处透出来，
+ * 那样看起来还是实心（2026-11-11 第 2 轮就是这么写的，正是这次要纠正的地方）。 */
+.pi-home__card
+  .pi-home__like[data-heartbeat='true']:not([data-card-like='true'])
+  .pi-home__like-aura
+  svg {
+  fill: none;
+  /* 描边发光比实心暗一截，这里补一层更远的暖光，贴轮廓的那圈光还是亮的。 */
+  filter: drop-shadow(0 0 2px rgba(255, 59, 48, 0.95)) drop-shadow(0 0 6px rgba(255, 138, 40, 0.85))
+    drop-shadow(0 0 12px rgba(255, 96, 42, 0.45));
 }
 
 @keyframes pi-like-heartbeat-glow {
