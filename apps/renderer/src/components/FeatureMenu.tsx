@@ -22,7 +22,9 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Icon } from './Icons';
+import { CH, invoke } from '../bridge';
 import {
   FEATURE_CATALOG,
   FEATURE_MENU_MAX,
@@ -31,6 +33,7 @@ import {
   type FeatureDefinition,
   type FeatureId,
 } from '../lib/feature-menu';
+import { useHeartbeatSwitch } from '../lib/heartbeat';
 import { usePatchSettings, useSettings } from '../lib/queries';
 import { useFeatureMenu } from '../state/feature-menu';
 import { useUi } from '../state/ui';
@@ -67,6 +70,10 @@ function featureValue(
     introOn: boolean;
     lowPerfOn: boolean;
     poster: boolean;
+    heartbeatOn: boolean;
+    heartbeatBusy: boolean;
+    desktopTransparentOn: boolean;
+    windowTransparent: boolean;
   },
 ): string {
   switch (id) {
@@ -82,6 +89,12 @@ function featureValue(
       return context.lowPerfOn ? '已降低' : '全效';
     case 'background':
       return context.poster ? '漫游' : '莫奈';
+    case 'heartbeat':
+      return context.heartbeatBusy ? '连接中' : context.heartbeatOn ? '开' : '关';
+    case 'transparent':
+      /* 开关是设置；窗口透不透明要等下次启动，卡片上直说，别假装已经生效。 */
+      if (!context.desktopTransparentOn) return '关';
+      return context.windowTransparent ? '开' : '重启后生效';
     default:
       return '';
   }
@@ -98,6 +111,15 @@ export function FeatureMenu(): ReactNode {
   const moveCatalogItem = useFeatureMenu((state) => state.moveCatalogItem);
 
   const settings = useSettings();
+  /*
+   * 桌面透明的窗口能力只能在启动时决定 ⇒ 这里读一次 `app:info`，卡片上才能如实显示
+   * 「重启后生效」，而不是假装已经开了。
+   */
+  const appInfo = useQuery({
+    queryKey: ['appInfo'],
+    queryFn: () => invoke(CH.appInfo),
+    staleTime: Number.POSITIVE_INFINITY,
+  });
   const patch = usePatchSettings();
   const openSearch = useUi((state) => state.openSearch);
 
@@ -226,7 +248,24 @@ export function FeatureMenu(): ReactNode {
   const closeToBackground = settings.data?.closeAction === 'background';
   const introOn = settings.data?.startupIntro !== false;
   const lowPerfOn = settings.data?.lowPerformanceMode === true;
-  const context = { rainOn, closeToBackground, introOn, lowPerfOn, poster };
+  /*
+   * 心动模式（2026-11-11）：开关状态与「翻转」都收在 `useHeartbeatSwitch()` 里 ——
+   * 设置页那张开关用的是**同一段逻辑**，两处不会各说各话（它读的是同一份 `['settings']` 缓存）。
+   */
+  const heartbeat = useHeartbeatSwitch();
+  const desktopTransparentOn = settings.data?.desktopTransparent === true;
+  const windowTransparent = appInfo.data?.desktopTransparentWindow === true;
+  const context = {
+    rainOn,
+    closeToBackground,
+    introOn,
+    lowPerfOn,
+    poster,
+    heartbeatOn: heartbeat.on,
+    heartbeatBusy: heartbeat.busy || heartbeat.pending,
+    desktopTransparentOn,
+    windowTransparent,
+  };
   /*
    * 目录里只列**还没进菜单**的功能（主人本轮：已经加进左边的就不用在右边再显示了）。
    * 顺序按目录定义来，所以从菜单拖回来的那项会回到它的原位。
@@ -432,6 +471,14 @@ export function FeatureMenu(): ReactNode {
         return;
       case 'background':
         patch.mutate({ coverPosterBackground: !poster });
+        return;
+      case 'heartbeat':
+        /* 开启要先向网易云要歌（要到了才写设置），关掉只是停续货 —— 逻辑在 `lib/heartbeat.ts`。 */
+        heartbeat.toggle();
+        return;
+      case 'transparent':
+        /* 纯设置项：真正让页面透明的是根属性（见 `WindowControls`），这里只翻字段。 */
+        patch.mutate({ desktopTransparent: !desktopTransparentOn });
         return;
       default:
         return;

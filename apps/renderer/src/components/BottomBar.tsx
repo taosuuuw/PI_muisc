@@ -1,35 +1,44 @@
 import { useCallback, useRef, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
-import { flushSync } from 'react-dom';
 import { HomeBar } from '../pages/HomePage';
+import { canViewTransition } from '../lib/view-transition';
 import { usePlayer } from '../state/player';
 import { useUi } from '../state/ui';
 
 /**
- * `document.startViewTransition` 的最小形状（Chromium 111+；本机 Electron 有，取不到就走老路）。
- * 用**结构类型 + unknown 断言**而不是 `interface extends Document`：lib.dom 自己也声明了
- * 这个成员，`extends` 会撞签名（`flushSync` 那条口径允许回调返回 void）。
- */
-type ViewTransitionDocument = { startViewTransition?: (callback: () => void) => unknown };
-
-/**
- * 真正换到播放页。**能用 View Transition 就用**（用户第二十五轮第 2 条）。
+ * 真正换到播放页（用户第二十五轮第 2 条）。
  *
- * 为什么非它不可：逐帧证明过副本已经**在换页前 48ms** 挂好、全程 `opacity: 1`，
+ * 为什么非 View Transition 不可：逐帧证明过副本已经**在换页前 48ms** 挂好、全程 `opacity: 1`，
  * 可换页那一瞬仍然有两帧整屏只剩底色（均值 89 → 35 35 → 83）—— 变的是 Chromium 自己
  * 在拆掉旧页、建立新页合成层之间的那点空档，靠「多盖一层 DOM」是盖不住的。
  * View Transition 把旧画面先**截成一张纹理**，新页面画好之后再让那张纹理单向淡出，
  * 于是换页这一帧不再是「什么都没有」，而是两次绘制结果之间的混合。
  *
- * `flushSync` 是官方口径：React 的状态更新必须在这一帧内同步落地，快照才对得上。
+ * ⚠️ 它有一条反过来的规矩（2026-11-11，见 `lib/view-transition.ts`）：过渡期间**真实 DOM
+ * 里不许有东西继续变**，否则那些「正在淡出」的层会被烘进快照，等快照撤掉时一帧之内全没 ——
+ * 就是主人这一轮说的「闪一下背景」。所以下面两条路分开走：
+ *   - **整页那一路**（平凡档的歌单页 / 我的喜欢）：换页本身没有可淡出的旧层，
+ *     由浏览器这一张快照负责淡出 ⇒ 开 View Transition，并且**不再挂旧页副本**
+ *     （副本会被烘进「新画面」，转场结束时整页旧内容一帧消失）。
+ *   - **浮层那一路**：页面根本没换（`nav` 一直是 `home`），浮层自己 300ms 交叉淡出就是
+ *     这次过渡本身 ⇒ **不开** View Transition。开了等于给「还满着玻璃的浮层」拍张照片，
+ *     淡出 300ms 之后那张照片还留着（420ms），最后连玻璃一起在一帧里撤掉。
  */
 function switchHome(navigate: (id: 'home') => void): void {
-  const doc = document as unknown as ViewTransitionDocument;
-  if (typeof doc.startViewTransition !== 'function') {
+  /* 有 View Transition：发车写在 store 的 `navigate` 里（所有「回播放页」的入口统一走那一条）。 */
+  if (canViewTransition()) {
     navigate('home');
     return;
   }
-  doc.startViewTransition(() => {
-    flushSync(() => navigate('home'));
+  /*
+   * 没有 View Transition 的旧环境：退回「旧页副本 + 三帧预挂」那条老路。
+   * 副本由 `App.tsx` 按**同一个判断**挂上（`canViewTransition()`），所以这两处必须一致。
+   * 三帧的来历见用户第二十五轮第 2 条：副本是重新挂载的，图片要两帧才上屏，
+   * 所以真正的换页要等它画好。
+   */
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => navigate('home'));
+    });
   });
 }
 
@@ -112,22 +121,23 @@ export function BottomBar(): ReactNode {
       closePlaylist();
       closeSongs();
       /*
-       * **换页推迟两帧**（用户第二十五轮第 2 条「还是有闪」的最终修法）。
+       * **两条路分开走**（2026-11-11，理由见 `switchHome` 上面那一大段）。
        *
-       * 逐合成帧亮度实测：换页后那两帧整屏只剩底色（均值 95 → 35 → 35 → 86），
-       * 因为 `.pi-page-leaving` 里那份「旧页副本」是**重新挂载**的，图片要两帧才上屏。
-       * 这里把真正的换页推到两帧之后：这两帧里副本已经挂在真页面**之上**并画好，
-       * 真页面还在下面顶着 ⇒ 换页那一刻屏幕上什么都没变，随后才开始淡出。
-       * 浮层那一档（`overlayOpen`）本来就自己交叉淡出，不走这条路。
+       * 浮层那一路：页面根本没换（`nav` 一直是 `home`），浮层自己那 300ms 交叉淡出就是
+       * 这次过渡本身 ⇒ 只 `navigate('home')` 收个尾，**不开 View Transition**。
+       * 原来这里也发了一张快照：它的「新画面」里浮层还满着玻璃，浮层 300ms 淡完了
+       * 那张快照还要再挂到 420ms，最后一帧连玻璃一起撤掉 —— 主人看到的「闪一下背景」就是它。
+       *
+       * 整页那一路：由浏览器那张「旧页面纹理」单向淡出负责（用户第二十五轮第 2 条：
+       * 光靠 DOM 副本盖不住 Chromium 拆建合成层的那两帧空档）。**不再推迟三帧** ——
+       * 那三帧是给「旧页副本」预挂并画好用的，而副本在有 View Transition 时根本不挂
+       * （`App.tsx` 用同一个判断），推迟只会让点下去到下笔之间多出 ~50ms 的空白，
+       * 还让 `data-arrive` 的窗口和真动画对不齐。
        */
       if (overlayOpen) {
-        switchHome(navigate);
+        navigate('home');
       } else {
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            requestAnimationFrame(() => switchHome(navigate));
-          });
-        });
+        switchHome(navigate);
       }
     },
     [arriveHome, closePlaylist, closeSongs, navigate, overlayOpen],

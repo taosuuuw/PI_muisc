@@ -69,6 +69,13 @@ export interface LyricPalette {
    */
   readonly secondaryColor?: string;
   readonly backgroundColor: string;
+  /**
+   * 大面积背景专用色（`ThemeColors.ambientColor`，封面主色的中间调）。
+   *
+   * **可选**：不填时主题侧退回 `accentColor`，所以老调用点（测试、浮层）一个都不用改。
+   * 播放页会把它注入成 `--pi-th-ambient`，莫奈与沉浸层读那一支。
+   */
+  readonly ambientColor?: string;
   /** 情绪词 → 颜色（folia 的 `wordColors`）；没有就退到 accentColor / primary。 */
   readonly wordColors?: Readonly<Record<string, string>>;
   readonly animationIntensity: AnimationIntensity;
@@ -644,6 +651,14 @@ export interface ResolvedThemeColors {
   readonly accent: string;
   readonly surface: string;
   /**
+   * **大面积背景专用色**（2026-11-10：强调色与底色拆成两支）。
+   *
+   * 读 `--pi-th-ambient`（`HomePage` 按当前歌曲注入），拿不到才退回 `accent`——
+   * 这样旧调用点（没有这支变量的测试/浮层）行为不变。
+   * 莫奈洗色与暖光、沉浸层暖光都读它；`accent` 留给歌词高光、进度条这类小面积点缀。
+   */
+  readonly ambient: string;
+  /**
    * **用户第 11 轮第 1 / 2 条**（原话：「心象浅色模式下，唱过的歌词应该是黑色」＋
    * 「浮名浅色模式下，唱过的歌词的黑色……应该和浅色模式下的流光的黑色一样」）：
    * 常态（未唱 / 唱过）歌词色 = **classic / partita / tilt / pendolo 在 CSS 里吃的那一支**
@@ -712,6 +727,14 @@ function resolveThemeColors(scope: HTMLElement | null, palette: LyricPalette): R
     accent: resolveCssColor(scope, cssVarChain('--pi-th-accent', palette.accentColor)),
     surface: resolveCssColor(scope, cssVarChain('--pi-th-surface', palette.backgroundColor)),
     /*
+     * 大面积背景色：优先读播放页注入的 `--pi-th-ambient`，没注入（旧调用点 / 浮层）才退回 accent。
+     * 这样「强调色可以是对比色、大面积必须是封面色系」这条规则在**所有**吃主题色的地方成立。
+     */
+    ambient: resolveCssColor(
+      scope,
+      cssVarChain('--pi-th-ambient', palette.ambientColor ?? palette.accentColor),
+    ),
+    /*
      * **用户第 11 轮第 1 / 2 条**：常态墨色直接读舞台那一支 `--pi-lyric-ink`（亮档 = `var(--pi-text)`），
      * 与 classic / partita / tilt / pendolo 用的是同一个事实来源 —— 不再各自造一支。
      * 解析不到（没有 DOM / 还没挂载）时留空串，由消费方退回自己的兜底。
@@ -722,7 +745,11 @@ function resolveThemeColors(scope: HTMLElement | null, palette: LyricPalette): R
 
 function sameThemeColors(a: ResolvedThemeColors, b: ResolvedThemeColors): boolean {
   return (
-    a.primary === b.primary && a.accent === b.accent && a.surface === b.surface && a.ink === b.ink
+    a.primary === b.primary &&
+    a.accent === b.accent &&
+    a.surface === b.surface &&
+    a.ambient === b.ambient &&
+    a.ink === b.ink
   );
 }
 
@@ -767,7 +794,13 @@ export function useLiveThemeColors<T extends HTMLElement>(
       observer.disconnect();
       window.clearInterval(timer);
     };
-  }, [ref, palette.primaryColor, palette.accentColor, palette.backgroundColor]);
+  }, [
+    ref,
+    palette.primaryColor,
+    palette.accentColor,
+    palette.backgroundColor,
+    palette.ambientColor,
+  ]);
   return colors;
 }
 

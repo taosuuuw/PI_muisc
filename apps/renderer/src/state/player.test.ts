@@ -12,7 +12,7 @@
  * - `lib/lyric-prefetch`：闸门与 `isLyricPending` 都由用例摆布。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Song } from '@pi/shared';
+import { DEFAULT_SETTINGS, type Song } from '@pi/shared';
 
 /** 假音频元素：`calls` 就是「谁来过了、按什么顺序」。 */
 const audio = {
@@ -39,6 +39,8 @@ const h = vi.hoisted(() => ({
   releaseLyric: null as null | (() => void),
   /** 音源解析的放行把手。 */
   releaseResolve: null as null | (() => void),
+  /** 心动模式那一轮返回什么（`library:heartbeat` 的假响应）。 */
+  heartbeatTracks: [] as unknown[],
 }));
 
 vi.mock('../lib/audio-engine', () => ({
@@ -53,13 +55,25 @@ vi.mock('../lib/audio-engine', () => ({
 }));
 
 vi.mock('../bridge', () => ({
-  CH: { playerResolve: 'player:resolve', settingsPatch: 'settings:patch' },
+  CH: {
+    playerResolve: 'player:resolve',
+    settingsPatch: 'settings:patch',
+    libraryHeartbeat: 'library:heartbeat',
+  },
   errorMessage: (error: unknown) => String(error),
   invoke: (channel: string): Promise<unknown> => {
+    /* 心动模式那一轮：返回用例摆好的两条（默认空）。 */
+    if (channel === 'library:heartbeat') {
+      return Promise.resolve({ tracks: h.heartbeatTracks });
+    }
     if (channel !== 'player:resolve') return Promise.resolve({});
     return new Promise((resolve) => {
       h.releaseResolve = () =>
-        resolve({ src: 'http://127.0.0.1:1/audio/x?t=y', audio: { container: 'mp3' }, attempts: [] });
+        resolve({
+          src: 'http://127.0.0.1:1/audio/x?t=y',
+          audio: { container: 'mp3' },
+          attempts: [],
+        });
     });
   },
 }));
@@ -96,7 +110,17 @@ beforeEach(() => {
   h.lyricPending = false;
   h.releaseLyric = null;
   h.releaseResolve = null;
-  usePlayer.setState({ currentSong: null, src: null, status: 'idle', loadingGate: false });
+  h.heartbeatTracks = [];
+  usePlayer.setState({
+    currentSong: null,
+    src: null,
+    status: 'idle',
+    loadingGate: false,
+    heartbeat: false,
+    heartbeatBusy: false,
+    notice: null,
+    mode: 'order',
+  });
 });
 
 describe('换歌与出声的时序（用户本轮第 1、2 条）', () => {
@@ -168,5 +192,123 @@ describe('换歌与出声的时序（用户本轮第 1、2 条）', () => {
     // 没有闸门 ⇒ 没有 `loadingGate` 这一段，直接出声。
     expect(usePlayer.getState().loadingGate).toBe(false);
     expect(audio.calls).toEqual(['play']);
+  });
+});
+
+/**
+ * 心动模式（2026-11-11 主人两次要求）。
+ *
+ * 第二次的原话：「不是要一批 30 首歌，而是把一首红心歌曲给网易云，然后拿它给的两个推荐，
+ * 循环往复」。所以这里钉三件事：
+ * ① 开启时**当前这首留在队首**（开模式不该把手上这首切走），后面才接网易云给的两条；
+ * ② 一轮没给歌 ⇒ 不开、队列不动（开关不会「开了却没歌」）；
+ * ③ 每播一首就续一轮，而且续之前把已播的摘掉 ⇒ 队列不无限长、去重才只对眼下这几首生效。
+ */
+describe('心动模式（链式续歌）', () => {
+  it('① 开启：当前这首留在队首，后面只接两条（接口多给也按两条收）', async () => {
+    // 接口不保证听 `count`：多回几首也只收两条，否则一开模式就挂出一张长歌单。
+    h.heartbeatTracks = [songOf(202), songOf(203), songOf(204), songOf(205)];
+    const playing = usePlayer.getState().play([songOf(201)], 0);
+    releaseAll();
+    await playing;
+    await expect(usePlayer.getState().startHeartbeat()).resolves.toBe(true);
+    const queue = usePlayer.getState().queue;
+    expect([...queue.ids]).toEqual([201, 202, 203]);
+    expect(queue.index).toBe(0);
+    expect(usePlayer.getState().heartbeatBusy).toBe(false);
+  });
+
+  it('② 一轮没给歌：不开、队列一个字节不动、留一条人话提示', async () => {
+    h.heartbeatTracks = [];
+    const playing = usePlayer.getState().play([songOf(301)], 0);
+    releaseAll();
+    await playing;
+    const before = usePlayer.getState().queue;
+    await expect(usePlayer.getState().startHeartbeat()).resolves.toBe(false);
+    expect(usePlayer.getState().queue).toBe(before);
+    expect(usePlayer.getState().notice ?? '').toContain('没开起来');
+  });
+
+  it('③ 每播一首续一轮：留下「当前 + 未播」，已播的摘掉再追加两条', async () => {
+    h.heartbeatTracks = [songOf(402), songOf(403)];
+    usePlayer.setState({ heartbeat: true });
+    const playing = usePlayer.getState().play([songOf(401), songOf(411)], 0);
+    releaseAll();
+    await playing;
+    /* 续歌是后台动作（不挡出声），所以用 `waitFor` 等它落地。 */
+    await vi.waitFor(() => {
+      expect([...usePlayer.getState().queue.ids]).toEqual([401, 411, 402, 403]);
+    });
+  });
+
+  it('④ 「播放全部」进来一长串：开播后队列就收成「当前 + 四首」', async () => {
+    usePlayer.setState({ heartbeat: true });
+    const playing = usePlayer.getState().play([501, 502, 503, 504, 505, 506].map(songOf), 0);
+    releaseAll();
+    await playing;
+    /* 续歌是后台动作，队列收口也在那儿做，所以等它落地。 */
+    await vi.waitFor(() => {
+      expect([...usePlayer.getState().queue.ids]).toEqual([501, 502, 503, 504, 505]);
+    });
+    // 正在播的那首一个字节都不许动。
+    expect(usePlayer.getState().currentSong?.id).toBe(501);
+  });
+
+  it('⑤ 启动恢复：设置里已经开着 ⇒ 恢复出来的长队列同样收成「当前 + 四首」', () => {
+    usePlayer.getState().restoreLast(
+      songOf(601),
+      [601, 602, 603, 604, 605, 606, 607, 608].map((id) => songOf(id)),
+    );
+    // 恢复是同步的、设置稍后才到（`AudioEngine` 的 query），所以收口只能发生在 hydrate 里。
+    usePlayer.getState().hydrate({ ...DEFAULT_SETTINGS, heartbeatMode: true });
+    expect([...usePlayer.getState().queue.ids]).toEqual([601, 602, 603, 604, 605]);
+    expect(usePlayer.getState().queue.index).toBe(0);
+    expect(usePlayer.getState().heartbeat).toBe(true);
+  });
+
+  it('⑥ 交叉过渡切歌（只换 queue / currentSong，不走 loadCurrent）也会续货', async () => {
+    /*
+     * 默认档位下真正切歌的是 `startCrossfade()`：它只 `set({ queue, currentSong })`，
+     * 压根不经过 `loadCurrent()`。补货原来只挂在 `loadCurrent` 尾巴上，
+     * 所以这里钉住「只看当前这首歌换没换」这个触发点。
+     */
+    usePlayer.setState({ heartbeat: true });
+    h.heartbeatTracks = [songOf(702), songOf(703)];
+    const playing = usePlayer.getState().play([songOf(701), songOf(711)], 0);
+    releaseAll();
+    await playing;
+    await vi.waitFor(() => {
+      expect([...usePlayer.getState().queue.ids]).toEqual([701, 711, 702, 703]);
+    });
+
+    /* 模拟交叉切到第二首：一次性换掉 queue 与 currentSong，正是 `startCrossfade` 的做法。 */
+    h.heartbeatTracks = [songOf(704), songOf(705)];
+    usePlayer.setState({
+      queue: { ...usePlayer.getState().queue, index: 1 },
+      currentSong: songOf(711),
+    });
+    await vi.waitFor(() => {
+      expect([...usePlayer.getState().queue.ids]).toEqual([711, 702, 703, 704, 705]);
+    });
+  });
+
+  it('⑦ 顺序播放 + 心动模式：走到这段队列末尾不停住，回头接着放', async () => {
+    usePlayer.setState({ heartbeat: true, mode: 'sequence' });
+    /* 这轮续货故意给空：把「这段队列已经放完」这个边界钉死。 */
+    h.heartbeatTracks = [];
+    const playing = usePlayer.getState().play([songOf(801), songOf(811)], 0);
+    releaseAll();
+    await playing;
+
+    const second = usePlayer.getState().next('auto');
+    releaseAll();
+    await second;
+
+    /* 到这里这一段已经放完：顺序播放本该 `pause()` 停在末尾，心动模式必须继续出声。 */
+    const wrapped = usePlayer.getState().next('auto');
+    releaseAll();
+    await wrapped;
+    expect(usePlayer.getState().status).toBe('playing');
+    expect(usePlayer.getState().currentSong).not.toBeNull();
   });
 });

@@ -176,6 +176,11 @@ export function PlaylistCoverflowOverlay({
    * 收场动画的状态机（用户 m00736 第 7 条 b）。`leaving` 只驱动 CSS 与「按键通吃」；
    * 真正的跳转在 `EXIT_MS` 之后由 `leave()` 收的 `after` 执行 —— 那一刻 nav 才变，
    * React 才卸载这一层，动画已经放完了。
+   *
+   * 所以两处收尾都写 `navigate('home', { transition: false })`（2026-11-11）：**这一层的淡出
+   * 就是这次过渡本身**，已经跑完了；再让 store 发一次 View Transition 只会把「已经和播放页
+   * 一模一样」的画面冻成两张快照停 0.48s（背景那点慢动效会顿一下），没有任何收益。
+   * 见 `state/ui.ts` 的 `navigate` 说明。
    */
   const [leaving, setLeaving] = useState(false);
   /** 卸载时翻假：Esc 那条路上要靠它判断「React 到底把卸载提交出去没有」（见下面的 Esc 处理）。 */
@@ -252,7 +257,7 @@ export function PlaylistCoverflowOverlay({
        */
       if (!alive.current) return;
       if (useUi.getState().nav !== nav) useUi.getState().navigate(nav);
-      leave(() => navigate('home'));
+      leave(() => navigate('home', { transition: false }));
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -275,7 +280,7 @@ export function PlaylistCoverflowOverlay({
         // 只有点到这层模糊底本身（卡片流盒子之外）才退回播放页；卡片冒泡上来的不算。
         // 与 `SearchOverlay` 的空白退出同口径（`event.target === event.currentTarget`）。
         if (event.target !== event.currentTarget) return;
-        leave(() => navigate('home'));
+        leave(() => navigate('home', { transition: false }));
       }}
     >
       {/* 第十七轮第 ⑤ 条：左上角只有非交互标签，没有退出键 —— `pointer-events: none` 在 CSS 里

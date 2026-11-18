@@ -604,13 +604,25 @@ html[data-desktop-cover='true'] * {
  * 正是用户要的「只需要淡出就可以」。
  *
  * 新画面**不做任何淡入**（`animation: none`）：避免两边同时半透明又出现暗谷（第二十四轮踩过）。
- * 起点延迟 `0.06s` 给播放页一点点落位时间，然后 0.42s 线性淡出。
+ *
+ * ⚠️ **旧画面必须显式压在「新画面」上面**（`z-index: 1`，2026-11-11 主人报「退出到播放页
+ * 没有逐渐消失的效果」）。浏览器的伪元素树里 `::view-transition-new` 是**后画**的一层，
+ * 而它按上面那条是「不动、不透明」的 ⇒ 不抬 `z-index` 的话，旧画面那 0.42s 的淡出整个被
+ * 新画面盖住，屏幕上是一次**硬切**：动画确实在跑（`getAnimations()` 里看得到
+ * `pi-vt-old-out`），只是看不见。第二十五～二十八轮那些「旧画面在淡出」的结论都是在这个
+ * 前提下量到的 —— 那时生效的是 `rhine.css` 那套「两边都动」的缩放规则，所以量得出混合帧。
+ *
+ * 曲线与时长也顺手改成「一上来就走、尾巴收得长」：原来是 `ease-in-out` + `0.06s` 延迟，
+ * 头 60ms 满不透明地停着、起步又慢，读起来是「先暂留一下再淡」，正是主人前几轮说过的那句
+ * 「先暂留」；现在 0.46s 的强 ease-out，点下去就开始化开。
  */
 ::view-transition-old(root) {
-  animation: pi-vt-old-out 0.42s ease-in-out 0.06s both;
+  z-index: 1;
+  animation: pi-vt-old-out 0.46s cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 
 ::view-transition-new(root) {
+  z-index: 0;
   animation: none;
 }
 
@@ -2975,16 +2987,18 @@ html[data-desktop-cover='true'] * {
   cursor: pointer;
   /* m06982 第 6 条：封面衍生色的两团环境光——folia 的双 radial 思路（两团分别
      在左上/右下，色相来自当前歌曲），比一整片纯色更像「有光的环境」。
-     现在这两团铺满整页，正好成了「歌词浮在这首歌的颜色里」。 */
+     现在这两团铺满整页，正好成了「歌词浮在这首歌的颜色里」。
+     2026-11-10：改成读 `--pi-th-ambient`（大面积背景专用色）——强调色允许是对比色，
+     只做小面积点缀，不能铺在这两团上。没有注入时退回应用主题色，旧行为不变。 */
   background-image:
     radial-gradient(
       58% 52% at 14% 12%,
-      color-mix(in srgb, var(--pi-np-accent) 16%, transparent),
+      color-mix(in srgb, var(--pi-th-ambient, var(--pi-np-accent)) 16%, transparent),
       transparent 70%
     ),
     radial-gradient(
       54% 48% at 86% 82%,
-      color-mix(in srgb, var(--pi-np-accent) 13%, transparent),
+      color-mix(in srgb, var(--pi-th-ambient, var(--pi-np-accent)) 13%, transparent),
       transparent 72%
     );
 }
@@ -3289,8 +3303,14 @@ html[data-desktop-cover='true'] * {
     height 0.3s cubic-bezier(0.33, 1, 0.68, 1),
     width 0.3s cubic-bezier(0.33, 1, 0.68, 1);
 }
-.pi-home__bar:hover,
-.pi-home__bar:focus-within {
+/* 2026-11-11（主人：「从歌单页退出到歌曲播放页时，底部进度条的过渡动画不是很连贯」）：
+   展开档多了**第三个来源** `[data-bar-held='true']` —— 回播放页的交接窗口里由 `HomeBar`
+   的 `useBarHold` 挂上（说明见 `pages/HomePage.tsx`）。
+   为什么非得把它并进同一组规则、而不是另写一段「钉住态」：展开档是十几条互相咬合的覆盖
+   （药丸宽高、两颗键的负 margin 与缩放、上下两颗箭头、轨道粗细），另写一段就是两套要同步的
+   数字，改一处必漏另一处。`:is()` 里三个参数的特异度都是 0-1-0，所以整条选择器的特异度
+   与原来的 `.pi-home__bar:hover` 完全一致，层叠行为一个字不变。 */
+.pi-home__bar:is(:hover, :focus-within, [data-bar-held='true']) {
   /* 第十八轮第 1 条（用户 m01482）：「调整边框可以像图 1 一样包裹暂停键」——暂停键悬停时
      40 → 48px（用户 m00736 第 3 条「缩小一点停止键」之后的值，原来是 56px，见下面那句
      `scale(1.2)`），药丸 44 → 64：常驻行贴底、那颗键靠 `translateY(-10px)` 回到药丸正中，
@@ -3418,22 +3438,18 @@ html[data-desktop-cover='true'] * {
   /* 用户 m01402 第 6 条：和暂停键一样原地缩小/长出，不再往右挪 8px。 */
   transform: scale(0);
 }
-.pi-home__bar:hover .pi-home__play,
-.pi-home__bar:focus-within .pi-home__play,
-.pi-home__bar:hover .pi-home__volbtn,
-.pi-home__bar:focus-within .pi-home__volbtn {
+.pi-home__bar:is(:hover, :focus-within, [data-bar-held='true']) .pi-home__play,
+.pi-home__bar:is(:hover, :focus-within, [data-bar-held='true']) .pi-home__volbtn {
   opacity: 1;
   pointer-events: auto;
   transform: translateX(0) scale(1);
 }
 /* 用户 m00736 第 3 条：悬停/聚焦时把常态收掉的那 74px 占位还回来（40 + 34）。和药丸变宽
    同一条 0.3s 曲线 ⇒ 药丸左右张开的同时，两颗键各自把时间/轨道往里推，内容不会被挤跳。 */
-.pi-home__bar:hover .pi-home__play,
-.pi-home__bar:focus-within .pi-home__play {
+.pi-home__bar:is(:hover, :focus-within, [data-bar-held='true']) .pi-home__play {
   margin-left: 0;
 }
-.pi-home__bar:hover .pi-home__volbtn,
-.pi-home__bar:focus-within .pi-home__volbtn {
+.pi-home__bar:is(:hover, :focus-within, [data-bar-held='true']) .pi-home__volbtn {
   margin-right: 0;
 }
 /* 第十七轮第 6 条（用户 m00006）：「暂停键半径放大 40%」；用户 m00736 第 3 条前半句又把它收回来：
@@ -3447,8 +3463,7 @@ html[data-desktop-cover='true'] * {
    仍用 `scale` 而不是改 width/height：行内布局一 px 都不动，「进度条本身」的长度仍然只由药丸
    宽度决定（算法见 `.pi-home__bar` 的 `--pi-bar-hover-width`）；offsetWidth/Height 也照旧是
    40×40（冒烟第十六轮⑥量的正是这两个 layout 值）。 */
-.pi-home__bar:hover .pi-home__play,
-.pi-home__bar:focus-within .pi-home__play {
+.pi-home__bar:is(:hover, :focus-within, [data-bar-held='true']) .pi-home__play {
   /* 用户 m00001 第 2 条之后常驻行贴底（不再竖直居中），行的中心比药丸中心低 10px，
      所以这颗键要往上挪同样的 10px 才回到药丸正中 → 48px 的键上下各 8px，且对称。 */
   transform: translateY(-10px) scale(1.2);
@@ -3508,14 +3523,12 @@ html[data-desktop-cover='true'] * {
   right: 3px;
   transform: translate(50%, 6px) scale(0.7);
 }
-.pi-home__bar:hover .pi-home__prev,
-.pi-home__bar:focus-within .pi-home__prev {
+.pi-home__bar:is(:hover, :focus-within, [data-bar-held='true']) .pi-home__prev {
   opacity: 1;
   pointer-events: auto;
   transform: translate(-50%, 0) scale(1);
 }
-.pi-home__bar:hover .pi-home__next,
-.pi-home__bar:focus-within .pi-home__next {
+.pi-home__bar:is(:hover, :focus-within, [data-bar-held='true']) .pi-home__next {
   opacity: 1;
   pointer-events: auto;
   transform: translate(50%, 0) scale(1);
@@ -3536,7 +3549,7 @@ html[data-desktop-cover='true'] * {
    —— 图 3 那个「键全露」的状态就是这里原来的第十六轮第 4 条(d) 常驻档
    （`.pi-home__bar[data-persistent='true']`，`HomeBar` 的 `persistent` prop）。
    规则整段删掉：现在所有底栏（播放页 / 我的喜欢 / 歌单浮层）都不带常驻档，
-   开合一律走上面的 `:hover` / `:focus-within`。 */
+   开合只看 `:hover` / `:focus-within` 与**回播放页那一下的 `[data-bar-held='true']`**（见上面那条）。 */
 /* 拼贴视图里挂药丸的那层固定容器：让它不受拼贴画布的拖拽/滚动影响，
    位置与自己那一页里逐像素一致（`.pi-home__bar` 仍是 absolute + left:50%）。 */
 .pi-collage-bar {
@@ -3552,6 +3565,24 @@ html[data-desktop-cover='true'] * {
    组件、同一个位置（`BottomBar` 注释：「与歌曲播放页逐像素一致」），而播放页那条在
    `navigate('home')` 的同一刻就已经在下面了 —— 淡它等于同位置两层各淡一半，零收益，
    还多个「某个宿主不卸载浮层就留下一条永远透明的药丸」的风险。 */
+/*
+ * **退场副本里也不画这条药丸**（2026-11-11，同上一条「过渡不连贯」）。
+ *
+ * 上面那条只说「不淡它」，可副本里它还是**画**了：同屏于是有两块玻璃药丸，底下播放页那块
+ * 才是这一段过渡前后一直在的那一块。两块叠着有几个实打实的副作用 ——
+ *   ① 玻璃的透明度是两次叠加（`1-(1-a)²`），过渡头几帧药丸比常态更白更糊，再慢慢落回去；
+ *   ② 两层 `backdrop-filter` 对同一片背景各糊一次，药丸里的内容在过渡期间是「糊上加糊」；
+ *   ③ 药丸里那条已播胶囊也会被画两遍。
+ * 副本的使命是「把刚才那一屏原样端住然后淡掉」，而这颗药丸本来就不属于那一屏的内容
+ * （它在播放页上也有一份、位置逐像素相同）⇒ 让它只在播放页那一份上存在，过渡全程不动不走样。
+ *
+ * 与 `.pi-page-leaving .pi-mine-backdrop` 是同一个道理（那一条更狠：模糊底整个 `display: none`）。
+ * 浮层那一档（`.pi-listoverlay[data-closing]`）**不能这么办**：播放页那条在浮层玻璃底下，
+ * 药丸必须由浮层里这一份顶上来，所以那边只钉形状、不藏。
+ */
+.pi-page-leaving .pi-collage-bar {
+  display: none;
+}
 /* 第十六轮第 6 条后半段（用户 m07538）：「在歌曲队列拼贴展示页面，滚轮向下滚打开搜索
    检索歌单里的歌曲，输入关键字自动定位到歌曲拼贴位置」。
    这条搜索条钉在拼贴视图顶端，用和底栏同一套玻璃皮肤；搬动镜头交给
@@ -3873,8 +3904,7 @@ html[data-desktop-cover='true'] * {
    用户 m04407 第 3 条：覆写目标从 `.pi-home__progress` 改成 `.pi-home__track`——
    这两个变量挪到父层了（新加的「已播胶囊」要读它），input 继承本层的值，
    探针在悬停档读 `[data-home-progress]` 的 computed 值仍然是 10px / 16px。 */
-.pi-home__bar:hover .pi-home__track,
-.pi-home__bar:focus-within .pi-home__track {
+.pi-home__bar:is(:hover, :focus-within, [data-bar-held='true']) .pi-home__track {
   --pi-home-track-thick: 10px;
   --pi-home-thumb: 16px;
 }
@@ -4197,11 +4227,13 @@ html[data-desktop-cover='true'] * {
 }
 
 /*
- * 歌词还在路上（等超过 2.5 秒才出现，见 `pages/HomePage.tsx` 的 `slowPending`）。
+ * 歌词还在路上（2.5 秒后进 `slow`，见 `pages/HomePage.tsx` 的 `slowPending`）。
  *
- * 这一块存在的意义是「别让整页看起来像空掉了」：歌词请求挂住时，页面上只剩背景和进度条，
- * 主人会以为界面坏了。所以给一句低对比度的提示 + 呼吸点，久等还挂就给「重试」。
- * 用 `min-height` 而不是固定高度，正常加载（提示根本没出现）时不会改变布局。
+ * 2026-11-10 起这一态**不写加载文案**：顶部灵动岛（`LoadingIsland` →「少女祈祷中⭐」）
+ * 已经在说「在等」，页面上再挂一句「歌曲正在加载 / 正在读取歌词…」就是重复提示。
+ * `slow` 现在只负责**撑住 72px 占位**，免得歌词回来时整块跳一下；
+ * 15 秒还没回来时那句「歌词一直没回来…」+「重试」也落在这条规则里（呼吸动画 + 按钮尺寸）。
+ * 用 `min-height` 而不是固定高度，歌词正常回来时布局不受影响。
  */
 .pi-lyrics__hint[data-lyrics-waiting='slow'] {
   display: flex;

@@ -26,6 +26,7 @@
 | `library:liked` | `/likelist?uid=` + `/song/detail?ids=` | 我喜欢 |
 | `library:my-playlists` | `/user/playlist?uid=` | `subscribed=false` 自建 / `true` 收藏 |
 | `library:recommend` | `/recommend/songs` | 每日推荐（登录后才有） |
+| `library:heartbeat` | `/user/playlist?uid=` + `/playmode/intelligence/list?id=&pid=&sid=&count=` | 心动模式一轮推荐（`id`/`sid` 是种子歌，`pid` 取「我喜欢的音乐」的歌单 id；链式：一首换两条，`count` 缺省会退成 1，必须显式给） |
 | `library:personalized` | `/personalized` | 推荐歌单 |
 | `library:radar` | `/playlist/detail?id=3136952023` + `/playlist/track/all` | 私人雷达（固定歌单 id，内容按 cookie 个性化） |
 | `library:new-songs` | `/personalized/newsong` | 推荐新音乐 |

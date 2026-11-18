@@ -399,3 +399,72 @@ describe('parseLrc', () => {
     expect(parseLrc('')).toEqual([]);
   });
 });
+
+/**
+ * 心动模式（2026-11-11 主人要求）：`/playmode/intelligence/list`。
+ *
+ * 这条接口的入参映射是**上游模块写死的**（`NeteaseCloudMusicApi/module/playmode_intelligence_list.js`，
+ * 节选：`songId: query.id, playlistId: query.pid, startMusicId: query.sid || query.id, count: query.count || 1`），
+ * 而 `count` 缺省会退成 1 —— 所以这里必须钉死「我们传了什么」，否则线上会永远只拿回一首歌。
+ * 响应形状上游没有文档，所以三种常见形态（`{data:[…]}` / `{data:{data:[…]}}` / 包在 `songInfo` 里）都要认。
+ */
+describe('心动模式', () => {
+  const RAW_SONG = {
+    id: 501,
+    name: '心动的歌',
+    ar: [{ id: 7, name: '歌手甲' }],
+    al: { id: 8, name: '专辑乙', picUrl: 'http://p1.music.126.net/cover.jpg' },
+    dt: 210_000,
+    fee: 0,
+  };
+
+  it('用「歌 id + 我喜欢歌单 id」发请求，count 显式给 30', async () => {
+    const fake = createFakeClient({
+      '/user/playlist': { playlist: [{ id: 9001, name: '我喜欢的音乐', specialType: 5 }] },
+      '/playmode/intelligence/list': { code: 200, data: [{ songInfo: RAW_SONG }] },
+    });
+    const tracks = await fake.client.heartbeatTracks(42, 501);
+    expect(tracks.map((song) => song.id)).toEqual([501]);
+    expect(tracks[0]?.name).toBe('心动的歌');
+    expect(fake.paramsOf('/playmode/intelligence/list')).toEqual({
+      id: 501,
+      pid: 9001,
+      sid: 501,
+      /* 心动模式是链式的：一轮要 2 条（不是一次屯一批 30 首）。 */
+      count: 2,
+    });
+  });
+
+  it('没有 specialType=5 的歌单时，pid 退回 uid（喜欢歌单 id 通常就是 uid）', async () => {
+    const fake = createFakeClient({
+      '/user/playlist': { playlist: [{ id: 9001, name: '别人的歌单' }] },
+      '/playmode/intelligence/list': { code: 200, data: [RAW_SONG] },
+    });
+    await fake.client.heartbeatTracks(42, 501);
+    expect(fake.paramsOf('/playmode/intelligence/list')).toMatchObject({ pid: 42 });
+  });
+
+  it('冷启动（没有种子）：先从我喜欢里挑一首当起点', async () => {
+    const fake = createFakeClient({
+      '/user/playlist': { playlist: [{ id: 9001, name: '我喜欢的音乐', specialType: 5 }] },
+      '/likelist': { ids: [321] },
+      '/song/detail': { songs: [RAW_SONG] },
+      '/playmode/intelligence/list': { code: 200, data: { data: [RAW_SONG] } },
+    });
+    const tracks = await fake.client.heartbeatTracks(42, 0);
+    expect(tracks.length).toBe(1);
+    expect(fake.paramsOf('/playmode/intelligence/list')).toMatchObject({
+      id: 501,
+      pid: 9001,
+      sid: 501,
+    });
+  });
+
+  it('返回形状认不出时给空数组，不抛错（宁可这批没歌，也不要炸在解析上）', async () => {
+    const fake = createFakeClient({
+      '/user/playlist': { playlist: [{ id: 9001, name: '我喜欢的音乐', specialType: 5 }] },
+      '/playmode/intelligence/list': { code: 200, data: { hmm: true } },
+    });
+    await expect(fake.client.heartbeatTracks(42, 501)).resolves.toEqual([]);
+  });
+});

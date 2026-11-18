@@ -28,7 +28,17 @@ export type FeatureId =
   /** 降低性能开销（`Settings.lowPerformanceMode`）。 */
   | 'performance'
   /** 封面海报背景（`Settings.coverPosterBackground`：莫奈 / 漫游）。 */
-  | 'background';
+  | 'background'
+  /**
+   * 心动模式（`Settings.heartbeatMode`，2026-11-11 主人要求）：
+   * 开着时队列快放完就向网易云要下一批「你红心过的歌 + 相似推荐」续上。
+   */
+  | 'heartbeat'
+  /**
+   * 桌面透明（`Settings.desktopTransparent`，2026-11-11 主人要求）：
+   * 铺成桌面封面时把页面背景让开，透出桌面原本的壁纸（含动态壁纸）。
+   */
+  | 'transparent';
 
 export interface FeatureDefinition {
   id: FeatureId;
@@ -92,6 +102,29 @@ export const FEATURE_CATALOG: readonly FeatureDefinition[] = [
     label: '封面背景',
     hint: '封面海报：莫奈 / 漫游',
     icon: 'album',
+    navigates: false,
+  },
+  {
+    /*
+     * 心动模式（2026-11-11 主人要求：「把网易云的心动模式加入，功能开关添加在下滑菜单的
+     * 自定义功能里和详情设置页里」）。和上面五项一样落在 `Settings` 的字段上，不新造状态。
+     */
+    id: 'heartbeat',
+    label: '心动模式',
+    hint: '按你的红心一首接一首续下去',
+    icon: 'heart',
+    navigates: false,
+  },
+  {
+    /*
+     * 桌面透明（2026-11-11 主人要求：「把播放页设为桌面时，播放页背景变为透明以显示原桌面
+     * 背景」「原桌面背景是 wallpaper 动态壁纸时也要适配」）。只在桌面封面挂着时生效；
+     * 和上面几项一样，卡上显示的就是 `Settings.desktopTransparent` 这一格。
+     */
+    id: 'transparent',
+    label: '桌面透明',
+    hint: '铺到桌面时透出原壁纸',
+    icon: 'monitor',
     navigates: false,
   },
 ];

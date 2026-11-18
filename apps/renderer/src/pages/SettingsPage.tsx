@@ -30,6 +30,7 @@ import { DataStorageSection } from '../components/DataStorageSection';
 import { CH, errorMessage, invoke } from '../bridge';
 import { SHORTCUT_DEFINITIONS, findConflict, formatBinding, shortcutLabel } from '../lib/shortcuts';
 import { acceleratorFromKeyEvent, acceleratorLabel } from '../lib/global-shortcuts';
+import { useHeartbeatSwitch } from '../lib/heartbeat';
 import {
   playerBackgroundStyle,
   useImportPlugin,
@@ -381,6 +382,8 @@ function PlaybackTab(): ReactNode {
   const patch = usePatchSettings();
   const volume = usePlayer((state) => state.volume);
   const setVolume = usePlayer((state) => state.setVolume);
+  /* 心动模式的开关状态与翻转逻辑与下滑菜单那张卡**共用**（见 `lib/heartbeat.ts`）。 */
+  const heartbeat = useHeartbeatSwitch();
 
   const value = settings.data;
   if (!value) return null;
@@ -426,6 +429,45 @@ function PlaybackTab(): ReactNode {
             disabled={patch.isPending}
             options={PLAYLIST_MODES.map((mode) => ({ value: mode, label: MODE_LABEL[mode] }))}
             onChange={(next) => patch.mutate({ playMode: next })}
+          />
+        </div>
+
+        {/*
+          心动模式（2026-11-11 主人：「把网易云的心动模式加入，功能开关添加在下滑菜单的自定义
+          功能里和详情设置页里」）。
+          - 字段：`Settings.heartbeatMode`，与下滑菜单里那张「心动模式」卡**同一个字段**；
+            两处的翻转逻辑都走 `lib/heartbeat.ts`，所以不会各说各话。
+          - 不是第五种播放模式：播放模式管「队列怎么走」，它管「队列从哪来」——
+            开着时队列快放完就向网易云要下一批「你红心过的歌 + 相似推荐」续在队尾。
+          - 「开启」要先要到歌才写设置，所以这里多半会先闪一下「连接中」。
+        */}
+        <div className="pi-setting" data-heartbeat-setting="true">
+          <span>
+            <span
+              className="pi-setting__title"
+              title="开启后，播放队列快放完时会自动向网易云要下一批歌（从你红心过的歌出发找相似推荐），一首接一首续下去。和播放模式是两件事：随机 / 单曲循环照旧生效。关掉只是不再续新歌，已经在队列里的歌照常播完。"
+            >
+              心动模式
+            </span>
+            <span className="pi-setting__hint">
+              {heartbeat.busy
+                ? '正在向网易云要歌…'
+                : '按你红心过的歌一首接一首续下去（和下滑菜单里那张卡同一个开关）'}
+            </span>
+          </span>
+          <Segmented
+            ariaLabel="心动模式"
+            value={heartbeat.on ? 'on' : 'off'}
+            disabled={heartbeat.busy || heartbeat.pending}
+            options={[
+              { value: 'on', label: '开' },
+              { value: 'off', label: '关' },
+            ]}
+            /* `Segmented` 点当前这一档也会回调（它不判「值有没有变」）⇒ 这里比一下再翻，
+               免得连点两下「开」变成「关」。 */
+            onChange={(next) => {
+              if ((next === 'on') !== heartbeat.on) heartbeat.toggle();
+            }}
           />
         </div>
       </section>
@@ -1045,6 +1087,35 @@ function UiTab(): ReactNode {
               { value: 'off', label: '关' },
             ]}
             onChange={(next) => patch.mutate({ rainWindow: next === 'on' })}
+          />
+        </div>
+
+        {/*
+          桌面透明（2026-11-11 主人要求：「把播放页设为桌面时，播放页背景变为透明以显示原桌面
+          背景」「原桌面背景是 wallpaper 动态壁纸时也要适配」）。
+          字段是 `Settings.desktopTransparent`，只在「桌面封面」挂着时生效 ——
+          普通窗口里页面必须保持不透明（窗口本身一直是 transparent: true 的）。
+          真正让开背景的是 `styles/desktop-transparent.css`（根属性由 `WindowControls` 写）。
+        */}
+        <div className="pi-setting" data-desktop-transparent-setting="true">
+          <span>
+            <span
+              className="pi-setting__title"
+              title="用右上角的「桌面封面」把播放页铺到桌面上时，页面那些盖满整屏的背景层会让开，桌面原本的壁纸从下面直接透上来。壁纸是 Wallpaper Engine 这类动态壁纸时照样透（窗口是真的逐像素透明，不是拿一张壁纸截图垫在下面）。窗口能不能透明只能在启动时决定，所以切换这个开关时**应用会自动重启一次**（关掉也一样）。透明本身不拖慢帧率（实测播放中 142 对 144fps），只是窗口换成了透明的那种，阴影这类边角表现可能不一样。普通窗口里不生效。"
+            >
+              桌面透明
+            </span>
+            <span className="pi-setting__hint">铺成桌面时透出原壁纸；切换后应用会自动重启一次</span>
+          </span>
+          <Segmented
+            ariaLabel="桌面透明"
+            value={value.desktopTransparent === true ? 'on' : 'off'}
+            disabled={patch.isPending}
+            options={[
+              { value: 'on', label: '开' },
+              { value: 'off', label: '关' },
+            ]}
+            onChange={(next) => patch.mutate({ desktopTransparent: next === 'on' })}
           />
         </div>
 
@@ -2892,7 +2963,6 @@ function timeAgo(ms: number): string {
  * 数据来自主进程的 `updateCheck`：它自己去问 GitHub 的最新 release，失败只把原因写进
  * `error`（不抛错），所以这里永远能画出来，只是「最新版本」那一行可能显示查不到。
  */
-
 
 /**
  * 「更新」卡片（用户本轮要求：不单独占一栏，放进**账号页**里，账号卡下面是它）。

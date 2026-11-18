@@ -246,6 +246,17 @@ export function neutralMood(): LyricMood {
   return { mood: 'neutral', keywords: [], energy: NEUTRAL_ENERGY, valence: 0, scores: emptyScores() };
 }
 
+/**
+ * 整首歌的稳定情绪（与「正唱到哪一句」无关）。
+ *
+ * `analyzeLyricMood` 的权重（当前句 ×4、最近 8 行 ×2.5）让它适合驱动**这一句**的动效，
+ * 但背景色的档位是「一首歌只有一个答案」的东西：唱着唱着从 ink 跳到 rich，用户看到的就是
+ * 底色莫名其妙地变。`-1` 让所有行按 `WEIGHT_GLOBAL` 计分，结果只随歌词变化。
+ */
+export function analyzeSongMood(lines: readonly LyricLine[]): LyricMood {
+  return analyzeLyricMood(lines, -1);
+}
+
 /** 颜色（封面）+ 情绪（歌词）→ 组件真正消费的主题契约。 */
 export function composeTheme(colors: ThemeColors, mood: LyricMood): ThemeContract {
   const wordColors = new Map<string, string>();

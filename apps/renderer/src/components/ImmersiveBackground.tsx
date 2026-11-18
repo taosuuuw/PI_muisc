@@ -14,6 +14,7 @@ import {
 } from '../lib/cover-palette';
 import {
   analyzeLyricMood,
+  analyzeSongMood,
   composeTheme,
   detectChorus,
   neutralMood,
@@ -506,6 +507,43 @@ function useReducedMotion(): boolean {
   return reduced;
 }
 
+/**
+ * 上一次烤成功的那张底图（按「明暗 + 种子 + 封面」记），用来给**重新挂载**的播放页一个「热首帧」。
+ *
+ * 为什么需要：`data-base` 由 `posterUrl` 决定，而烤图是异步的 —— 每次重挂播放页，第 1 帧
+ * `posterUrl` 都还是 `null`，于是先画 `data-base='cover'` 那一档：暗档下被 wash 0.34 +
+ * 歌词纱 55% + 暗角 0.5 压掉约 70%，还带一团暖光；一两帧后才落成 `poster`（只压 10%、无暖光）。
+ * 这是**量级**的亮度差，而且那五六项属性（wash 不透明度 / 纱 / 暗角 / 封面滤镜 / 暖光显隐）
+ * 一个都没有 transition ⇒ 同一帧里全跳。
+ *
+ * 平时它还藏在换页过渡底下，可换页走的是 View Transition：那 0.53s 里屏幕上是**快照**
+ * （冷档），等快照撤掉、真实 DOM（热档）露出来，这一跳就一次性弹到眼前 ——
+ * 正是 2026-11-11 主人说的「退出到歌曲播放页时过渡动画会闪一下背景」。
+ *
+ * 同一首歌重挂时直接拿上一次的成品当首帧，就没有这一跳了（换歌时缓存本来就不命中，
+ * 行为与改造前一致：先沿用上一张，等新的烤好再换）。
+ */
+const posterCache = new Map<string, string>();
+const POSTER_CACHE_LIMIT = 8;
+
+/**
+ * 缓存键：明暗 + 种子 + 封面。带上种子是因为**同一张专辑封面的不同曲目**会按各自的
+ * `hashSeed(song.id)` 洗出不同色调 —— 只按封面记的话，切到同专辑的下一首会先亮一帧
+ * 上一首的色调（幅度小，但没必要留这个坑）。
+ */
+function posterCacheKey(coverUrl: string, seed: number, dark: boolean): string {
+  return `${dark ? 'dark' : 'light'}|${seed}|${coverUrl}`;
+}
+
+function rememberPoster(key: string, url: string): void {
+  posterCache.set(key, url);
+  while (posterCache.size > POSTER_CACHE_LIMIT) {
+    const oldest = posterCache.keys().next().value;
+    if (oldest === undefined) break;
+    posterCache.delete(oldest);
+  }
+}
+
 export function ImmersiveBackground({
   song,
   lines,
@@ -540,6 +578,14 @@ export function ImmersiveBackground({
   const particles = useMemo(() => buildParticles(seed), [seed]);
   const chorus = useMemo(() => detectChorus(lines.map((line) => line.text)), [lines]);
   const mood = useMemo(() => analyzeLyricMood(lines, activeIndex), [lines, activeIndex]);
+  /**
+   * **整首歌**的稳定情绪（与「正唱到哪一句」无关）：只喂给背景档位。
+   *
+   * 为什么不用上面那个 `mood`：它按「当前句 ×4 / 最近 8 行 ×2.5」加权，唱到下一句主导族
+   * 可能就换了；拿它定背景档位，底色会一句一跳。`analyzeSongMood` 让所有行同权，
+   * 同一首歌从头到尾是同一个档位（换歌/换歌词才变），见 `lib/lyric-mood.ts`。
+   */
+  const songMood = useMemo(() => analyzeSongMood(lines), [lines]);
   /** 伪能量（行时长 / 副歌 / 种子抖动），还没有掺入「这一句的情绪」。 */
   const pseudo = useMemo(
     () => pseudoEnergy({ lines, index: activeIndex, chorus, seed }),
@@ -617,12 +663,12 @@ export function ImmersiveBackground({
         setPalette({ source: 'neutral', colors: neutral });
         return;
       }
-      setPalette({ source: 'cover', colors: deriveThemeColors(swatches, seed, dark) });
+      setPalette({ source: 'cover', colors: deriveThemeColors(swatches, seed, dark, songMood) });
     });
     return () => {
       cancelled = true;
     };
-  }, [enabled, coverUrl, neutral, seed, dark]);
+  }, [enabled, coverUrl, neutral, seed, dark, songMood]);
 
   const theme: ThemeContract = useMemo(() => composeTheme(palette.colors, mood), [palette, mood]);
 
@@ -636,8 +682,10 @@ export function ImmersiveBackground({
       primaryColor: theme.primaryColor,
       accentColor: theme.accentColor,
       backgroundColor: theme.backgroundColor,
+      /* 大面积背景专用色（见 ThemeColors.ambientColor 的分工）；不填会退回 accent。 */
+      ambientColor: theme.ambientColor,
     }),
-    [theme.primaryColor, theme.accentColor, theme.backgroundColor],
+    [theme.primaryColor, theme.accentColor, theme.backgroundColor, theme.ambientColor],
   );
 
   /**
@@ -659,7 +707,15 @@ export function ImmersiveBackground({
    * （见 `immersive-background.css`），于是开关**只关得掉没烤好时的那一版**，
    * 烤好之后那团暖光照旧留在位图里。所以这里把开关一起喂进烤图参数：关掉时烤一张没有光的底图。
    */
-  const [posterUrl, setPosterUrl] = useState<string | null>(null);
+  /** 这一档该不该有烤图、以及它的缓存键（三条闸门与下面那个 effect 完全一致）。 */
+  const posterKey =
+    coverUrl !== undefined && enabled && customBackground === null && !coverPoster
+      ? posterCacheKey(coverUrl, seed, dark)
+      : null;
+  /* 热首帧：同一首歌重挂时直接拿上一次烤好的底图（见上面 `posterCache` 那段说明）。 */
+  const [posterUrl, setPosterUrl] = useState<string | null>(() =>
+    posterKey === null ? null : (posterCache.get(posterKey) ?? null),
+  );
   useEffect(() => {
     /*
      * 用户自定义了播放页背景（主人本轮第 1 条）：底图就是他挑的那张，**这一支整个跳过** ——
@@ -680,11 +736,14 @@ export function ImmersiveBackground({
       theme: {
         backgroundColor: sceneColors.surface,
         primaryColor: sceneColors.primary,
-        accentColor: sceneColors.accent,
+        // 大面积洗色：读 ambient（封面主色中间调），不读 accent（可能是对比色）。
+        accentColor: sceneColors.ambient,
       },
       tuning: monetBackgroundTuningFor(ambientGlow, { streaksEnabled: false }),
     }).then((url) => {
-      if (!cancelled) setPosterUrl(url);
+      if (cancelled) return;
+      if (url !== null && posterKey !== null) rememberPoster(posterKey, url);
+      setPosterUrl(url);
     });
     return () => {
       cancelled = true;
@@ -695,9 +754,10 @@ export function ImmersiveBackground({
     ambientGlow,
     customBackground,
     coverPoster,
+    posterKey,
     sceneColors.surface,
     sceneColors.primary,
-    sceneColors.accent,
+    sceneColors.ambient,
   ]);
 
   /**
@@ -708,9 +768,12 @@ export function ImmersiveBackground({
 
   // 封面交叉淡入：只留最近两张。旧的那张永远停在 opacity 0，等下一次换歌时才被替换——
   // 这样不需要定时器，也不会在过渡中间把 DOM 掀掉。
-  const [coverStack, setCoverStack] = useState<readonly string[]>(() =>
-    coverUrl ? [coverUrl] : [],
-  );
+  /* 初值直接取 `baseImage`（而不是原封面）：有烤图缓存时首帧就该是那张烤图，
+     否则第一帧会先亮出一张原封面、下一帧再换成烤图（又是一次「闪」）。 */
+  const [coverStack, setCoverStack] = useState<readonly string[]>(() => {
+    const first = customBackground?.url ?? posterUrl ?? coverUrl;
+    return first ? [first] : [];
+  });
   useEffect(() => {
     if (!baseImage) {
       setCoverStack([]);
@@ -727,7 +790,12 @@ export function ImmersiveBackground({
   const rootStyle = {
     '--pi-immersive-bg': theme.backgroundColor,
     '--pi-immersive-primary': theme.primaryColor,
-    '--pi-immersive-accent': theme.accentColor,
+    /*
+     * `--pi-immersive-accent` 在这层里只画**大面积的光**（`__bloom` 暖光、18%/34% 那团径向灯），
+     * 所以吃 `ambient`（封面主色中间调）；强调色 `accent` 可能被配色方案推到对面，
+     * 只留给 CSS 里的小面积点缀（见 `--pi-immersive-line` / `--pi-immersive-secondary`）。
+     */
+    '--pi-immersive-accent': theme.ambientColor,
     '--pi-immersive-secondary': theme.secondaryColor,
     // 下面六个变量是**逐句**的（用户第 9 轮第 5 条）：换行时只改这几个值，
     // 由 CSS 的 transition 把颜色/倾斜/缩放/浓度平滑过去，不做任何每帧计算。

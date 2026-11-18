@@ -19,6 +19,7 @@ import { DynamicIsland } from './components/DynamicIsland';
 import { StartupIntro } from './components/StartupIntro';
 import { EVT, subscribeEvent } from './bridge';
 import { applyAccentToRoot } from './lib/accent';
+import { canViewTransition } from './lib/view-transition';
 import { useIdle } from './lib/idle';
 import { useLastPlayed } from './lib/last-played';
 import { installMediaSession } from './lib/media-session';
@@ -272,6 +273,16 @@ function useArriveVeil(): boolean {
   const from = useUi((s) => s.homeArriveFrom);
   const uiStyle = useUi((s) => s.uiStyle);
   if (!arriving || kind !== 'page') return false;
+  /*
+   * **有 View Transition 就永远不铺薄幕**（2026-11-11，主人：「退出到歌曲播放页时过渡动画会
+   * 闪一下背景，我希望优化接近渐变消失」）。
+   *
+   * 薄幕的定位一直是「旧内容已经没了、只能盖一层」的兜底；而 View Transition 本身就是一层
+   * **真实旧画面**的纹理，比这层 16px 磨砂准确得多。薄幕是 `backdrop-filter: blur(16px)`，
+   * 它和真快照**同时在场**的观感是「背景先糊一下再化开」——第二十八轮 §4.35 量到的那条
+   * `锐度 1.91 → 1.07 → 1.91` 就是它。所以：有快照就不铺，没有快照（老环境）才铺。
+   */
+  if (canViewTransition()) return false;
   /* 先锋歌单封面层自己会淡干净 ⇒ 这一路不铺薄幕，屏幕上就只剩那一次淡出。 */
   return !(uiStyle === 'avant' && isPlaylistNav(from));
 }
@@ -298,12 +309,15 @@ const HOME_ARRIVE_MS = 560;
  * **第二十五轮第 2 条的修正：这一层要在换页之前就挂上。**
  * 之前是盯着 `nav` 的变化挂的，也就是「换页和挂副本同一帧」—— 而副本是**重新挂载**的，
  * 图片要两帧才上屏，于是换页后那两帧整屏只剩底色（逐帧亮度实测 `95 → 35 35 → 86`，
- * 就是用户说的「还是有闪」）。现在改盯 `arriveHome` 那一下（底栏按下就声明，
- * 而真正的 `navigate('home')` 被 `BottomBar` 推迟两帧）：副本先挂上并画好，
+ * 就是用户说的「还是有闪」）。现在改盯「回播放页那一下」的声明：副本先挂上并画好，
  * 真页面还在它下面顶着 ⇒ 换页那一刻屏幕上什么都没变，随后才淡出。
+ *
+ * **2026-11-11 起，有 View Transition 的环境里这条整只退场**（见下面 effect 里那句判断）：
+ * 副本会被烘进「新画面」的快照，转场结束时整页旧内容一帧消失 —— 就是主人这一轮说的
+ * 「闪一下背景」。淡出改由浏览器那张真实旧画面的纹理负责。
  */
 function usePageLeave(
-  nav: NavId,
+  from: NavId,
   uiStyle: UiStyle,
   kind: 'page' | 'overlay',
   arriveAt: number,
@@ -312,18 +326,30 @@ function usePageLeave(
     page: null,
     cover: null,
   });
-  /** 当前 nav：`arriveHome` 那一下触发时，nav 还停在**旧页**上（换页被推迟了两帧）。 */
-  const current = useRef<NavId>(nav);
-  current.current = nav;
   /** 收场令牌：只让**最后一次**过渡的定时器把状态清掉（连点两下不会把新过渡切断）。 */
   const token = useRef(0);
   /*
    * 用 `useLayoutEffect`（而不是 `useEffect`）：副本必须在**同一帧、绘制之前**挂上，
    * 否则它比真页面晚一帧出现，那一帧又是「闪」。
+   *
+   * **`from` 用 `homeArriveFrom`（store 里记的「刚离开那一页」），不是当前 `nav`**
+   * （2026-11-11 修）：`navigate('home')` 把 `nav` 与 `homeArriveAt` 是同一次落地的，
+   * 等这个 effect 跑时 `nav` 已经是 `home` —— 原来用 `nav` 的写法会让**不是从药丸走**的那些路
+   * （我的喜欢的退出键、抽屉里的播放页……）永远 early-return、副本挂不上，只剩兜底薄幕，
+   * 而薄幕是一层 16px 模糊，观感就是主人说的「背景先糊一下」。第二十八轮给 `useArriveVeil`
+   * 修过同一个坑，这里是它的另一半。
    */
   useLayoutEffect(() => {
     if (arriveAt === 0) return;
-    const from = current.current;
+    /*
+     * **有 View Transition 就什么都不挂**（2026-11-11，见 `lib/view-transition.ts` 那条规矩）：
+     * 换页那一拍由浏览器那张**真实旧画面**的纹理负责淡出；DOM 里再挂一份「正在淡出的旧层」
+     * （旧页副本 / 先锋档的封面卡片层）只会被烘进**新画面**的快照 —— 它自己在真实 DOM 里
+     * 已经淡到 0 了，快照里却还是满的，等快照撤掉就一帧消失，正是「闪一下」。
+     *
+     * 这一层现在只在**没有 View Transition 的老环境**里干活（那段三帧预挂的老路也还在）。
+     */
+    if (canViewTransition()) return;
     // 浮层那一档自己交叉淡出（`SongListOverlay` 的 `data-closing`），不需要这一层。
     if (kind !== 'page' || from === 'home') return;
     /*
@@ -337,6 +363,8 @@ function usePageLeave(
      * （`isPlaylistNav` 那三档，副本挂的是同一个层、内容早就渲染好）。
      *
      * 所以这两页在先锋档只留**薄幕**那次淡出（`useArriveVeil` 照旧会铺），不挂副本。
+     * 注意：有 View Transition 的环境里副本与薄幕**都不挂**（那一张真画面快照就够了，
+     * 见 `useArriveVeil` 与渲染处那两段说明），所以这一条只对老环境生效。
      */
     if (uiStyle === 'avant' && (from === 'mine:like' || from === 'mine:recent')) {
       setLeave({ page: null, cover: null });
@@ -349,7 +377,7 @@ function usePageLeave(
     window.setTimeout(() => {
       if (token.current === mine) setLeave({ page: null, cover: null });
     }, PAGE_LEAVE_MS);
-  }, [arriveAt, kind, uiStyle]);
+  }, [arriveAt, from, kind, uiStyle]);
   return leave;
 }
 
@@ -497,7 +525,9 @@ export function App(): ReactNode {
   /* `arriveHome` 那一下（底栏按下就声明）与它是哪一路 —— 换页副本要在**换页之前**挂上。 */
   const homeArriveAt = useUi((s) => s.homeArriveAt);
   const homeArriveKind = useUi((s) => s.homeArriveKind);
-  const leave = usePageLeave(nav, uiStyle, homeArriveKind, homeArriveAt);
+  /* 「刚离开的是哪一页」：`usePageLeave` 拿它决定挂副本 / 挂封面层（见那里的说明）。 */
+  const homeArriveFrom = useUi((s) => s.homeArriveFrom);
+  const leave = usePageLeave(homeArriveFrom, uiStyle, homeArriveKind, homeArriveAt);
   /*
    * 薄幕只做**兜底**：真正需要它的是「旧内容已经没了、只能盖一层」的场合。
    * 现在「回播放页」这一路上旧内容都会自己淡出（平凡档的旧页 / 先锋档的封面卡片层 /
@@ -545,8 +575,17 @@ export function App(): ReactNode {
         换页的交叉淡出（用户第二十四轮第 1 条）：刚离开的那一页再陪跑 `PAGE_LEAVE_MS`，
         自己在 CSS 里淡出去。它是一层 `.pi-main` 拷贝（同样的 `data-page`，页面样式照吃），
         `pointer-events: none` 由 CSS 给 —— 新页早就接管了交互。
+
+        **有 View Transition 的环境里这一层不挂**（2026-11-11，主人：「退出到歌曲播放页时
+        过渡动画会闪一下背景」）。原因是浏览器的快照把这一层也算进「新画面」里：
+        它是一份**重新挂载的旧页**（内容一应俱全、只是没有那层玻璃），换页后它还在真实 DOM 里
+        自己淡 440ms，可那 440ms 全被快照盖着看不见；等 480ms 快照撤掉，它已经淡到 0，
+        于是「旧页那一屏内容」在一帧之内整个消失 —— 看上去就是背景闪一下。
+        有 View Transition 时，淡出由浏览器那张**真实旧页**的纹理负责（`::view-transition-old(root)`），
+        比这份重新挂载的副本准确得多，副本在这里纯属添乱。
+        `leave` 状态照样算：`veil` 那条兜底判据要看它（有可淡出的旧层就不铺薄幕）。
       */}
-      {leave.page !== null ? (
+      {leave.page !== null && !canViewTransition() ? (
         <div
           className="pi-main pi-page-leaving"
           data-page={leave.page}

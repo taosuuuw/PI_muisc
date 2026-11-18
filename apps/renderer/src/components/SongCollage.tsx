@@ -351,7 +351,9 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
         root?.closest('.pi-listoverlay, .pi-songpage-overlay, .pi-settings-overlay') ?? null;
       if (layer instanceof HTMLElement) layer.dataset.collageFading = 'true';
       else if (root !== null) root.dataset.collageFading = 'true';
-      navigate('home');
+      /* 这一路**自己已经在做交叉淡出**（上面那行 `data-collage-fading` + 下面的收尾定时器），
+         所以点名不要 View Transition（见 `state/ui.ts` 的 `navigate` 说明）。 */
+      navigate('home', { transition: false });
       if (crossfadeTimerRef.current !== 0) window.clearTimeout(crossfadeTimerRef.current);
       crossfadeTimerRef.current = window.setTimeout(() => {
         crossfadeTimerRef.current = 0;

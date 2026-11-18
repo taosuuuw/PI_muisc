@@ -120,8 +120,9 @@
   /* 第十六轮第 2 条（用户原话「歌词高光以及辉光要如图 1 所示的效果」）：
    * 高亮字与它的辉光**共用这一支色**。图 1 那两个字是暖红（逐像素取样字身 #e54f53、
    * 紧贴字缘的晕 #e9a3a2 偏粉、往外约 30~40px 淡进背景），但红色不是写死的：
-   * 播放页会把这一首封面色推导出来的三支色注入成 `--pi-th-primary` / `--pi-th-accent` /
-   * `--pi-th-surface`（HomePage.tsx:149-151）。**优先取 accent**（用户 m05660 第 2 条）：
+   * 播放页会把这一首封面色推导出来的四支色注入成 `--pi-th-primary` / `--pi-th-accent` /
+   * `--pi-th-surface` / `--pi-th-ambient`（HomePage.tsx 的 themeVars；`ambient` 供大面积背景，
+   * accent 2026-11-10 起允许是对比色、只做小面积点缀）。**优先取 accent**（用户 m05660 第 2 条）：
    * `deriveThemeColors` 里的 primary 走 `PRIMARY_LIGHTNESS_LIGHT` 只保证与背景的对比度
    * （cover-palette.ts:581-589），亮底封面推出来的 primary 会暗到跟常态墨色几乎一样
    * （实测高亮 rgb(44,37,28) vs 常态 rgb(26,29,36)，辉光肉眼看不见）；accent 走的是

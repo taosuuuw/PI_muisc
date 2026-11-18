@@ -62,7 +62,9 @@ export type IconName =
      `database` 给设置里「本地数据存储」那一节。 */
   | 'chevronRight'
   | 'upload'
-  | 'database';
+  | 'database'
+  /* 桌面透明（2026-11-11）：一块显示器 + 底座，功能菜单里「桌面透明」那张卡用。 */
+  | 'monitor';
 
 const PATHS: Record<IconName, string> = {
   search: 'M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14zM20 20l-3.8-3.8',
@@ -161,6 +163,8 @@ const PATHS: Record<IconName, string> = {
   /* 数据库：三条叠起来的椭圆盘 + 侧边线（本地数据存储那一节）。 */
   database:
     'M12 3.6c4.1 0 7 1 7 2.2S16.1 8 12 8 5 7 5 5.8s2.9-2.2 7-2.2zM5 5.8v12.4c0 1.2 2.9 2.2 7 2.2s7-1 7-2.2V5.8M5 12c0 1.2 2.9 2.2 7 2.2s7-1 7-2.2',
+  /* 显示器：一块屏 + 中间支架 + 底座（线描画法，圆角由 `strokeLinejoin` 补）。 */
+  monitor: 'M4 5.5h16v10H4zM12 15.5V19M9 19h6',
 };
 
 /**

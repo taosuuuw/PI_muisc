@@ -85,7 +85,8 @@ export function HomePage(): ReactNode {
    *
    * 歌词动效的颜色以前只跟全局主题色走（`lyric-themes.css` 里 `--pi-th-*` 回退到 `--pi-primary`）。
    * 现在从封面提色，并且把同一份颜色**两路**发下去：
-   * - 写成 `--pi-th-primary / --pi-th-accent / --pi-th-surface`：CSS 里引用这三个变量的样式自动跟着变；
+   * - 写成 `--pi-th-primary / --pi-th-accent / --pi-th-surface / --pi-th-ambient`：
+   *   CSS 里引用这四个变量的样式自动跟着变（`ambient` 只供大面积背景，见下方 themeVars 注释）；
    * - 当 `palette` prop 交给 `LyricStage` → 主题组件（canvas / SVG 里把颜色画死的那些只能读 prop）。
    */
   const palette = useSongPalette(song);
@@ -186,6 +187,12 @@ export function HomePage(): ReactNode {
           '--pi-th-primary': palette.primaryColor,
           '--pi-th-accent': palette.accentColor,
           '--pi-th-surface': palette.backgroundColor,
+          /*
+           * 大面积背景专用（2026-11-10 主人拍板拆两支色）：`--pi-th-accent` 允许是对比色，
+           * 只做小面积点缀；莫奈洗色/暖光、沉浸层暖光、`.pi-home__stage` 两团环境光都改读这一支，
+           * 保证铺满整页的颜色永远是「这首歌自己的色系」。
+           */
+          '--pi-th-ambient': palette.ambientColor,
         } as CSSProperties);
 
   return (
@@ -361,6 +368,26 @@ const MODE_ICON: Readonly<Record<PlayMode, IconName>> = {
   sequence: 'order',
 };
 
+/**
+ * 点爱心时飞散的火星（2026-11-11 主人：「点击红心加上一个生动的动画」）。
+ *
+ * 偏移写死成五颗：只有几颗，没必要为了「均匀散开」在运行时算三角函数；
+ * 而且手调出来的这组（上、左上、右上、左下、右下）比代码生成的更像「炸开」。
+ * 值就是相对爱心中心的位移，CSS 里拿去做 `translate`。
+ */
+const LIKE_SPARKS = [
+  { dx: 0, dy: -15 },
+  { dx: 11, dy: -9 },
+  { dx: -11, dy: -9 },
+  { dx: 13, dy: 5 },
+  { dx: -13, dy: 5 },
+] as const;
+
+/** 把一颗火星的偏移写成 CSS 变量（`--spark-x/y`），交给 `pi-like-spark` 那条 keyframes。 */
+function sparkStyle(spark: { readonly dx: number; readonly dy: number }): CSSProperties {
+  return { '--spark-x': `${spark.dx}px`, '--spark-y': `${spark.dy}px` } as CSSProperties;
+}
+
 function HomeCard({
   song,
   revealed,
@@ -397,6 +424,13 @@ function HomeCard({
   const toggleLike = useToggleLike();
   const liked = likeCheck.data?.liked.includes(song.id) === true;
   const [toast, setToast] = useState<string | null>(null);
+  /**
+   * 点了几次爱心（2026-11-11）：`0` = 还没点过。非 0 之后每次 +1，靠它给
+   * 光环 / 火星 / 图标换 `key` —— 换 key 就是重新挂载，CSS 的一次性动画才会重播。
+   */
+  const [likeBurst, setLikeBurst] = useState(0);
+  /** 心动模式开着没有：只在开着时给爱心加那圈红橙渐变的发光边框（见 `up-next-card.css`）。 */
+  const heartbeat = usePlayer((state) => state.heartbeat);
 
   useEffect(() => {
     if (!toast) return;
@@ -657,18 +691,60 @@ function HomeCard({
           <div className="pi-home__quality" data-card-quality>
             <StatusLine song={song} />
           </div>
+          {/*
+            爱心（2026-11-11 两轮 + 2026-11-12 修正）：
+            - 实心**只**表示「已收藏」（`data-card-like`）；心动模式（`data-heartbeat`）只在
+              它下面垫一层同样大小的**空心**心形光晕（`__aura`），光从轮廓散出去，
+              所以没收藏的歌亮的是「一圈贴着爱心的光」，不会冒充实心（主人第 3 条）；
+            - 点一下要「生动」：图标弹一下（`__glyph` 换 key 重播动画）、
+              一圈心形光环往外扩（`__pulse`）、几颗火星往外飞（`__spark`）。
+            后三样都是「挂上去就播一次」的一次性动画，所以用 key 让它们每次点击重新挂载；
+            全屏禁止动效时 CSS 会把它们整组关掉（见 `up-next-card.css` 那一节）。
+          */}
           <button
             type="button"
             className="pi-home__like"
             data-card-like={liked ? 'true' : 'false'}
             data-on={liked}
+            data-heartbeat={heartbeat ? 'true' : undefined}
             aria-pressed={liked}
             title={likeTitle}
             aria-label={liked ? '取消收藏' : '收藏到我喜欢'}
-            onClick={onLike}
+            onClick={() => {
+              setLikeBurst((count) => count + 1);
+              onLike();
+            }}
             disabled={toggleLike.isPending}
           >
-            <Icon name="heart" size={16} />
+            {/* 心动模式的光晕：同一枚心形压在图标下面，光从它的轮廓散出去（光边才贴着心）。 */}
+            {heartbeat ? (
+              <span className="pi-home__like-aura" aria-hidden="true">
+                <Icon name="heart" size={16} />
+              </span>
+            ) : null}
+            <span
+              key={`glyph-${likeBurst}`}
+              className="pi-home__like-glyph"
+              /* `data-burst` 只在点过之后才有：首帧挂载时不该莫名其妙弹一下。 */
+              data-burst={likeBurst > 0 ? 'true' : undefined}
+            >
+              <Icon name="heart" size={16} />
+            </span>
+            {likeBurst > 0 ? (
+              <>
+                <span key={`pulse-${likeBurst}`} className="pi-home__like-pulse" aria-hidden="true">
+                  <Icon name="heart" size={16} />
+                </span>
+                {LIKE_SPARKS.map((spark) => (
+                  <span
+                    key={`spark-${likeBurst}-${spark.dx}-${spark.dy}`}
+                    className="pi-home__like-spark"
+                    style={sparkStyle(spark)}
+                    aria-hidden="true"
+                  />
+                ))}
+              </>
+            ) : null}
           </button>
         </div>
       </div>
@@ -682,6 +758,46 @@ function HomeCard({
 }
 
 /**
+ * 回播放页那一下，药丸要「钉在展开档」多久（ms，2026-11-11）。
+ *
+ * 为什么要钉：药丸的展开档（宽 ×1.5、高 64px）平时只由 CSS 的 `:hover` 给出来。而退场的那一层
+ * （`.pi-page-leaving` 旧页副本 / 正在淡出的 `.pi-listoverlay`）虽然整层 `pointer-events: none`，
+ * 它里面那条药丸自己声明了 `pointer-events: auto`（`styles/global.css` 的
+ * `.pi-collage-bar > .pi-home__bar`），命中因此还挂在它身上 ⇒ 底下播放页那条**整段过渡都是收起档**，
+ * 等旧层卸载（整页 `PAGE_LEAVE_MS = 640` / 浮层 320ms）之后才轮到它 `:hover`，
+ * 于是「过渡跑完还有第二段动画」：药丸从收起再长 300ms 到展开。
+ *
+ * 两条一起钉住 ⇒ 交接前后是同一个形状，两次淡出淡入叠在同一个像素位置上。
+ * 摘掉标记之后 `:hover` 接手：指针还在药丸上就一点变化都没有。
+ *
+ * 时长：要盖过最长的收场（640ms；而且真正的换页比 `arriveHome` 晚三帧 ≈50ms），再多留一点。
+ */
+const HOME_BAR_HOLD_MS = 760;
+
+/**
+ * 这一刻药丸要不要钉在展开档。
+ *
+ * **首帧就要算对**（`useState` 的惰性初值）：换页那一路里播放页是重新挂载的，若等 `useEffect`
+ * 里再置 true，挂载那一帧会先画成收起档、再「长」过去 —— 正是要消掉的那种跳。
+ */
+function useBarHold(): boolean {
+  const at = useUi((s) => s.homeBarHoldAt);
+  const [held, setHeld] = useState(() => at !== 0 && Date.now() - at < HOME_BAR_HOLD_MS);
+  useEffect(() => {
+    if (at === 0) return undefined;
+    const age = Date.now() - at;
+    if (age >= HOME_BAR_HOLD_MS) {
+      setHeld(false);
+      return undefined;
+    }
+    setHeld(true);
+    const timer = window.setTimeout(() => setHeld(false), HOME_BAR_HOLD_MS - age);
+    return () => window.clearTimeout(timer);
+  }, [at]);
+  return held;
+}
+
+/**
  * 底部浮动的进度条（用户第九轮第 1 条）。
  *
  * 第八轮按用户当时的图 1 把它做成「只留时间 + 进度条」；第九轮用户改主意了：默认收成
@@ -689,7 +805,8 @@ function HomeCard({
  * 指针停在音量键上再往上弹出一条**竖向**音量条（`input[type=range]` 用 CSS 转 90°）。
  *
  * 收起状态下这些键只是 `opacity: 0` + `pointer-events: none`，开合完全交给 CSS 的 `:hover`
- * （`.pi-home__bar` 的规则在 `styles/global.css`），所以这里不需要额外的 state。
+ * （`.pi-home__bar` 的规则在 `styles/global.css`）。唯一的例外是**回播放页的交接窗口**：
+ * 那 760ms 里由上面的 `useBarHold` 挂 `data-bar-held` 把药丸钉在展开档（原因见那段注释）。
  *
  * 进度直接读 store 里的 `positionMs`——`components/AudioEngine.tsx` 已经把 `<audio>` 的
  * `timeupdate` 回写进 `state/player.ts`（约 4Hz），所以这里**不自己 setInterval 轮询音频**。
@@ -722,6 +839,8 @@ export function HomeBar({ song }: { song: Song }): ReactNode {
    * 拖到哪儿都跟手；松手立刻恢复「指针离开就淡出」的原有行为。
    */
   const [volDragging, setVolDragging] = useState(false);
+  /** 回播放页的交接窗口里把药丸钉在展开档（见 `useBarHold` 的说明）。 */
+  const held = useBarHold();
 
   /*
    * 用户本轮第 1 条（推翻了上一轮那条的口径）：「进度条按住拖动，歌曲播放会实时变化，这个我不要。
@@ -812,7 +931,12 @@ export function HomeBar({ song }: { song: Song }): ReactNode {
   const playing = status === 'playing';
 
   return (
-    <div className="pi-home__bar" data-home-bar="true" data-playing={playing}>
+    <div
+      className="pi-home__bar"
+      data-home-bar="true"
+      data-bar-held={held ? 'true' : undefined}
+      data-playing={playing}
+    >
       {/* 药丸的常驻内容。它自己高度固定（44px）且贴着药丸下沿，所以药丸向上长高时
           这一行不动，「进度条本身长度/位置不变」这条才算真的成立。 */}
       <div className="pi-home__barlyn">
@@ -1492,9 +1616,10 @@ function Lyrics({
   /*
    * 「歌词请求挂住了」的兜底计时（本轮修「整页什么都没有」）。
    *
-   * 歌词还没回来时那块占位是**不可见**的（见下面 `body` 的注释），一旦请求真的挂住
-   * （上游没响应 / 多源匹配排队），屏幕上就只剩背景和进度条。这里在 pending 之后
-   * 2.5 秒亮一句「正在读取歌词…」，15 秒还没回来再给「重试」；一回来就清零。
+   * 2.5 秒把 `data-lyrics-waiting` 打到 `slow`（只用来保留 72px 占位、免得歌词回来时
+   * 整块跳一下），15 秒还没回来给一句「歌词一直没回来…」+「重试」；一回来就清零。
+   * **这一态不写任何加载文案**：顶部灵动岛（`LoadingIsland` →「少女祈祷中⭐」）已经在说
+   * 同一件事，页面上再挂一行「歌曲正在加载」就是重复提示（2026-11-10 主人要求）。
    * 依赖里带 `songId`：换歌要重新计时，上一首的「慢」不该算到新歌头上。
    */
   const [slowPending, setSlowPending] = useState(false);
@@ -1599,22 +1724,18 @@ function Lyrics({
   let body: ReactNode;
   if (query.isPending) {
     /*
-     * 用户第五轮第 6 / 10 条：这一态**不再**在这里写「正在读取歌词…」——
-     * 那句话交给顶部灵动岛说（`LoadingIsland`）。这里只留一块占位，免得歌词区在等待期间
-     * 整块塌掉、第一句歌词进来时又跳一下。
+     * 用户第五轮第 6 / 10 条 + 2026-11-10 主人：这一态**不写加载文案**——
+     * 顶部灵动岛（`LoadingIsland` →「少女祈祷中⭐」）已经亮着，页面上再挂一句
+     * 「歌曲正在加载 / 正在读取歌词…」就是重复提示，主人明确要求不要再出现。
      *
      * 但「一块空白」有代价：歌词请求偶尔会挂住（上游没有响应 / 多源匹配在排队），
      * 一挂十几秒，屏幕上就只剩背景和进度条 —— 看起来像「整页什么都没了」。
-     * 所以补一层**兜底文案**：等 2.5 秒还没回来才出现（正常情况下根本看不到，不会闪），
-     * 再等久了给一个「重试」按钮。
+     * 所以保留两层兜底：2.5 秒后的不可见占位（`data-lyrics-waiting='slow'`，撑住 72px），
+     * 和 15 秒后的**失败**提示 +「重试」——那不是加载提示，是「它没回来，你可以催一下」。
      */
     body = (
       <p className="pi-lyrics__hint" data-lyrics-waiting={slowPending ? 'slow' : 'fast'}>
-        {slowPending
-          ? tooSlow
-            ? '歌词一直没回来，可能上游没有响应。'
-            : '正在读取歌词…'
-          : ''}
+        {tooSlow ? '歌词一直没回来，可能上游没有响应。' : null}
         {tooSlow ? (
           <button
             type="button"
