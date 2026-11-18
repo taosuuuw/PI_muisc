@@ -345,8 +345,13 @@
 }
 .pi-fmenu__value {
   align-self: start;
-  font-size: 12px;
-  color: var(--pi-text-dim);
+  /* 副标题（当前值）原来只有 11~12px，暗档玻璃底上细得一塌糊涂（2026-11-18 主人反馈）。
+     统一抬到 13px 再加半档字重：小字加笔画厚度比单纯放大更清楚，也不容易挤版。 */
+  font-size: 13px;
+  font-weight: 500;
+  /* 这里原来读 `--pi-text-dim` —— 那枚变量全仓没有定义（声明无效、颜色靠继承），
+     干脆写正文色：行为不变，也免得下次有人以为这里真是「弱化」档。 */
+  color: var(--pi-text);
 }
 
 /*
@@ -366,7 +371,7 @@
   font-size: 19px;
 }
 .pi-fmenu__card[data-tier='hero'] .pi-fmenu__value {
-  font-size: 12.5px;
+  font-size: 13.5px;
 }
 
 /* 五、六张（2 行 3 列）：格子更窄，紧凑档再收一点，别让标题挤成两行半。 */
@@ -388,7 +393,7 @@
 }
 .pi-fmenu[data-fmenu-count='5'] .pi-fmenu__card[data-tier='compact'] .pi-fmenu__value,
 .pi-fmenu[data-fmenu-count='6'] .pi-fmenu__card[data-tier='compact'] .pi-fmenu__value {
-  font-size: 11px;
+  font-size: 12.5px;
 }
 
 /* 四张（井字）：竖版小方块。 */
@@ -413,7 +418,7 @@
   min-height: 1.35em;
 }
 .pi-fmenu__card[data-tier='compact'] .pi-fmenu__value {
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.4;
   /*
    * 值这一行**永远留两行的位置**（2 × 1.4）。卡片是 `align-content: center` 居中的：
