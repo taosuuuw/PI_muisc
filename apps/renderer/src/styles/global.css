@@ -428,10 +428,10 @@ html[data-desktop-cover='true'] * {
  *
  * 原话：「我的喜欢、听过的歌的歌曲选择页如图2所示不透明，需要改成玻璃底」。
  *
- * 这两页的平凡风格（竖排列表）原来是整屏铺在底色上的一整块不透明板。现在把**主区自己**
- * 变成一块玻璃面板：材质直接用全仓那套 `--pi-glass-*`（和浮层、卡片同一份料），
- * 于是它糊到的东西就是底下那层封面虚化（`MinePage` 里那颗 `.pi-mine-backdrop`，
- * 用当前歌曲封面 + 大半径 blur）。
+ * 这两页的平凡风格（竖排列表）原来是整屏铺在底色上的一整块不透明板。玻璃材质直接用全仓
+ * 那套 `--pi-glass-*`，糊到的东西是底下那层封面虚化（`MinePage` 里那颗
+ * `.pi-mine-backdrop`）。材质**不能挂在 .pi-main 自己身上**：.pi-main 是滚动容器，
+ * backdrop-filter 会把它变成 fixed 后代的包含块，底栏会跟着列表滚动而偏位。
  *
  * 为什么改**主区**而不是在页子里包一层 div：主区就是「这一页的可视范围」，
  * 而页子里的排版一个像素都不用动（那页里有拼贴、列表、底栏三种宿主，包一层就得改三处）。
@@ -460,10 +460,19 @@ html[data-desktop-cover='true'] * {
   margin: 0;
   border: 0;
   border-radius: 0;
-  background: var(--pi-glass-sheen), var(--pi-glass-bg-strong);
-  -webkit-backdrop-filter: var(--pi-glass-blur);
-  backdrop-filter: var(--pi-glass-blur);
+  background: transparent;
   box-shadow: none;
+}
+
+/* 玻璃材质单独一层：fixed 相对视口，不随 .pi-main 滚动；z-index -1 垫在正文下面、
+   盖在封面虚化上面（DOM 里排在 .pi-mine-backdrop 之后）。 */
+.pi-mine-glass {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--pi-glass-sheen), var(--pi-glass-bg-strong);
+  backdrop-filter: var(--pi-glass-blur);
 }
 
 /* 玻璃底下那层封面虚化：铺满视口、压到最底（`-1` 让正文与玻璃都在它上面），
@@ -1355,7 +1364,8 @@ html[data-desktop-cover='true'] * {
  * 副本的使命只是「把刚才那一屏原样端住然后淡掉」，那层垫底不属于那一屏的内容，去掉它，
  * 剩下的就与「我的歌单」这些页的退场完全一致了。
  */
-.pi-page-leaving .pi-mine-backdrop {
+.pi-page-leaving .pi-mine-backdrop,
+.pi-page-leaving .pi-mine-glass {
   display: none;
 }
 
@@ -3578,6 +3588,24 @@ body:has(.pi-immersive) .pi-home__stage {
 }
 .pi-collage-bar > .pi-home__bar {
   pointer-events: auto;
+}
+/* 歌曲浮层的底栏挂在淡出层外、压在浮层（z 18）上：整层淡出时它不变透明。 */
+.pi-collage-bar--overlay {
+  z-index: 19;
+}
+.pi-collage-bar--overlay[data-closing='true'] > .pi-home__bar {
+  pointer-events: none;
+}
+/* 回播放页的交接窗口不补间：被浮层遮住的那条立刻到展开档，揭幕时不能重新长一遍。 */
+.pi-home__bar[data-bar-held='true'],
+.pi-home__bar[data-bar-held='true']
+  :is(.pi-home__play, .pi-home__volbtn, .pi-home__prev, .pi-home__next) {
+  transition: none;
+}
+/* 浮层在场（含退场 320ms）时播放页自己那条让位，避免两条药丸叠着各动各的。 */
+.pi-app:has(.pi-listoverlay) .pi-home > .pi-home__bar {
+  visibility: hidden;
+  pointer-events: none;
 }
 /* 第 7 轮那条「交叠淡入」**故意不动这条底栏**：它跟播放页自己那条 `.pi-home__bar` 是同一个
    组件、同一个位置（`BottomBar` 注释：「与歌曲播放页逐像素一致」），而播放页那条在

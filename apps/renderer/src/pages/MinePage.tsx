@@ -412,6 +412,9 @@ export function MinePage({ tab }: MinePageProps): ReactNode {
           style={{ backgroundImage: `url("${playingCover}")` }}
         />
       ) : null}
+      {/* 玻璃材质单独挂固定层：.pi-main 是滚动容器，backdrop-filter 不能加在它身上，
+          否则底栏的 fixed 会改成相对滚动内容定位，滚动时跟着偏位。 */}
+      {glassList ? <div className="pi-mine-glass" aria-hidden="true" /> : null}
       {/*
        * 主人第 11 轮第 1 条：「图1 红色框选部分应改成和其他歌单一样的歌单封面加上歌单名的形式」
        * —— 红圈圈的就是这两行（页面大标题 + 副标题）。「我的喜欢」这一页改成下面的抬头

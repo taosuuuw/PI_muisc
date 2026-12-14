@@ -111,6 +111,7 @@ export function SongListOverlay(): ReactNode {
 
   if (shownPlaylist !== null) {
     return (
+      <>
       <div
         className={collage ? 'pi-listoverlay pi-listoverlay--collage' : 'pi-listoverlay'}
         data-song-list-overlay="true"
@@ -130,12 +131,10 @@ export function SongListOverlay(): ReactNode {
           {/* key：换一个歌单就整块重挂，滚动位置、加载更多、拖拽焦点全部回到初始态。 */}
           <PlaylistDetail key={shownPlaylist.id} playlist={shownPlaylist} onClose={closePlaylist} />
         </div>
-        {/* 第十八轮第 5/8/10 条（用户 m01482）：歌单页底部也要有那条药丸（与播放页同款，
-            常态只留进度条），点它回歌曲播放页 —— `BottomBar` 自己会把这层浮层收掉。
-            挂在浮层内是为了盖在玻璃之上；`.pi-collage-bar` 的 fixed 定位在浮层的
-            堆叠上下文里照样成立（浮层 z-index 18）。 */}
-        <BottomBar />
       </div>
+      {/* 底栏挂在淡出层外：整层淡出时它不跟着变透明，退场 320ms 里保持同一形状。 */}
+      <BottomBar overlay closing={closing} />
+      </>
     );
   }
 
@@ -299,6 +298,7 @@ function SongsListOverlay({ target, onClose, closing }: SongsListProps): ReactNo
   }, [kind, collage, list.length, loading, failure, current?.name]);
 
   return (
+    <>
     <div
       className={collageCls}
       data-song-list-overlay="true"
@@ -420,13 +420,9 @@ function SongsListOverlay({ target, onClose, closing }: SongsListProps): ReactNo
           )}
         </div>
       </div>
-      {/* **用户 m00341 第 2 条**：「（每日推荐歌单页）底部也没有进度条部件」。
-          歌单那一档（上面 `:80`）一直挂着它，`--songs` 这一档（当前播放 / 每日推荐）漏了 ——
-          用户要的是「和歌曲播放页一致的那条药丸」，所以这里补上同一个 `BottomBar`：
-          它自己 `position: fixed`、没在播歌时返回 null，行为与歌单档 / 我的喜欢页逐像素一致。
-          平凡档的列表要在 CSS 里给正文垫出它的高度（`overlays.css` 的 `[data-songs]` 那条），
-          先锋档的拼贴本来就是绝对定位铺满，不受影响。 */}
-      <BottomBar />
     </div>
+    {/* 底栏挂在淡出层外：退场 320ms 里它保持展开档，随后与播放页药丸同帧交接。 */}
+    <BottomBar overlay closing={closing} />
+    </>
   );
 }
