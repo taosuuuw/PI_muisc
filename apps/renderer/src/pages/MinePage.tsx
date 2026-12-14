@@ -612,8 +612,9 @@ export function MinePage({ tab }: MinePageProps): ReactNode {
               2026-11-11 主人：「最近听过的界面没有底部的进度条要补上」——所以 `recent`
               也加进来：它和「我的喜欢」是同一个列表/拼贴身体，形状一致，
               「点药丸回播放页」这件事在这一页同样成立。
+              「我的歌单」页也补上同一条底栏：四个分页统一挂载，
               `BottomBar` 自己在没有在播歌曲时返回 null。 */}
-          {tab === 'like' || tab === 'download' || tab === 'recent' ? <BottomBar /> : null}
+          <BottomBar />
 
           {tab === 'playlists' ? (
             <AsyncSection isPending={playlists.isPending} error={playlists.error}>

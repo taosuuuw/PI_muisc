@@ -3293,10 +3293,10 @@ body:has(.pi-immersive) .pi-home__stage {
   padding: 0;
   /* 药丸：999px 在任何高度下都是完美胶囊（悬停会往上长高 12px）。 */
   border-radius: 999px;
-  /* 第十轮第 2 条（用户 m02362）：进度条也换成「透光玻璃」，底下的封面颜色透上来 */
+  /* 第十轮第 2 条（用户 m02362）：进度条也换成「透光玻璃」，底下的封面颜色透上来。
+     只写标准属性：重复写 -webkit- 时构建会把它合并成只剩前缀版，Electron 里模糊失效。 */
   background: var(--pi-glass-bg-light);
   backdrop-filter: var(--pi-glass-blur-light);
-  -webkit-backdrop-filter: var(--pi-glass-blur-light);
   border: 1px solid var(--pi-glass-border-light);
   box-shadow: var(--pi-glass-highlight), var(--pi-shadow-slots);
   /* 第十三轮第 3 条（用户 m04663）：「底部进度条部件在鼠标悬停时变大一点」——
