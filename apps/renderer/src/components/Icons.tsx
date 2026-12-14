@@ -64,7 +64,9 @@ export type IconName =
   | 'upload'
   | 'database'
   /* 桌面透明（2026-11-11）：一块显示器 + 底座，功能菜单里「桌面透明」那张卡用。 */
-  | 'monitor';
+  | 'monitor'
+  /** 加歌成功反馈：一枚对勾。 */
+  | 'check';
 
 const PATHS: Record<IconName, string> = {
   search: 'M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14zM20 20l-3.8-3.8',
@@ -165,6 +167,7 @@ const PATHS: Record<IconName, string> = {
     'M12 3.6c4.1 0 7 1 7 2.2S16.1 8 12 8 5 7 5 5.8s2.9-2.2 7-2.2zM5 5.8v12.4c0 1.2 2.9 2.2 7 2.2s7-1 7-2.2V5.8M5 12c0 1.2 2.9 2.2 7 2.2s7-1 7-2.2',
   /* 显示器：一块屏 + 中间支架 + 底座（线描画法，圆角由 `strokeLinejoin` 补）。 */
   monitor: 'M4 5.5h16v10H4zM12 15.5V19M9 19h6',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
 };
 
 /**

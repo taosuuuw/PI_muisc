@@ -523,10 +523,24 @@ export class NcmClient {
     const raw = asRecord(
       await this.call('/playlist/tracks', { op, pid: playlistId, tracks: trackIds.join(',') }),
     );
-    const code = asNumber(raw?.['code']);
-    if (code !== 200) {
+    /* 这个模块的返回比别的接口多包一层（`NeteaseCloudMusicApi/module/playlist_tracks.js`）：
+       成功时是 `{ status: 200, body: { status: 200, body: <上游响应>, cookie } }`，
+       失败时是 `{ status: 200, body: <上游错误体> }`。直接读顶层 `code` 永远读不到，
+       于是「其实已经加进去了」也会被当成失败——日志里那条 `code: undefined` 就是这个。 */
+    const inner = asRecord(raw?.['body']);
+    const payload = asRecord(inner?.['body']) ?? inner ?? raw;
+    const code =
+      asNumber(payload?.['code']) ?? asNumber(inner?.['code']) ?? asNumber(raw?.['code']);
+    const wrapperStatus = asNumber(raw?.['status']);
+    const success =
+      code === 200 ||
+      code === 0 ||
+      (code === undefined && (wrapperStatus === undefined || wrapperStatus === 200));
+    if (!success) {
       throw new NcmApiError(
-        extractMessage(raw) ??
+        extractMessage(payload) ??
+          extractMessage(inner) ??
+          extractMessage(raw) ??
           (op === 'add' ? '加进歌单失败（可能是未登录或没有权限）' : '从歌单里删除失败'),
         '/playlist/tracks',
         code,

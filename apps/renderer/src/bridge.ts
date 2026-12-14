@@ -55,10 +55,15 @@ export function subscribeEvent<K extends EventName>(
   return bridge.on(event, (payload: unknown) => listener(payload as EventMap[K]));
 }
 
-/** Electron 会把主进程异常包成 "Error invoking remote method 'x': Error: <真实消息>"，这里剥掉外层。 */
+/**
+ * Electron 会把主进程异常包成 "Error invoking remote method 'x': Error: <真实消息>"，
+ * 自定义错误还会留下 `NcmApiError: ` 这类类名前缀；这里把外层和类名都剥掉，只显示人话。
+ */
 export function errorMessage(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
-  return error.message.replace(/^Error invoking remote method '[^']*':\s*/, '');
+  return error.message
+    .replace(/^Error invoking remote method '[^']*':\s*/, '')
+    .replace(/^(?:(?:[A-Za-z_$][\w$]*)?(?:Error|Exception)):\s*/, '');
 }
 
 export { CH, EVT };

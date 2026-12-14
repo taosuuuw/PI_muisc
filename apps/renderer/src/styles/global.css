@@ -3064,6 +3064,13 @@ html[data-desktop-cover='true'] * {
 .pi-home__card:hover {
   box-shadow: var(--pi-glass-highlight), var(--pi-shadow-slots-hover);
 }
+.pi-home__card[data-covered='true'] {
+  opacity: 0;
+  transform: none;
+  pointer-events: none;
+  /* 只淡出、不位移：卡片自己也带 backdrop-filter，边动边重新采样会很卡。 */
+  transition: opacity 0.16s ease;
+}
 /* 封面缩略图：冒烟脚本要找的 `.pi-home__cover` 就是它（别改名） */
 .pi-home__cover {
   flex: 0 0 auto;
@@ -4159,7 +4166,8 @@ html[data-desktop-cover='true'] * {
   .pi-home__volpop,
   /* 第二十一轮第 3 条那条「回播放页」的薄幕同样关掉（它会变成一闪）。
      沉浸式背景的绽开已在第二十七轮整条删除，这里不再需要为它留位。 */
-  .pi-page-arrive-veil {
+  .pi-page-arrive-veil,
+  .pi-addtracks__success {
     transition: none;
     animation: none;
   }
@@ -4284,7 +4292,7 @@ html[data-desktop-cover='true'] * {
   font-size: 12.5px;
 }
 
-/* ---- 主页右侧滑出面板（评论 / 歌曲信息） -------------------------- */
+/* ---- 主页滑出面板（评论在左 / 歌曲信息在右） ---------------------- */
 .pi-home__drawer {
   position: absolute;
   right: 0;
@@ -4302,42 +4310,44 @@ html[data-desktop-cover='true'] * {
   border-top-left-radius: var(--pi-glass-radius);
   border-bottom-left-radius: var(--pi-glass-radius);
   box-shadow: var(--pi-glass-highlight), var(--pi-glass-shadow);
+  will-change: transform, opacity;
   animation: pi-drawer-in 0.22s ease both;
 }
 @keyframes pi-drawer-in {
   from {
     opacity: 0;
-    transform: translateX(26px);
+    transform: translate3d(26px, 0, 0);
   }
   to {
     opacity: 1;
-    transform: none;
+    transform: translate3d(0, 0, 0);
   }
 }
-/* 用户 m02898 第 7 条（参考图）：评论面板原来 `top: 0`，顶边与窗口顶边齐平，
-   正好顶到右上角那三个自绘窗口键（最小化 / 最大化 / 关闭）底下。这里只把**评论**
-   这一档的顶边下移到「三键底边 + 8px 呼吸」处，让它像一张从下方一点开始的面板。
-   `bottom: 0` 一个像素都不动：绝对定位上下都钉住，顶边下移多少、高度就自动少多少，
-   不会从窗口底部溢出去；底部进度条药丸与抽屉的层级（药丸 9 > 抽屉 8）也照旧。
-
-   三键几何的出处（**只读，三键那几段一个字没改**）：
-     · `.pi-windowcontrols`（global.css:168-175）`top: 0`；右侧那一档
-       `.pi-windowcontrols--right`（global.css:199-208）`padding: 2px 8px`、`border: 0`；
-     · `.pi-windowcontrols__btn`（global.css:222-224）`height: 34px`。
-   ⇒ 三键面板高 = 2 + 34 + 2 = 38px，底边落在窗口 y = 38px（冒烟探针同样把尺寸
-   钉在 `size=42x34`，见 apps/desktop/src/main/index.ts:2427）。
-   两档排版（`[data-ui-style='plain'|'avant']`）与亮/暗主题（`[data-theme]`）都走这一条：
-   styles/ 全目录里针对 `.pi-home__drawer` 的 `top` 只有 global.css:3534 一处定义，
-   没有任何 `[data-ui-style]` / `[data-theme]` 的覆盖，所以单条规则两档两主题同时成立。 */
+@keyframes pi-drawer-in-left {
+  from {
+    opacity: 0;
+    transform: translate3d(-26px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+/* 评论面板从左侧滑出并占住歌曲名片原来的位置；歌曲信息仍在右侧。 */
 .pi-home__drawer[data-panel='comments'] {
-  /* 与三键同源的尺寸（三键改大改小时这两行要跟着对；仍然不要去改三键本身的样式）。 */
-  --pi-windowcontrols-btn-height: 34px;
-  --pi-windowcontrols-pad-y: 2px;
-  /* 面板顶边相对窗口顶边的内缩量 = 三键底边 + 8px 呼吸。 */
-  --pi-comments-top-inset: calc(
-    var(--pi-windowcontrols-btn-height) + var(--pi-windowcontrols-pad-y) * 2 + 8px
-  );
-  top: var(--pi-comments-top-inset);
+  left: 0;
+  right: auto;
+  top: 0;
+  border: 0;
+  border-right: 1px solid var(--pi-glass-border);
+  border-radius: 0 var(--pi-glass-radius) var(--pi-glass-radius) 0;
+  /* 40px 的实时背景模糊在滑动时每帧都要重采样，是这一下卡顿的主因；
+     去掉模糊后补一层近乎不透明的底色，深色主题下也不会把歌词透出来。 */
+  background-color: color-mix(in srgb, var(--pi-bg) 88%, transparent);
+  background-image: var(--pi-glass-sheen);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  animation-name: pi-drawer-in-left;
 }
 .pi-home__drawer-head {
   display: flex;
@@ -4553,6 +4563,39 @@ html[data-desktop-cover='true'] * {
 }
 .pi-addtracks__error {
   margin: 0;
+}
+.pi-addtracks__success {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--pi-primary) 45%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--pi-primary) 13%, transparent);
+  color: var(--pi-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  animation: pi-addtracks-success-in 0.24s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+.pi-addtracks__success-icon {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--pi-primary);
+  color: #fff;
+}
+@keyframes pi-addtracks-success-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 /* 空歌单卡片（歌单详情里）：点一下直接开加歌面板。 */

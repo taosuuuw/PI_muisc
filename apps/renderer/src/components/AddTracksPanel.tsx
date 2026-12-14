@@ -8,6 +8,8 @@ import { SongCards } from './SongCards';
 
 export interface AddTracksPanelProps {
   playlistId: number;
+  /** 歌单名：加歌成功时在提示里明确说出加进了哪个歌单。 */
+  playlistName?: string;
   onClose: () => void;
   /** 成功加进去一首：调用方据此把曲目列表重新拉一遍。 */
   onAdded: () => void;
@@ -34,11 +36,23 @@ const DEBOUNCE_MS = 220;
  * `data-addtracks-row={song.id}` 与 `data-addtracks-add={song.id}` 语义仍在（点它 = 点这张卡），
  * 另外多一个 `data-addtracks-added`（`'true'` = 这一首已经加进去了）。
  */
-export function AddTracksPanel({ playlistId, onClose, onAdded }: AddTracksPanelProps): ReactNode {
+export function AddTracksPanel({
+  playlistId,
+  playlistName,
+  onClose,
+  onAdded,
+}: AddTracksPanelProps): ReactNode {
   const [input, setInput] = useState('');
   const [keywords, setKeywords] = useState('');
   const [added, setAdded] = useState<number[]>([]);
+  const [notice, setNotice] = useState<{ song: string; nonce: number } | null>(null);
   const edit = useEditPlaylistTracks();
+
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = window.setTimeout(() => setNotice(null), 2800);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   // 输入去抖：每敲一个字都打一次搜索接口既慢又容易被上游限流。
   useEffect(() => {
@@ -62,6 +76,7 @@ export function AddTracksPanel({ playlistId, onClose, onAdded }: AddTracksPanelP
       {
         onSuccess: () => {
           setAdded((prev) => (prev.includes(song.id) ? prev : [...prev, song.id]));
+          setNotice({ song: song.name, nonce: Date.now() });
           onAdded();
         },
       },
@@ -98,6 +113,23 @@ export function AddTracksPanel({ playlistId, onClose, onAdded }: AddTracksPanelP
         <div className="pi-card pi-placeholder pi-addtracks__error">
           <strong>加歌失败</strong>
           <span>{errorMessage(edit.error)}</span>
+        </div>
+      ) : null}
+
+      {notice ? (
+        <div
+          key={notice.nonce}
+          className="pi-addtracks__success"
+          data-addtracks-success="true"
+          role="status"
+          aria-live="polite"
+        >
+          <span className="pi-addtracks__success-icon" aria-hidden="true">
+            <Icon name="check" size={14} />
+          </span>
+          <span>
+            已加入{playlistName ? `「${playlistName}」` : '歌单'}：{notice.song}
+          </span>
         </div>
       ) : null}
 

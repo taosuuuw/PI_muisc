@@ -49,8 +49,7 @@ import './styles/song-list.css';
 // 同样排在末尾：新 class 前缀没有历史取值要覆盖，放这里只为顺序稳定。
 import './styles/download-list.css';
 // 用户 m02898 第 3 条：「收藏到歌单」的选歌单浮窗（`components/PlaylistPickerOverlay.tsx`）。
-// 同样是新 class 前缀（`.pi-picker*`），没有历史取值要覆盖；放末尾只为顺序稳定——
-// 那条要压 `.pi-home__toast` 的规则自带两个类名（`.pi-home__toast.pi-picker-toast`），不吃顺序。
+// 同样是新 class 前缀（`.pi-picker*`），没有历史取值要覆盖；放末尾只为顺序稳定。
 import './styles/playlist-picker.css';
 // 先锋档的第二套皮「莱茵风」（`components/RhineLayer.tsx` + `src/rhine/*`）：
 // 波浪流动式 CD 盒阵列的外壳与三层浮层（列名牌 / 右侧详情栏 / 完整曲目单）。

@@ -165,18 +165,6 @@ export function HomePage(): ReactNode {
    * `onAddToPlaylist` 回调上来。
    */
   const [pickerOpen, setPickerOpen] = useState(false);
-  /**
-   * 加歌成功的轻提示。名片里那条 `toast`（`.pi-home__toast`）是 `HomeCard` 自己的状态，
-   * 而浮窗是页面级的，所以这里另存一句、复用同一个类名（位置由 `styles/playlist-picker.css` 的
-   * `.pi-picker-toast` 挪到窗口底部居中）。
-   */
-  const [pickerToast, setPickerToast] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!pickerToast) return undefined;
-    const timer = window.setTimeout(() => setPickerToast(null), 2200);
-    return () => window.clearTimeout(timer);
-  }, [pickerToast]);
 
   if (!song) return <EmptyStage />;
 
@@ -290,16 +278,8 @@ export function HomePage(): ReactNode {
         <PlaylistPickerOverlay
           songId={song.id}
           onClose={() => setPickerOpen(false)}
-          onAdded={(playlistName) => {
-            setPickerOpen(false);
-            setPickerToast(`已添加到「${playlistName}」`);
-          }}
+          onAdded={() => setPickerOpen(false)}
         />
-      ) : null}
-      {pickerToast ? (
-        <p className="pi-home__toast pi-picker-toast" data-picker-toast="true" role="status">
-          {pickerToast}
-        </p>
       ) : null}
     </section>
   );
@@ -547,7 +527,8 @@ function HomeCard({
   // 这一档在「藏 → 露」那一刻定档、整段露出期间不变：切歌那次露出满 5s 后 `revealed` 会落回，
   // 指针要是正好还靠在名片附近，`data-reveal` 仍为真而 `data-handoff` 会翻一次 ——
   // animation-name 一变动画就要重播（卡片先掉下去再冒上来）。定档之后这件事不会发生。
-  const shown = revealed || near;
+  // 评论面板占住左侧时，歌曲名片必须让位（否则会从面板底下露出半截）。
+  const shown = panel !== 'comments' && (revealed || near);
   const handoffRef = useRef(false);
   const shownRef = useRef(false);
   if (shown && !shownRef.current) handoffRef.current = revealed;
@@ -560,6 +541,7 @@ function HomeCard({
       data-home-card="true"
       data-reveal={shown}
       data-near={near}
+      data-covered={panel === 'comments' ? 'true' : undefined}
       data-handoff={handoffRef.current ? 'true' : 'false'}
     >
       {/* 第十二轮第 4 条（用户 m04193）：封面挪到名片顶部并占满卡片宽（约 170 CSS px），
@@ -1764,13 +1746,22 @@ function Lyrics({
   );
 }
 
-/** 右侧滑出面板：评论 / 歌曲信息（含音源解析过程）。 */
+/** 滑出面板：评论在左、歌曲信息在右（含音源解析过程）。 */
 function Panel({ song }: { song: Song }): ReactNode {
   const panel = useUi((s) => s.homePanel);
   const setHomePanel = useUi((s) => s.setHomePanel);
   if (panel === 'none') return null;
   return (
-    <aside className="pi-home__drawer" data-panel={panel}>
+    <aside
+      className="pi-home__drawer"
+      data-panel={panel}
+      /* 评论面板滑动时不做实时模糊（构建器对标准属性只留了 -webkit 前缀，这里补死）。 */
+      style={
+        panel === 'comments'
+          ? { backdropFilter: 'none', WebkitBackdropFilter: 'none' }
+          : undefined
+      }
+    >
       <header className="pi-home__drawer-head">
         <h2>{panel === 'comments' ? '评论' : '歌曲信息'}</h2>
         <button

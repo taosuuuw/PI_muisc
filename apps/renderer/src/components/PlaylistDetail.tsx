@@ -319,6 +319,7 @@ export function PlaylistDetail({ playlist, onClose }: PlaylistDetailProps) {
         {adding ? (
           <AddTracksPanel
             playlistId={playlist.id}
+            playlistName={playlist.name}
             onClose={() => setAdding(false)}
             onAdded={() => {
               // 加完一首就把累加出来的列表清掉、从第 0 页重拉：新歌的位置由云端决定，
