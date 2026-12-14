@@ -51,6 +51,8 @@ const EXIT_MS = 180;
 const CARD_REMOVE_MS = 180;
 /** 目录里那一行「刚收编」的高亮时长。 */
 const ROW_ARRIVE_MS = 620;
+/** 点击卡片后，副标题先翻回去的等待时长（与关闭态 0.28s 过渡对齐）。 */
+const CARD_SUBTITLE_CLOSE_MS = 300;
 
 /**
  * 每张卡上那行「当前值」。
@@ -161,6 +163,14 @@ export function FeatureMenu(): ReactNode {
   /** 等待「飞出动画」播完才真正删除的那张卡：菜单若在 180ms 内被关掉，卸载时要补删。 */
   const pendingRemoveRef = useRef<FeatureId | null>(null);
   const arriveTimerRef = useRef(0);
+  /** 点击卡片时正在刷新副标题的那一张：先隐藏，等新值到了再翻开。 */
+  const [subtitleRefresh, setSubtitleRefresh] = useState<{
+    id: FeatureId;
+    before: string;
+    closed: boolean;
+  } | null>(null);
+  const subtitleCloseTimerRef = useRef(0);
+  const subtitleOpenTimerRef = useRef(0);
   /** 拖着菜单卡片压在目录上时，目录里先空出的插入位置（行会跟着让位）。 */
   const [catalogPlaceholder, setCatalogPlaceholder] = useState<number | null>(null);
   /** 目录行 DOM（FLIP 要按 id 找元素）。 */
@@ -302,10 +312,16 @@ export function FeatureMenu(): ReactNode {
     };
   }, [open]);
 
-  // 打开时把焦点放到面板上：Tab 能挨个走到卡片（卡片自己是可聚焦的）。
+  // 打开时把焦点放到面板上；关闭时把副标题刷新状态和计时器一起收干净。
   useEffect(() => {
-    if (open) boardRef.current?.focus();
-    else setPickerOpen(false);
+    if (open) {
+      boardRef.current?.focus();
+      return;
+    }
+    setPickerOpen(false);
+    window.clearTimeout(subtitleCloseTimerRef.current);
+    window.clearTimeout(subtitleOpenTimerRef.current);
+    setSubtitleRefresh(null);
   }, [open]);
 
   /*
@@ -325,6 +341,8 @@ export function FeatureMenu(): ReactNode {
       window.clearTimeout(exitTimerRef.current);
       window.clearTimeout(removeTimerRef.current);
       window.clearTimeout(arriveTimerRef.current);
+      window.clearTimeout(subtitleCloseTimerRef.current);
+      window.clearTimeout(subtitleOpenTimerRef.current);
       // 菜单在「飞出动画」播完前被关掉：补上这次删除，别让用户的操作白做。
       if (pendingRemoveRef.current !== null) {
         useFeatureMenu.getState().toggleFeature(pendingRemoveRef.current);
@@ -403,6 +421,16 @@ export function FeatureMenu(): ReactNode {
       });
     }
   }, [catalogPlaceholder, features]);
+
+  useEffect(() => {
+    if (subtitleRefresh === null || !subtitleRefresh.closed) return;
+    if (featureValue(subtitleRefresh.id, context) === subtitleRefresh.before) return;
+    const id = subtitleRefresh.id;
+    window.clearTimeout(subtitleOpenTimerRef.current);
+    subtitleOpenTimerRef.current = window.setTimeout(() => {
+      setSubtitleRefresh((cur) => (cur !== null && cur.id === id ? null : cur));
+    }, 60);
+  }, [subtitleRefresh, rainOn, closeToBackground, introOn, lowPerfOn, poster, heartbeat.on, heartbeat.busy, heartbeat.pending, desktopTransparentOn, windowTransparent]);
 
   if (!open) return null;
 
@@ -483,6 +511,21 @@ export function FeatureMenu(): ReactNode {
       default:
         return;
     }
+  };
+
+  /** 点击卡片：先收起副标题并执行动作，等新值落到界面后再翻开。 */
+  const activate = (id: FeatureId): void => {
+    window.clearTimeout(subtitleCloseTimerRef.current);
+    window.clearTimeout(subtitleOpenTimerRef.current);
+    const before = featureValue(id, context);
+    setSubtitleRefresh({ id, before, closed: false });
+    subtitleCloseTimerRef.current = window.setTimeout(() => {
+      setSubtitleRefresh((cur) => (cur !== null && cur.id === id ? { ...cur, closed: true } : cur));
+      subtitleOpenTimerRef.current = window.setTimeout(() => {
+        setSubtitleRefresh((cur) => (cur !== null && cur.id === id ? null : cur));
+      }, 450);
+    }, CARD_SUBTITLE_CLOSE_MS);
+    run(id);
   };
 
   /**
@@ -647,7 +690,7 @@ export function FeatureMenu(): ReactNode {
     slotsRef.current = [];
     // 没拖动过 = 一次点击（阈值以内的小抖动也算点击）。
     if (!drag.moved) {
-      run(id);
+      activate(id);
       return;
     }
     if (droppedOnCatalog) {
@@ -1014,6 +1057,11 @@ export function FeatureMenu(): ReactNode {
                 {features.map((id, index) => {
                   const definition = featureDefinition(id);
                   if (definition === null) return null;
+                  const currentValue = featureValue(id, context);
+                  const shownValue =
+                    subtitleRefresh !== null && subtitleRefresh.id === id && !subtitleRefresh.closed
+                      ? subtitleRefresh.before
+                      : currentValue;
                   const offset = dragging !== null && dragging.id === id ? dragging : null;
                   // 拖动中：跟手的位移；没被拖但有预览位移：滑到让出来的槽上。
                   const shift = offset === null ? previewShifts.get(id) : undefined;
@@ -1046,10 +1094,11 @@ export function FeatureMenu(): ReactNode {
                       data-tier={tier}
                       data-dragging={offset !== null ? 'true' : 'false'}
                       data-removing={removing === id ? 'true' : 'false'}
+                      data-subtitle={subtitleRefresh?.id === id ? 'closed' : undefined}
                       style={style}
                       role="button"
                       tabIndex={0}
-                      aria-label={`${definition.label}：${featureValue(id, context)}`}
+                      aria-label={`${definition.label}：${currentValue}`}
                       onPointerDown={(event) => onCardPointerDown(event, id, index)}
                       onPointerMove={(event) => onCardPointerMove(event, id)}
                       onPointerUp={(event) => onCardPointerEnd(event, id)}
@@ -1067,28 +1116,33 @@ export function FeatureMenu(): ReactNode {
                         // 阶段，比这里早），在这里拦也拦不住，索性不让空格兼作执行键。
                         if (event.key !== 'Enter') return;
                         event.preventDefault();
-                        run(id);
+                        activate(id);
                       }}
                     >
                       <span className="pi-fmenu__grip" aria-hidden="true">
                         <Icon name="grip" size={12} />
                       </span>
-                      <span className="pi-fmenu__icon" aria-hidden="true">
-                        <Icon
-                          name={definition.icon}
-                          size={tier === 'hero' ? 26 : tier === 'compact' ? 20 : 22}
-                        />
-                      </span>
-                      <span className="pi-fmenu__label">{definition.label}</span>
-                      {/* key 用值本身：切换开关时这个 span 重新挂载，播一下「弹出来」——
-                        否则新文字是瞬间替换的，看着像假数据。 */}
-                      <span
-                        key={featureValue(id, context)}
-                        className="pi-fmenu__value"
-                        data-fmenu-value={id}
-                      >
-                        {featureValue(id, context)}
-                      </span>
+                      <div className="pi-fmenu__flip">
+                        <div className="pi-fmenu__face pi-fmenu__face--front">
+                          <span className="pi-fmenu__icon" aria-hidden="true">
+                            <Icon
+                              name={definition.icon}
+                              size={tier === 'hero' ? 26 : tier === 'compact' ? 20 : 22}
+                            />
+                          </span>
+                          <span className="pi-fmenu__label">{definition.label}</span>
+                        </div>
+                        <div className="pi-fmenu__face pi-fmenu__face--back" aria-hidden="true">
+                          {/* key 用值本身：切换开关时这个 span 重新挂载，播一下「弹出来」。 */}
+                          <span
+                            key={shownValue}
+                            className="pi-fmenu__value"
+                            data-fmenu-value={id}
+                          >
+                            {shownValue}
+                          </span>
+                        </div>
+                      </div>
                     </div>
                   );
                   // 永远返回数组：形状稳定，插入预览的空位来去不会让这张卡重挂载。

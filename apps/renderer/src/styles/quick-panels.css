@@ -60,7 +60,8 @@
    */
   border: 1px solid var(--pi-glass-border);
   border-radius: var(--pi-glass-radius);
-  background: var(--pi-glass-bg-strong);
+  /* 快捷设置与上划歌单卡共用同一套暖棕磨砂外壳。 */
+  background: var(--pi-quick-settings-bg);
   /* 仅 Electron/Chromium：标准属性放在唯一一处，避免构建把重复声明合并成 -webkit-。 */
   backdrop-filter: var(--pi-glass-blur-strong);
   box-shadow: var(--pi-glass-highlight), var(--pi-glass-shadow);
@@ -81,8 +82,6 @@
  */
 .pi-quick-card--settings {
   width: min(400px, 92vw);
-  /* 暖棕玻璃外壳（参考图：深棕底，按钮只比它亮一档）。 */
-  background: var(--pi-quick-settings-bg);
 }
 
 @keyframes pi-quick-card-in {
@@ -203,8 +202,8 @@
   gap: 6px;
   padding: 12px 6px 10px;
   border: 1px solid transparent;
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--pi-surface) 62%, transparent);
+  border-radius: 16px;
+  background: var(--pi-glass-bg-quick-item);
   color: var(--pi-text);
   cursor: pointer;
   transition:
@@ -215,8 +214,8 @@
 
 .pi-quick-item:hover {
   transform: translateY(-1px);
-  background: var(--pi-primary-weak);
-  box-shadow: var(--pi-shadow-card);
+  background: var(--pi-quick-item-hover-bg);
+  box-shadow: none;
 }
 
 .pi-quick-item__icon {
@@ -225,9 +224,9 @@
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--pi-surface) 78%, transparent);
-  box-shadow: var(--pi-glass-edge);
-  color: var(--pi-primary-deep);
+  background: transparent;
+  box-shadow: none;
+  color: var(--pi-text);
 }
 
 /*

@@ -51,9 +51,9 @@
   padding: 18px 22px 16px;
   border: 1px solid var(--pi-glass-border);
   border-radius: var(--pi-glass-radius);
-  background: var(--pi-glass-bg-strong);
+  /* 与快捷设置共用同一套暖棕玻璃外壳。 */
+  background: var(--pi-quick-settings-bg);
   backdrop-filter: var(--pi-glass-blur-strong);
-  -webkit-backdrop-filter: var(--pi-glass-blur-strong);
   box-shadow: var(--pi-glass-highlight), var(--pi-glass-shadow);
   outline: none;
   /* 入场保持原来的样子：原地轻轻上浮 + 放大（高度变化另有 height 过渡）。 */
@@ -150,9 +150,9 @@
   width: 30px;
   height: 30px;
   padding: 0;
-  border: 1px solid color-mix(in srgb, var(--pi-text) 10%, transparent);
+  border: 1px solid var(--pi-glass-border);
   border-radius: 50%;
-  background: color-mix(in srgb, var(--pi-surface) 60%, transparent);
+  background: color-mix(in srgb, var(--pi-surface) 58%, transparent);
   color: var(--pi-text);
   cursor: pointer;
   transition:
@@ -161,7 +161,7 @@
 }
 .pi-fmenu__manage:hover,
 .pi-fmenu__close:hover {
-  background: color-mix(in srgb, var(--pi-primary) 16%, var(--pi-surface));
+  background: var(--pi-primary-weak);
 }
 /*
  * 目录打开时只换底色，**不把「＋」转成「×」** —— 主人报过：它和右边的关闭键
@@ -231,23 +231,16 @@
  */
 .pi-fmenu__card {
   position: relative;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: auto auto;
-  align-content: center;
-  align-items: center;
-  column-gap: 12px;
-  row-gap: 1px;
+  display: block;
   min-width: 0;
   min-height: 0;
+  perspective: 900px;
   padding: 10px 16px;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--pi-text) 8%, transparent);
-  border-radius: 18px;
-  background: color-mix(in srgb, var(--pi-surface) 78%, transparent);
-  box-shadow:
-    var(--pi-glass-edge),
-    0 12px 28px rgba(20, 30, 45, 0.12);
+  border: 1px solid transparent;
+  border-radius: 16px;
+  background: var(--pi-glass-bg-quick-item);
+  box-shadow: none;
   color: var(--pi-text);
   cursor: grab;
   touch-action: none;
@@ -257,14 +250,80 @@
     box-shadow 0.16s ease,
     background 0.16s ease;
 }
-/* 悬停：抬起一点、阴影加深。 */
+.pi-fmenu__flip {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  perspective: 600px;
+}
+.pi-fmenu__face {
+  min-width: 0;
+  max-width: 100%;
+  display: grid;
+  align-content: center;
+  align-items: center;
+  justify-items: center;
+  text-align: center;
+}
+.pi-fmenu__face--front {
+  flex: none;
+  width: 100%;
+  grid-template-columns: auto auto;
+  justify-content: center;
+  column-gap: 12px;
+  transition: transform 0.42s cubic-bezier(0.22, 0.8, 0.22, 1);
+}
+.pi-fmenu__face--back {
+  width: 100%;
+  max-height: 0;
+  margin-top: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform-origin: 50% 100%;
+  transform: translateY(4px) rotateX(-82deg);
+  transition:
+    max-height 0.42s cubic-bezier(0.22, 0.8, 0.22, 1),
+    margin-top 0.42s cubic-bezier(0.22, 0.8, 0.22, 1),
+    transform 0.42s cubic-bezier(0.22, 0.8, 0.22, 1),
+    opacity 0.26s ease;
+}
+.pi-fmenu__card:not([data-dragging='true']):hover .pi-fmenu__face--front,
+.pi-fmenu__card:not([data-dragging='true']):focus-visible .pi-fmenu__face--front {
+  transform: translateY(-4px);
+}
+.pi-fmenu__card:not([data-dragging='true']):hover .pi-fmenu__face--back,
+.pi-fmenu__card:not([data-dragging='true']):focus-visible .pi-fmenu__face--back {
+  max-height: 56px;
+  margin-top: 6px;
+  opacity: 1;
+  transform: translateY(0) rotateX(0deg);
+}
+/* 悬停：与快捷设置选项一致，只把暖色底提亮一档。 */
 .pi-fmenu__card:hover {
-  box-shadow:
-    var(--pi-glass-edge),
-    0 18px 34px rgba(20, 30, 45, 0.16);
+  background: var(--pi-quick-item-hover-bg);
   transform: translateY(-2px);
 }
 
+.pi-fmenu__card[data-subtitle='closed'] .pi-fmenu__face--front,
+.pi-fmenu__card[data-subtitle='closed']:hover .pi-fmenu__face--front,
+.pi-fmenu__card[data-subtitle='closed']:focus-visible .pi-fmenu__face--front {
+  transform: none;
+  transition-duration: 0.28s;
+}
+.pi-fmenu__card[data-subtitle='closed'] .pi-fmenu__face--back,
+.pi-fmenu__card[data-subtitle='closed']:hover .pi-fmenu__face--back,
+.pi-fmenu__card[data-subtitle='closed']:focus-visible .pi-fmenu__face--back {
+  max-height: 0;
+  margin-top: 0;
+  opacity: 0;
+  transform: translateY(4px) rotateX(-82deg);
+  transition-duration: 0.28s;
+}
 /* 换位落定的那一帧：DOM 已经落在新槽，卡片不该再补一段过渡（会错位闪一下）。 */
 .pi-fmenu[data-settling='true'] .pi-fmenu__card,
 .pi-fmenu[data-settling='true'] .pi-fmenu__row {
@@ -299,22 +358,16 @@
 }
 @keyframes pi-fmenu-lift {
   from {
-    box-shadow:
-      var(--pi-glass-edge),
-      0 12px 28px rgba(20, 30, 45, 0.12);
+    box-shadow: none;
   }
   to {
-    box-shadow:
-      var(--pi-glass-edge),
-      0 24px 44px rgba(20, 30, 45, 0.22);
+    box-shadow: var(--pi-shadow-card);
   }
 }
 .pi-fmenu__card[data-dragging='true'] {
   cursor: grabbing;
   z-index: 3;
-  box-shadow:
-    var(--pi-glass-edge),
-    0 24px 44px rgba(20, 30, 45, 0.22);
+  box-shadow: var(--pi-shadow-card);
   /* 位移由 JS 写在行内 transform 上，这里只切断「跟手」的过渡，免得拖起来追不上指针。 */
   transition: none;
   /* 「拎起来」那一下只动阴影：动 transform 会和跟手位移打架。 */
@@ -325,32 +378,35 @@
   position: absolute;
   top: 10px;
   right: 12px;
+  z-index: 2;
   color: color-mix(in srgb, var(--pi-text) 26%, transparent);
 }
 .pi-fmenu__icon {
-  grid-row: 1 / span 2;
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--pi-primary) 14%, transparent);
-  color: var(--pi-primary);
+  width: 38px;
+  height: 38px;
+  border-radius: 13px;
+  background: transparent;
+  color: var(--pi-text);
 }
 
 .pi-fmenu__label {
-  align-self: end;
+  min-width: 0;
   font-size: 16px;
   font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  text-align: center;
+  text-wrap: balance;
 }
 .pi-fmenu__value {
-  align-self: start;
-  /* 副标题（当前值）原来只有 11~12px，暗档玻璃底上细得一塌糊涂（2026-11-18 主人反馈）。
-     统一抬到 13px 再加半档字重：小字加笔画厚度比单纯放大更清楚，也不容易挤版。 */
-  font-size: 13px;
-  font-weight: 500;
-  /* 这里原来读 `--pi-text-dim` —— 那枚变量全仓没有定义（声明无效、颜色靠继承），
-     干脆写正文色：行为不变，也免得下次有人以为这里真是「弱化」档。 */
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+  text-wrap: balance;
   color: var(--pi-text);
 }
 
@@ -359,8 +415,10 @@
  * 排法和 2~4 张完全一致（图标左、「标题 / 当前值」右），只是图标和字号各放大一档。
  */
 .pi-fmenu__card[data-tier='hero'] {
-  column-gap: 14px;
   padding: 12px 16px;
+}
+.pi-fmenu__card[data-tier='hero'] .pi-fmenu__face--front {
+  column-gap: 14px;
 }
 .pi-fmenu__card[data-tier='hero'] .pi-fmenu__icon {
   width: 50px;
@@ -368,65 +426,54 @@
   border-radius: 15px;
 }
 .pi-fmenu__card[data-tier='hero'] .pi-fmenu__label {
-  font-size: 19px;
+  font-size: 20px;
 }
 .pi-fmenu__card[data-tier='hero'] .pi-fmenu__value {
-  font-size: 13.5px;
+  font-size: 17px;
 }
 
 /* 五、六张（2 行 3 列）：格子更窄，紧凑档再收一点，别让标题挤成两行半。 */
 .pi-fmenu[data-fmenu-count='5'] .pi-fmenu__card[data-tier='compact'],
 .pi-fmenu[data-fmenu-count='6'] .pi-fmenu__card[data-tier='compact'] {
-  row-gap: 4px;
-  padding: 10px 12px;
-  border-radius: 14px;
+  padding: 12px 13px;
+  border-radius: 16px;
 }
 .pi-fmenu[data-fmenu-count='5'] .pi-fmenu__card[data-tier='compact'] .pi-fmenu__icon,
 .pi-fmenu[data-fmenu-count='6'] .pi-fmenu__card[data-tier='compact'] .pi-fmenu__icon {
-  width: 30px;
-  height: 30px;
-  border-radius: 10px;
+  width: 32px;
+  height: 32px;
+  border-radius: 11px;
 }
 .pi-fmenu[data-fmenu-count='5'] .pi-fmenu__card[data-tier='compact'] .pi-fmenu__label,
 .pi-fmenu[data-fmenu-count='6'] .pi-fmenu__card[data-tier='compact'] .pi-fmenu__label {
-  font-size: 14.5px;
+  font-size: 15px;
 }
 .pi-fmenu[data-fmenu-count='5'] .pi-fmenu__card[data-tier='compact'] .pi-fmenu__value,
 .pi-fmenu[data-fmenu-count='6'] .pi-fmenu__card[data-tier='compact'] .pi-fmenu__value {
-  font-size: 12.5px;
+  font-size: 13px;
+  line-height: 1.35;
 }
 
 /* 四张（井字）：竖版小方块。 */
 .pi-fmenu__card[data-tier='compact'] {
+  padding: 14px 15px;
+}
+.pi-fmenu__card[data-tier='compact'] .pi-fmenu__face--front {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto auto;
-  justify-items: start;
-  row-gap: 5px;
-  padding: 12px 15px;
-  border-radius: 16px;
+  justify-items: center;
+  row-gap: 8px;
 }
 .pi-fmenu__card[data-tier='compact'] .pi-fmenu__icon {
-  grid-row: auto;
   width: 34px;
   height: 34px;
   border-radius: 11px;
 }
 .pi-fmenu__card[data-tier='compact'] .pi-fmenu__label {
   font-size: 16px;
-  /* 行盒定死一行：同一排每张卡的「图标 / 标题 / 当前值」三行要落在同一条线上。 */
-  line-height: 1.35;
-  min-height: 1.35em;
+  line-height: 1.3;
 }
 .pi-fmenu__card[data-tier='compact'] .pi-fmenu__value {
-  font-size: 13px;
-  line-height: 1.4;
-  /*
-   * 值这一行**永远留两行的位置**（2 × 1.4）。卡片是 `align-content: center` 居中的：
-   * 值换行的卡（「找歌 / 歌手 / 歌单」）内容块高一截，整块就往上挪半行，于是它的图标和
-   * 标题跟同排的卡对不齐（2026-11-11 主人：「统一下滑菜单 6 个卡片时，图标的高度和文字高度」）。
-   * 留够两行，值短的和换行的内容块一样高，居中之后自然对齐。
-   */
-  min-height: 2.8em;
+  font-size: 15px;
 }
 
 /* 左边功能页 + 右边功能目录：两块并排居中（目录不再盖在卡片上）。 */
@@ -464,9 +511,8 @@
   overflow: hidden;
   border: 1px solid var(--pi-glass-border);
   border-radius: var(--pi-glass-radius);
-  background: var(--pi-glass-bg);
-  backdrop-filter: var(--pi-glass-blur);
-  -webkit-backdrop-filter: var(--pi-glass-blur);
+  background: var(--pi-quick-settings-bg);
+  backdrop-filter: var(--pi-glass-blur-strong);
   box-shadow: var(--pi-glass-highlight), var(--pi-glass-shadow);
   animation: pi-fmenu-catalog-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -518,9 +564,9 @@
   align-items: center;
   gap: 10px;
   padding: 9px 12px;
-  border: 1px solid color-mix(in srgb, var(--pi-text) 8%, transparent);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--pi-surface) 72%, transparent);
+  border: 1px solid transparent;
+  border-radius: 16px;
+  background: var(--pi-glass-bg-quick-item);
   color: var(--pi-text);
   text-align: left;
   cursor: grab;
@@ -570,13 +616,11 @@
   align-items: center;
   gap: 10px;
   padding: 9px 14px;
-  border: 1px solid color-mix(in srgb, var(--pi-primary) 45%, transparent);
-  border-radius: 14px;
+  border: 1px solid var(--pi-glass-border);
+  border-radius: 16px;
   /* 不用 backdrop-filter：它在拖动时每帧重算背景，还会和目录那层玻璃叠出闪烁。 */
-  background: var(--pi-glass-bg-strong);
-  box-shadow:
-    var(--pi-glass-highlight),
-    0 18px 40px rgba(20, 30, 45, 0.28);
+  background: var(--pi-quick-settings-bg);
+  box-shadow: var(--pi-glass-highlight), var(--pi-glass-shadow);
   color: var(--pi-text);
   pointer-events: none;
   transform: translate(-14px, -50%) rotate(-2deg);
@@ -588,8 +632,8 @@
   width: 30px;
   height: 30px;
   border-radius: 10px;
-  background: color-mix(in srgb, var(--pi-text) 6%, transparent);
-  color: var(--pi-text-dim);
+  background: transparent;
+  color: var(--pi-text);
   /* 悬停时图标抬一下：过渡曲线带一点回弹，别是硬切。 */
   transition: transform 0.22s cubic-bezier(0.34, 1.4, 0.64, 1);
 }
@@ -639,19 +683,12 @@
 }
 @keyframes pi-fmenu-row-arrived {
   0% {
-    background: color-mix(in srgb, var(--pi-primary) 26%, var(--pi-surface));
-  }
-  100% {
-    background: color-mix(in srgb, var(--pi-surface) 72%, transparent);
-  }
-}
-@keyframes pi-fmenu-row-arrived {
-  0% {
     transform: scale(1.07);
-    background: color-mix(in srgb, var(--pi-primary) 26%, var(--pi-surface));
+    background: var(--pi-quick-item-active-bg);
   }
   100% {
     transform: none;
+    background: var(--pi-glass-bg-quick-item);
   }
 }
 
@@ -695,6 +732,8 @@
     animation: none;
   }
   .pi-fmenu__card,
+  .pi-fmenu__face--front,
+  .pi-fmenu__face--back,
   .pi-fmenu__icon,
   .pi-fmenu__board {
     transition: none;
