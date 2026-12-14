@@ -46,6 +46,18 @@
   --pi-cover-drift-x: 1.4%;
   --pi-cover-drift-y: 1.1%;
   --pi-cover-drift-s: 54s;
+  /* 左光 A（封面主色）、第二种颜色 B（情绪色槽向 A 混 55%，避免撞色也避免发白）。 */
+  --pi-immersive-light-a: var(--pi-immersive-accent, var(--pi-immersive-primary, #9db8ff));
+  --pi-immersive-light-b: color-mix(
+    in srgb,
+    var(--pi-immersive-line, var(--pi-immersive-secondary, #9fb3c8)) 45%,
+    var(--pi-immersive-light-a) 55%
+  );
+  --pi-immersive-mask-color: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--pi-immersive-bg, #101418) 84%, #04070c 16%) 88%,
+    var(--pi-immersive-light-b) 12%
+  );
 }
 
 /* ---- 第 1 层：封面（柔焦铺底 + 可辨认的封面，换歌都 1.5s 交叉淡入淡出） ---- */
@@ -172,8 +184,11 @@
   position: absolute;
   inset: 0;
   background-color: var(--pi-immersive-bg);
-  /* 0.75 → 0.34（用户第 9 轮第 5 条）：原来这个浓度会把封面糊成一整片色块，
-     现在 wash 只负责把封面的色相统一到主题里，可读性交给下面的 `__lyric-veil` 与暗角。 */
+  /* 颜色洗染只留在左侧，右侧透明，交给定向暗角压成深色遮罩。 */
+  mask-image: linear-gradient(112deg, #000 0%, #000 30%, transparent 50%);
+  -webkit-mask-image: linear-gradient(112deg, #000 0%, #000 30%, transparent 50%);
+  /* 0.75 → 0.34（用户第 9 轮第 5 条）：这个浓度只负责统一封面色相，
+     可读性交给下面的 `__lyric-veil` 与暗角。 */
   opacity: 0.34;
   /* 换歌时颜色 1s 过渡过去（取色是异步的，先中性色后主题色，这一步负责「不闪」）。 */
   transition: background-color 1s linear;
@@ -199,12 +214,12 @@
   position: absolute;
   inset: 0;
   background: radial-gradient(
-    ellipse 64% 58% at 50% 46%,
-    color-mix(in srgb, var(--pi-immersive-line) 58%, transparent) 0%,
-    color-mix(in srgb, var(--pi-immersive-line) 26%, transparent) 46%,
+    ellipse 58% 82% at 14% 36%,
+    color-mix(in srgb, var(--pi-immersive-line) 40%, transparent) 0%,
+    color-mix(in srgb, var(--pi-immersive-line) 14%, transparent) 55%,
     transparent 100%
   );
-  opacity: var(--pi-immersive-aura);
+  opacity: calc(var(--pi-immersive-aura) * 0.55);
   transition: opacity 0.9s linear;
 }
 
@@ -422,10 +437,6 @@
   background: color-mix(in srgb, var(--pi-immersive-bg) 10%, transparent);
 }
 
-.pi-immersive[data-base='poster'] .pi-immersive__vignette {
-  background: radial-gradient(circle, transparent 50%, rgba(0, 0, 0, 0.1) 100%);
-}
-
 /* 烤图不用再压亮度（暗档那支 0.9 是给原封面准备的）；柔化与饱和度保持原样。 */
 .pi-immersive[data-base='poster'][data-scheme='dark'] .pi-immersive__cover {
   filter: blur(3px) saturate(1.06) brightness(1);
@@ -502,6 +513,9 @@
   pointer-events: none;
   background: var(--pi-immersive-accent, #b98cff);
   mix-blend-mode: color;
+  /* 海报模式的着色也只落在左侧，右侧由深色遮罩压住。 */
+  mask-image: linear-gradient(112deg, #000 0%, #000 34%, transparent 62%);
+  -webkit-mask-image: linear-gradient(112deg, #000 0%, #000 34%, transparent 62%);
 }
 
 /*
@@ -570,57 +584,65 @@
   display: none;
 }
 
-/* ---- 第 6 层：暗角 ---- */
+/* ---- 第 6 层：右侧深色遮罩 ---- */
 
 .pi-immersive__vignette {
   position: absolute;
   inset: 0;
-  /* 0.6 → 0.5、起始 40% → 42%：封面要「看得见」，四角再压那么重会把它吃掉。 */
-  background: radial-gradient(circle, transparent 42%, rgba(0, 0, 0, 0.5) 100%);
+  /* 右侧遮罩：42% 之后才慢慢起来、中间不形成黑带；末端 94% 保持深色遮罩。 */
+  background: linear-gradient(
+    112deg,
+    transparent 0%,
+    transparent 42%,
+    color-mix(in srgb, var(--pi-immersive-mask-color) 5%, transparent) 52%,
+    color-mix(in srgb, var(--pi-immersive-mask-color) 18%, transparent) 64%,
+    color-mix(in srgb, var(--pi-immersive-mask-color) 36%, transparent) 76%,
+    color-mix(in srgb, var(--pi-immersive-mask-color) 58%, transparent) 86%,
+    color-mix(in srgb, var(--pi-immersive-mask-color) 80%, transparent) 94%,
+    color-mix(in srgb, var(--pi-immersive-mask-color) 90%, transparent) 97%,
+    color-mix(in srgb, var(--pi-immersive-mask-color) 94%, transparent) 100%
+  );
 }
 
-/*
- * 浅色档不再压暗角：横向纱已经从左边 26% 抬到右边 50%，四角再压一圈黑只会把右边
- * 重新压灰，和反馈里「右边偏暗」是同一个问题。暗档仍然保留 0.5 的暗角。
- */
+/* 浅色档也保留右侧彩色遮罩，但整体更淡，避免把浅色封面压灰。 */
 .pi-immersive[data-scheme='light'] .pi-immersive__vignette {
-  background: none;
+  background: linear-gradient(
+    112deg,
+    transparent 0%,
+    transparent 40%,
+    color-mix(in srgb, var(--pi-immersive-mask-color) 14%, transparent) 58%,
+    color-mix(in srgb, var(--pi-immersive-mask-color) 32%, transparent) 80%,
+    color-mix(in srgb, var(--pi-immersive-mask-color) 46%, transparent) 100%
+  );
 }
 
 /* ---- 第 7 层：侧光（用户第二十一轮第 4 条） ---- */
 
 /*
- * 原话：「我们的暗色模式下背景光照如图 1 所示，我希望如图 2 所示，在左侧侧光打入，往右渐暗」。
- *
- * 图 1 是「径向的柔光摊在中间」——那是上面 `__aura` / `__lyric-veil` 两个椭圆渐变的自然结果，
- * 于是四个方向一样亮，没有光从哪儿来的信息。图 2 的光是**有方向的**：左边一条亮的侧光，
- * 往右一路压暗。所以这里补一层横向渐变，叠在最上面（暗角之后）：
- *
- *   0%   → 16%   左侧高光带（0.17 → 0.09），就是「侧光打进来的那一道」；
- *   16%  → 52%   平滑收掉（0.09 → 0），中段不留硬边，否则会看成一条竖带；
- *   52%  → 100%  右侧压暗（0 → 0.34），把视线往左推，和亮侧形成明暗对比。
- *
- * 角度写 96deg（几乎是从左到右、略微向下偏 6°）：纯 90deg 会显得像印刷渐变，
- * 偏一点更像一束斜着打进来的光。
- *
- * **只在暗档挂背景色**（元素本身常驻，亮档透明）：亮档底色本来就近白，再压一道侧光
- * 只会把封面洗得更灰。
+ * 左侧彩色光：A = 封面主色（`--pi-immersive-accent`），B = 情绪色槽 `line` 向 A 混 55%。
+ * 沿 112deg 走 A→B→透明 的干净双色渐变，约 1/3 处收完；不再折回 A，避免中间出现浑浊带。
+ * 右侧保持透明，深色/浅色遮罩由上面的 `__vignette` 单独负责。
  */
 .pi-immersive__sidelight {
   position: absolute;
   inset: 0;
   pointer-events: none;
+  background: linear-gradient(
+    112deg,
+    color-mix(in srgb, var(--pi-immersive-light-a) 50%, transparent) 0%,
+    color-mix(in srgb, var(--pi-immersive-light-b) 32%, transparent) 20%,
+    color-mix(in srgb, var(--pi-immersive-light-b) 8%, transparent) 38%,
+    transparent 52%
+  );
 }
 
 .pi-immersive[data-scheme='dark'] .pi-immersive__sidelight {
   background: linear-gradient(
-    96deg,
-    rgba(255, 255, 255, 0.17) 0%,
-    rgba(255, 255, 255, 0.09) 16%,
-    rgba(255, 255, 255, 0.02) 38%,
-    rgba(255, 255, 255, 0) 52%,
-    rgba(0, 0, 0, 0.16) 78%,
-    rgba(0, 0, 0, 0.34) 100%
+    112deg,
+    color-mix(in srgb, var(--pi-immersive-light-a) 68%, transparent) 0%,
+    color-mix(in srgb, var(--pi-immersive-light-b) 46%, transparent) 22%,
+    color-mix(in srgb, var(--pi-immersive-light-b) 10%, transparent) 40%,
+    transparent 54%
   );
 }
 
@@ -630,7 +652,7 @@
  * 原话：「那我问你，我选流光左边的辉光呢？或者说氛围光？我指的不是歌词的，是背景的光」。
  *
  * 他指的是**背景里的光**，不是字上的辉光：亮档/暗档都有的那团「氛围光晕」（`__aura`，颜色跟着
- * 当前这句歌词的情绪走）+ 暗档从左侧打进来的那道侧光（`__sidelight`，用户第二十一轮第 4 条）
+ * 当前这句歌词的情绪走）+ 左侧的封面取色光（`__sidelight`）
  * + 封面暖光（`__bloom`，本轮按莫奈那团黄光的几何补的那层，所有主题共用）。
  * 三层都跟主题无关（属于沉浸式背景），所以这一枚开关**一次管住所有歌词动效**。
  *
@@ -643,7 +665,7 @@
  *      莫奈主题自己那张烤图同理（它整幅盖住窗口，这几层根本露不出来）。
  *      ⇒ 两边都由 `monetBackgroundTuningFor(backgroundGlow, …)` 在**烤图参数**上关掉
  *        （`glowScale: 0`），调用点在 `ImmersiveBackground.tsx` 与 `MonetTheme.tsx`。
- *   ② **`.pi-home__stage` 那两团从封面取色的环境光**（`global.css:2682`）——见下面那条规则。
+ *   ② **`.pi-home__stage` 左侧那团从封面取色的环境光**——见下面那条规则。
  */
 .pi-immersive[data-ambient='off'] .pi-immersive__aura,
 .pi-immersive[data-ambient='off'] .pi-immersive__bloom,

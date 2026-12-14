@@ -2100,11 +2100,14 @@ html[data-desktop-cover='true'] * {
 .pi-home__scrim {
   position: absolute;
   inset: 0;
+  /* 左侧 1/3 透出更亮的封面，右侧用底色压沉；与沉浸层的 112deg 方向一致。 */
   background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--pi-bg) 62%, transparent) 0%,
-    color-mix(in srgb, var(--pi-bg) 88%, transparent) 38%,
-    var(--pi-bg) 78%
+    112deg,
+    color-mix(in srgb, var(--pi-bg) 34%, transparent) 0%,
+    color-mix(in srgb, var(--pi-bg) 48%, transparent) 28%,
+    color-mix(in srgb, var(--pi-bg) 68%, transparent) 46%,
+    color-mix(in srgb, var(--pi-bg) 88%, transparent) 72%,
+    var(--pi-bg) 100%
   );
 }
 .pi-home__body {
@@ -2985,22 +2988,17 @@ html[data-desktop-cover='true'] * {
   grid-template-rows: minmax(0, 1fr);
   min-width: 0;
   cursor: pointer;
-  /* m06982 第 6 条：封面衍生色的两团环境光——folia 的双 radial 思路（两团分别
-     在左上/右下，色相来自当前歌曲），比一整片纯色更像「有光的环境」。
-     现在这两团铺满整页，正好成了「歌词浮在这首歌的颜色里」。
-     2026-11-10：改成读 `--pi-th-ambient`（大面积背景专用色）——强调色允许是对比色，
-     只做小面积点缀，不能铺在这两团上。没有注入时退回应用主题色，旧行为不变。 */
-  background-image:
-    radial-gradient(
-      58% 52% at 14% 12%,
-      color-mix(in srgb, var(--pi-th-ambient, var(--pi-np-accent)) 16%, transparent),
-      transparent 70%
-    ),
-    radial-gradient(
-      54% 48% at 86% 82%,
-      color-mix(in srgb, var(--pi-th-ambient, var(--pi-np-accent)) 13%, transparent),
-      transparent 72%
-    );
+  /* 环境光只留在左侧：左侧一团封面取色光负责强调，右侧不再铺颜色，
+     交给沉浸背景的深色遮罩压暗。色值仍读 `--pi-th-ambient`（大面积背景专用色）。 */
+  background-image: radial-gradient(
+    46% 58% at 12% 18%,
+    color-mix(in srgb, var(--pi-th-ambient, var(--pi-np-accent)) 20%, transparent),
+    transparent 72%
+  );
+}
+/* 沉浸背景已经在左侧打光时，舞台不再叠第二团径向光，避免左侧发脏。 */
+body:has(.pi-immersive) .pi-home__stage {
+  background-image: none;
 }
 /* 歌词的可用区：宽高占满、居中；上下内边距让开名片与底部进度条。
    这里**不**碰 `.pi-lyricstage` 自己的尺寸——舞台多高、几套主题都是它那套 CSS 说了算。 */

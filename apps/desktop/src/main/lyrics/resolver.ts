@@ -34,6 +34,31 @@ const PER_SOURCE_TIMEOUT_MS = Number.parseInt(process.env.PI_LYRIC_TIMEOUT_MS ??
 /** 钉死某个源时，是否也要把别源的结果算出来（不算＝更快，界面上的候选列表就只有它自己）。 */
 const PROBE_ALL_IN_PINNED_MODE = true;
 
+/** 带译文的候选最多可以比最高匹配率低多少（0.12 ≈ 匹配率低 12 个百分点）。 */
+const TRANSLATION_MATCH_MARGIN = 0.12;
+
+function hasUsableTranslation(candidate: LyricCandidate): boolean {
+  return candidate.translated.some((line) => line.text.trim() !== '');
+}
+
+/** 在门槛内的候选里：最高匹配率优先；若它没有译文，则接受匹配率接近且带译文的候选。 */
+function pickBestCandidate(
+  scored: readonly { candidate: LyricCandidate; match: number }[],
+  minMatch: number,
+): { candidate: LyricCandidate; match: number } | undefined {
+  const eligible = scored.filter((entry) => entry.match >= minMatch);
+  const best = eligible[0];
+  if (best === undefined) return undefined;
+  if (hasUsableTranslation(best.candidate)) return best;
+  return (
+    eligible.find(
+      (entry) =>
+        hasUsableTranslation(entry.candidate) &&
+        entry.match >= best.match - TRANSLATION_MATCH_MARGIN,
+    ) ?? best
+  );
+}
+
 interface CacheEntry {
   at: number;
   value: ResolvedLyric;
@@ -131,18 +156,27 @@ export class LyricResolver {
         .sort((left, right) => right.match - left.match);
 
     let scored = scoreOf(outcomes);
-    let best = scored.find((entry) => entry.match >= options.minMatch) ?? undefined;
+    let best = pickBestCandidate(scored, options.minMatch);
 
     if (best === undefined && fallback.length > 0) {
       outcomes.push(...(await Promise.all(fallback.map((provider) => this.runProvider(provider, query)))));
       scored = scoreOf(outcomes);
-      best = scored.find((entry) => entry.match >= options.minMatch) ?? undefined;
+      best = pickBestCandidate(scored, options.minMatch);
     }
 
     const infos: LyricCandidateInfo[] = outcomes.map((outcome) => outcome.info);
 
     if (best !== undefined) {
-      for (const info of infos) if (info.source === best.candidate.source) info.used = true;
+      for (const info of infos) {
+        if (info.source !== best.candidate.source) continue;
+        info.used = true;
+        info.title = best.candidate.title;
+        info.artists = best.candidate.artists;
+        info.match = best.match;
+        info.hasTranslation = hasUsableTranslation(best.candidate);
+        info.hasWord = linesHaveWords(best.candidate.lines);
+        info.lineCount = best.candidate.lines.length;
+      }
       return this.toResolved(best.candidate, best.match, options.mode, infos, query);
     }
 
@@ -155,7 +189,7 @@ export class LyricResolver {
      * 界面上会如实标出这个符合率，用户看得见自己钉的是什么。
      */
     if (pinned !== undefined) {
-      const pinnedBest = scored[0];
+      const pinnedBest = pickBestCandidate(scored, 0);
       if (pinnedBest !== undefined) {
         for (const info of infos) if (info.source === pinned.id) info.used = true;
         return this.toResolved(pinnedBest.candidate, pinnedBest.match, options.mode, infos, query);
@@ -240,7 +274,7 @@ export class LyricResolver {
               title: top.candidate.title,
               artists: top.candidate.artists,
               match: top.match,
-              hasTranslation: top.candidate.translated.length > 0,
+              hasTranslation: hasUsableTranslation(top.candidate),
               hasWord: linesHaveWords(top.candidate.lines),
               lineCount: top.candidate.lines.length,
               elapsedMs: Date.now() - started,

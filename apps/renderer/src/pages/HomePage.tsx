@@ -27,6 +27,7 @@ import type { QuickPlaylistItem } from '../components/PiQuickPanels';
 import { audioTooltip, claimedLabel, measuredLabel, sourceLabel } from '../lib/audio-label';
 import { coverAt } from '../lib/cover';
 import { artistNames, formatDuration } from '../lib/format';
+import { alignTranslations } from '../lib/lyric-align';
 import { progressTargetMs } from '../lib/progress';
 import type { ThemeColors } from '../lib/cover-palette';
 import { useSongPalette } from '../lib/song-palette';
@@ -1624,8 +1625,8 @@ function Lyrics({
 
   const lines = useMemo(() => query.data?.lines ?? [], [query.data]);
   const translated = useMemo(
-    () => new Map((query.data?.translated ?? []).map((line) => [line.timeMs, line.text])),
-    [query.data],
+    () => alignTranslations(lines, query.data?.translated ?? []),
+    [lines, query.data],
   );
 
   // 第十轮第 6 条（用户 m02362：心象歌词「一抽一抽」）：交给舞台的 palette 必须是**稳定引用**。

@@ -2007,12 +2007,14 @@ export function LyricStage({
 
       {hasSubtitle ? (
         <div className="pi-lyricstage__sub">
-          {/* 字幕背后的径向光晕：垫一层页面底色，把下面的封面背景压下去一点，字幕才读得清。 */}
-          <div className="pi-lyricstage__sub-glow" aria-hidden="true" />
-          {/* key=锚点：换一句就把这层重新挂载，0.24s 的进场（opacity 0→1 / y 20px→0）才会重放。 */}
-          <div className="pi-lyricstage__sub-inner" key={anchorIndex}>
-            {/* **用户第 8 轮第 2 条**：一次只显示一句（原来是译文 + 下两句原文预览）。 */}
-            <p className="pi-lyricstage__translated">{translatedText}</p>
+          <div className="pi-lyricstage__sub-box">
+            {/* 字幕背后的局部光晕：只跟着文字宽度走，不再铺满底部整条。 */}
+            <div className="pi-lyricstage__sub-glow" aria-hidden="true" />
+            {/* key=锚点：换一句就把这层重新挂载，0.24s 的进场（opacity 0→1 / y 20px→0）才会重放。 */}
+            <div className="pi-lyricstage__sub-inner" key={anchorIndex}>
+              {/* **用户第 8 轮第 2 条**：一次只显示一句（原来是译文 + 下两句原文预览）。 */}
+              <p className="pi-lyricstage__translated">{translatedText}</p>
+            </div>
           </div>
         </div>
       ) : null}

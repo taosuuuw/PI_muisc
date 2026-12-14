@@ -76,6 +76,12 @@ const smokeRun = Boolean(
   process.env.PI_SMOKE_DESKTOP_COVER,
 );
 
+/** 隐藏截图：`PI_SCREENSHOT` 配合 `PI_SCREENSHOT_HIDDEN=1` 时不显示窗口，直接抓渲染帧。 */
+const screenshotRun = Boolean(process.env.PI_SCREENSHOT);
+const screenshotHidden =
+  screenshotRun &&
+  (process.env.PI_SCREENSHOT_HIDDEN === '1' || process.env.PI_SCREENSHOT_HIDDEN === 'true');
+
 /**
  * 点球收球要走「逐个坠入」的动画（m06982 第 2 条）才会真的 `closeOrb()`：
  * 渲染层的 `CLOSE_MS ≈ 512ms` 是「最后一颗按键落地」的时刻，这里留 640ms 余量。
@@ -1132,7 +1138,8 @@ function createWindow(): void {
       // 冒烟里必须关掉后台节流：窗口被别的窗口挡住时 Chromium 会把 rAF/主线程 CSS 过渡
       // 一并节流，于是「细条 12px 的宽度过渡」停在 56px、capturePage 也拿到旧帧
       // （2026/9/27 就因此报了一串假失败：单键升起 Δ=0、细条宽=56px、搜索悬停没反应）。
-      ...(smokeRun ? { backgroundThrottling: false } : {}),
+      ...(smokeRun || screenshotRun ? { backgroundThrottling: false } : {}),
+      ...(screenshotHidden ? { paintWhenInitiallyHidden: true } : {}),
     },
   });
 
@@ -1167,7 +1174,8 @@ function createWindow(): void {
   mainWindow.once('closed', () => clearInterval(memoryTrimTimer));
 
   mainWindow.once('ready-to-show', () => {
-    mainWindow?.show();
+    // 隐藏截图不把窗口显示出来，直接等渲染稳定后 capturePage。
+    if (!screenshotHidden) mainWindow?.show();
     /*
      * 缩略图工具栏（主人本轮第 3 条）挂在这里而不是窗口创建之后：
      * `ITaskbarList3` 要等**任务栏真的有了这个窗口的按钮**才吃得住，窗口还没上屏时挂的

@@ -876,22 +876,27 @@
   pointer-events: none;
 }
 
-/* 字幕背后的径向光晕：垫一层页面底色把封面背景压下去，字幕才读得清。
- * 尺寸 folia 是 `-inset-x-10 -inset-y-6`（左右 40px、上下 24px），模糊是 `blur-2xl`（40px）。
- * 底色挑的是 --pi-surface：它是这套 token 里最接近 folia `bg-background` 的一个
- * （亮色主题白底、暗色主题 #161b24），用 color-mix 直接调出 0.96 / 0.78 两档透明度。 */
+/* 字幕背后的局部光晕：外层仍是整宽译文层，这里由内部 box 按文字宽度收缩，
+ * 光晕只垫在歌词文字附近，不再铺满底部整条。底色调出 0.92 / 0.64 两档。 */
+.pi-lyricstage__sub-box {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+}
+
 .pi-lyricstage__sub-glow {
   position: absolute;
-  inset: -24px -40px;
+  inset: -12px -20px;
   z-index: 0;
-  border-radius: 24px;
+  border-radius: 18px;
   background: radial-gradient(
-    ellipse 115% 130% at center,
-    color-mix(in srgb, var(--pi-surface) 96%, transparent) 0%,
-    color-mix(in srgb, var(--pi-surface) 78%, transparent) 62%,
+    ellipse 100% 100% at center,
+    color-mix(in srgb, var(--pi-surface) 92%, transparent) 0%,
+    color-mix(in srgb, var(--pi-surface) 64%, transparent) 68%,
     transparent 100%
   );
-  filter: blur(40px);
+  filter: blur(20px);
   pointer-events: none;
 }
 
