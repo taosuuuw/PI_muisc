@@ -57,6 +57,11 @@
   --pi-glass-bg-light: rgba(255, 255, 255, 0.38);
   --pi-glass-blur-light: blur(18px) saturate(1.4) brightness(1.03);
   --pi-glass-border-light: rgba(255, 255, 255, 0.7);
+  /* 底部进度条专用材质：亮档沿用现有透光白玻璃。 */
+  --pi-bar-bg: rgba(255, 255, 255, 0.38);
+  --pi-bar-blur: blur(18px) saturate(1.4) brightness(1.03);
+  --pi-bar-border: rgba(255, 255, 255, 0.7);
+  --pi-bar-shadow: var(--pi-glass-highlight), var(--pi-shadow-slots);
   --pi-glass-border: rgba(28, 39, 55, 0.13);
   --pi-glass-blur: blur(24px);
   --pi-glass-blur-strong: blur(40px);
@@ -125,12 +130,16 @@
   --pi-quick-item-hover-bg: rgba(255, 243, 235, 0.06);
   --pi-quick-item-active-bg: rgba(255, 243, 235, 0.15);
   --pi-glass-border: rgba(255, 255, 255, 0.12);
-  /* 第十轮第 2 条（用户 m02362）：暗档的「透光玻璃」，同亮档只给播放页三件
-     常驻控件（左下名片 / 底部进度条 / 悬浮球）用。底色几乎透明，靠 `saturate`
-     把底下的封面色拉出来；暗底上描边要更亮一点才有轮廓。 */
+  /* 第十轮第 2 条（用户 m02362）：暗档的「透光玻璃」，同亮档只给播放页常驻
+     控件（左下名片 / 悬浮球）用。底色几乎透明，靠 `saturate` 把底下的封面色拉出来。 */
   --pi-glass-bg-light: rgba(20, 26, 36, 0.34);
   --pi-glass-blur-light: blur(18px) saturate(1.6) brightness(0.98);
   --pi-glass-border-light: rgba(255, 255, 255, 0.18);
+  /* 底部进度条专用：暗档深色烟熏玻璃，保留透底、色彩和玻璃高光，不压成死黑。 */
+  --pi-bar-bg: rgba(12, 15, 20, 0.62);
+  --pi-bar-blur: blur(28px) saturate(1.5) brightness(0.92);
+  --pi-bar-border: transparent;
+  --pi-bar-shadow: 0 2px 8px rgba(0, 0, 0, 0.35), 0 12px 32px rgba(0, 0, 0, 0.4), 0 24px 64px rgba(0, 0, 0, 0.42);
   --pi-glass-shadow: 0 24px 64px rgba(0, 0, 0, 0.42);
   --pi-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   --pi-shadow-slots:

@@ -3293,12 +3293,12 @@ body:has(.pi-immersive) .pi-home__stage {
   padding: 0;
   /* 药丸：999px 在任何高度下都是完美胶囊（悬停会往上长高 12px）。 */
   border-radius: 999px;
-  /* 第十轮第 2 条（用户 m02362）：进度条也换成「透光玻璃」，底下的封面颜色透上来。
+  /* 进度条专用材质：亮档透光白玻璃，暗档近黑烟熏玻璃。
      只写标准属性：重复写 -webkit- 时构建会把它合并成只剩前缀版，Electron 里模糊失效。 */
-  background: var(--pi-glass-bg-light);
-  backdrop-filter: var(--pi-glass-blur-light);
-  border: 1px solid var(--pi-glass-border-light);
-  box-shadow: var(--pi-glass-highlight), var(--pi-shadow-slots);
+  background: var(--pi-bar-bg);
+  backdrop-filter: var(--pi-bar-blur);
+  border: 1px solid var(--pi-bar-border);
+  box-shadow: var(--pi-bar-shadow);
   /* 第十三轮第 3 条（用户 m04663）：「底部进度条部件在鼠标悬停时变大一点」——
      变大只往上长：下沿（bottom: 18px）与里面那一行（`__barlyn` 贴底、高度固定）都不动，
      多出来的 20px 正好留给药丸顶部两角的「上一首 / 下一首」。宽度一 px 不变，
@@ -3307,6 +3307,19 @@ body:has(.pi-immersive) .pi-home__stage {
     opacity 0.18s ease,
     height 0.3s cubic-bezier(0.33, 1, 0.68, 1),
     width 0.3s cubic-bezier(0.33, 1, 0.68, 1);
+}
+/* 进度条磨砂颗粒：贴在药丸内的极淡噪声，增强磨砂触感且不挡控件。 */
+.pi-home__bar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background-image: var(--pi-noise);
+  background-size: 120px 120px;
+  opacity: calc(var(--pi-grain-opacity) * 0.8);
+  mix-blend-mode: soft-light;
 }
 /* 2026-11-11（主人：「从歌单页退出到歌曲播放页时，底部进度条的过渡动画不是很连贯」）：
    展开档多了**第三个来源** `[data-bar-held='true']` —— 回播放页的交接窗口里由 `HomeBar`
