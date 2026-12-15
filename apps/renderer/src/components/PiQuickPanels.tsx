@@ -143,7 +143,6 @@ function QuickCardShell({
         aria-label={title}
       >
         <header className="pi-quick-card__head">
-          <span className="pi-quick-card__kicker">PI · 快捷</span>
           <h2 className="pi-quick-card__title">{title}</h2>
           {onDismiss ? (
             <button

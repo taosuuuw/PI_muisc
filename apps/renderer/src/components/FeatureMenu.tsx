@@ -1152,7 +1152,6 @@ export function FeatureMenu(): ReactNode {
           tabIndex={-1}
         >
           <header className="pi-fmenu__head">
-            <span className="pi-fmenu__kicker">PI · 功能</span>
             <h2 className="pi-fmenu__title">功能菜单</h2>
             {/* 主人要的「按键图标」：点它展开 / 收起右边的功能目录。 */}
             <button

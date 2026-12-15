@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Icon, type IconName } from './Icons';
 
 /**
@@ -49,8 +49,44 @@ export interface SettingsFrameProps {
 }
 
 export function SettingsFrame({ active, onTabChange, children }: SettingsFrameProps): ReactNode {
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const pendingHeightRef = useRef<number | null>(null);
+  const heightTimerRef = useRef(0);
+  useEffect(() => () => window.clearTimeout(heightTimerRef.current), []);
+
+  useLayoutEffect(() => {
+    const from = pendingHeightRef.current;
+    pendingHeightRef.current = null;
+    const box = frameRef.current?.closest<HTMLElement>('.pi-settings-overlay__box') ?? null;
+    if (box === null || from === null) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    window.clearTimeout(heightTimerRef.current);
+    box.style.transition = 'none';
+    box.style.height = '';
+    const to = box.getBoundingClientRect().height;
+    if (Math.abs(to - from) < 1) {
+      box.style.transition = '';
+      return;
+    }
+    box.style.height = `${from}px`;
+    void box.offsetHeight;
+    box.style.transition = 'height 0.34s cubic-bezier(0.22, 1, 0.36, 1)';
+    box.style.height = `${to}px`;
+    heightTimerRef.current = window.setTimeout(() => {
+      box.style.transition = '';
+      box.style.height = '';
+    }, 380);
+  }, [active]);
+
+  const changeTab = (id: SettingsTabId): void => {
+    if (id === active) return;
+    const box = frameRef.current?.closest<HTMLElement>('.pi-settings-overlay__box') ?? null;
+    pendingHeightRef.current = box !== null ? box.getBoundingClientRect().height : null;
+    onTabChange(id);
+  };
+
   return (
-    <div className="pi-settings-frame">
+    <div ref={frameRef} className="pi-settings-frame">
       <div className="pi-settings-frame__tabs" role="tablist" aria-label="设置分类">
         {SETTINGS_TABS.map((tab) => (
           <button
@@ -66,7 +102,7 @@ export function SettingsFrame({ active, onTabChange, children }: SettingsFramePr
                一个字没动——冒烟按前者枚举 6 个 tab，读屏按后者报名字。 */
             aria-label={tab.label}
             title={tab.label}
-            onClick={() => onTabChange(tab.id)}
+            onClick={() => changeTab(tab.id)}
           >
             <Icon name={tab.icon} size={17} />
             <span className="pi-settings-frame__tablabel">{tab.label}</span>

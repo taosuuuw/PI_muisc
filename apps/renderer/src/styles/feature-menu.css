@@ -22,10 +22,6 @@
 .pi-fmenu__backdrop {
   position: absolute;
   inset: 0;
-  background: color-mix(in srgb, var(--pi-text) 24%, transparent);
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
-  animation: pi-fmenu-fade 0.18s ease;
 }
 
 @keyframes pi-fmenu-fade {
@@ -125,11 +121,6 @@
   align-items: center;
   gap: 10px;
 }
-.pi-fmenu__kicker {
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  color: var(--pi-text-dim);
-}
 .pi-fmenu__title {
   margin: 0;
   font-size: 16px;
@@ -144,30 +135,34 @@
   width: 30px;
   height: 30px;
   padding: 0;
-  border: 1px solid var(--pi-glass-border);
+  border: 1px solid transparent;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--pi-surface) 58%, transparent);
+  background: var(--pi-glass-bg-quick-item);
   color: var(--pi-text);
   cursor: pointer;
   transition:
     transform 0.18s ease,
-    background 0.18s ease;
+    background 0.18s ease,
+    color 0.18s ease;
 }
 .pi-fmenu__manage {
   margin-left: auto;
 }
 .pi-fmenu__manage:hover,
 .pi-fmenu__close:hover {
-  background: var(--pi-primary-weak);
+  background: var(--pi-quick-item-hover-bg);
 }
-/*
- * 目录打开时只换底色，**不把「＋」转成「×」** —— 主人报过：它和右边的关闭键
- * 看起来一模一样，分不清哪个是「收起菜单」。
- */
 .pi-fmenu__manage[data-active='true'] {
-  border-color: color-mix(in srgb, var(--pi-primary) 55%, transparent);
-  background: color-mix(in srgb, var(--pi-primary) 26%, var(--pi-surface));
-  color: var(--pi-primary-deep);
+  background: var(--pi-quick-item-active-bg);
+  color: var(--pi-text);
+}
+.pi-fmenu__manage > svg,
+.pi-fmenu__close > svg {
+  transition: transform 0.28s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+.pi-fmenu__manage:hover > svg,
+.pi-fmenu__close:hover > svg {
+  transform: rotate(90deg);
 }
 .pi-fmenu__manage:focus-visible,
 .pi-fmenu__close:focus-visible {

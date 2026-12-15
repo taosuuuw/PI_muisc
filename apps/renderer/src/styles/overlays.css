@@ -67,10 +67,6 @@
   display: grid;
   place-items: center;
   padding: 26px;
-  background: color-mix(in srgb, var(--pi-bg) 46%, transparent);
-  backdrop-filter: blur(20px) saturate(1.06);
-  -webkit-backdrop-filter: blur(20px) saturate(1.06);
-  animation: pi-settings-veil-in 0.3s ease both;
 }
 .pi-settings-overlay[data-phase='out'] {
   animation: pi-settings-veil-out 0.32s ease both;
@@ -105,10 +101,10 @@
   max-height: min(88vh, 880px);
   border: 1px solid var(--pi-glass-border);
   border-radius: var(--pi-glass-radius);
-  background: var(--pi-glass-bg-strong);
-  backdrop-filter: var(--pi-glass-blur);
-  -webkit-backdrop-filter: var(--pi-glass-blur);
-  box-shadow: var(--pi-glass-highlight), var(--pi-glass-edge), var(--pi-glass-shadow);
+  background: var(--pi-quick-settings-bg);
+  /* 仅 Electron/Chromium：标准属性只写一处，避免构建把它合并成 -webkit- 后失效。 */
+  backdrop-filter: var(--pi-glass-blur-strong);
+  box-shadow: var(--pi-glass-highlight), var(--pi-glass-shadow);
   overflow: hidden;
   /* 从中心长出来：与「球塌到屏幕中心」是同一个视觉原点，两段动画才接得上 */
   transform-origin: center center;
@@ -197,20 +193,24 @@
   width: 30px;
   height: 30px;
   padding: 0;
-  border: 1px solid var(--pi-glass-border);
+  border: 1px solid transparent;
   border-radius: 50%;
-  background: var(--pi-glass-sheen);
-  color: var(--pi-text-sub);
+  background: var(--pi-glass-bg-quick-item);
+  color: var(--pi-text);
   cursor: pointer;
   transition:
     color 0.16s ease,
-    background 0.16s ease,
-    transform 0.2s cubic-bezier(0.22, 0.61, 0.36, 1);
+    background 0.16s ease;
+}
+.pi-settings-overlay__close > svg {
+  transition: transform 0.28s cubic-bezier(0.34, 1.4, 0.64, 1);
 }
 .pi-settings-overlay__close:hover {
   color: var(--pi-text);
-  background: var(--pi-primary-weak);
-  transform: scale(1.08);
+  background: var(--pi-quick-item-hover-bg);
+}
+.pi-settings-overlay__close:hover > svg {
+  transform: rotate(90deg);
 }
 
 /* ---- 3. 歌曲卡片列表：播放页整体模糊 + 浮上来的一层 ---------------- */
