@@ -50,6 +50,8 @@ const EXIT_MS = 180;
 const CARD_REMOVE_MS = 180;
 /** 目录里那一行「刚收编」的高亮时长。 */
 const ROW_ARRIVE_MS = 620;
+/** 右侧目录收起动画时长（和 CSS 里 pi-fmenu-catalog-out 的 0.28s 对齐）。 */
+const CATALOG_EXIT_MS = 280;
 /** 点击卡片后，副标题先翻回去的等待时长（与关闭态 0.28s 过渡对齐）。 */
 const CARD_SUBTITLE_CLOSE_MS = 300;
 
@@ -126,6 +128,11 @@ export function FeatureMenu(): ReactNode {
   const openSearch = useUi((state) => state.openSearch);
 
   const [pickerOpen, setPickerOpen] = useState(false);
+  /** 目录正在播退场动画（滑回左侧面板背后）；动画播完才真正卸载。 */
+  const [catalogClosing, setCatalogClosing] = useState(false);
+  const catalogClosingRef = useRef(catalogClosing);
+  catalogClosingRef.current = catalogClosing;
+  const catalogCloseTimerRef = useRef(0);
   /** 目录发生过拖动/插入后就保持关闭行入场动画，直到目录关闭，避免松手时整列重播。 */
   const [catalogSettled, setCatalogSettled] = useState(false);
   const pickerRef = useRef(pickerOpen);
@@ -251,6 +258,68 @@ export function FeatureMenu(): ReactNode {
   const [leaving, setLeaving] = useState(false);
   const closingRef = useRef(false);
   const exitTimerRef = useRef(0);
+
+  const boardOpenFromRef = useRef<DOMRect | null>(null);
+  const boardCloseAnimRef = useRef<Animation | null>(null);
+
+  const openPicker = (): void => {
+    window.clearTimeout(catalogCloseTimerRef.current);
+    if (!pickerRef.current) {
+      const board = boardRef.current;
+      boardOpenFromRef.current = board !== null ? board.getBoundingClientRect() : null;
+    }
+    boardCloseAnimRef.current?.cancel();
+    boardCloseAnimRef.current = null;
+    setCatalogClosing(false);
+    setPickerOpen(true);
+  };
+  const closePicker = (): void => {
+    if (!pickerRef.current || catalogClosingRef.current) return;
+    window.clearTimeout(catalogCloseTimerRef.current);
+    // 收起时目录还占着位置，先量好「它消失后左侧面板要回到哪」，让面板平滑滑回居中位。
+    const board = boardRef.current;
+    const catalog = catalogRef.current;
+    const stage = board?.parentElement ?? null;
+    if (board !== null && catalog !== null && stage !== null) {
+      const cr = catalog.getBoundingClientRect();
+      const style = window.getComputedStyle(stage);
+      const column = style.flexDirection.startsWith('column');
+      const gap = Number.parseFloat(column ? style.rowGap : style.columnGap) || 14;
+      const dx = column ? 0 : (cr.width + gap) / 2;
+      const dy = column ? (cr.height + gap) / 2 : 0;
+      boardCloseAnimRef.current?.cancel();
+      boardCloseAnimRef.current = board.animate(
+        [{ transform: 'none' }, { transform: `translate(${dx}px, ${dy}px)` }],
+        { duration: CATALOG_EXIT_MS, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', fill: 'forwards' },
+      );
+    }
+    setCatalogClosing(true);
+    catalogCloseTimerRef.current = window.setTimeout(() => {
+      setPickerOpen(false);
+      setCatalogClosing(false);
+    }, CATALOG_EXIT_MS);
+  };
+  useLayoutEffect(() => {
+    if (!pickerOpen) {
+      boardCloseAnimRef.current?.cancel();
+      boardCloseAnimRef.current = null;
+      boardOpenFromRef.current = null;
+      return;
+    }
+    const from = boardOpenFromRef.current;
+    boardOpenFromRef.current = null;
+    if (from === null) return;
+    const board = boardRef.current;
+    if (board === null) return;
+    const after = board.getBoundingClientRect();
+    const dx = from.left - after.left;
+    const dy = from.top - after.top;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+    board.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], {
+      duration: 340,
+      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    });
+  }, [pickerOpen]);
   /** Esc 的 effect 注册得比 `requestClose` 早（它在 open 判断之后才定义），用 ref 兜过去。 */
   const requestCloseRef = useRef<(after?: () => void) => void>(() => {});
 
@@ -309,7 +378,7 @@ export function FeatureMenu(): ReactNode {
     if (!open) return undefined;
     const handler = (): boolean => {
       if (pickerRef.current) {
-        setPickerOpen(false);
+        closePicker();
         return true;
       }
       // 走 requestClose 而不是直接 closeMenu：Esc 也要有退场动画。
@@ -330,6 +399,8 @@ export function FeatureMenu(): ReactNode {
       return;
     }
     setPickerOpen(false);
+    setCatalogClosing(false);
+    window.clearTimeout(catalogCloseTimerRef.current);
     window.clearTimeout(subtitleCloseTimerRef.current);
     window.clearTimeout(subtitleOpenTimerRef.current);
     setSubtitleRefresh(null);
@@ -350,6 +421,7 @@ export function FeatureMenu(): ReactNode {
   useEffect(
     () => () => {
       window.clearTimeout(exitTimerRef.current);
+      window.clearTimeout(catalogCloseTimerRef.current);
       window.clearTimeout(removeTimerRef.current);
       window.clearTimeout(arriveTimerRef.current);
       window.clearTimeout(subtitleCloseTimerRef.current);
@@ -1082,18 +1154,18 @@ export function FeatureMenu(): ReactNode {
           <header className="pi-fmenu__head">
             <span className="pi-fmenu__kicker">PI · 功能</span>
             <h2 className="pi-fmenu__title">功能菜单</h2>
-            <span className="pi-fmenu__count" data-fmenu-count-label="true">
-              {features.length}/{FEATURE_MENU_MAX}
-            </span>
             {/* 主人要的「按键图标」：点它展开 / 收起右边的功能目录。 */}
             <button
               type="button"
               className="pi-fmenu__manage"
               data-fmenu-manage="true"
-              data-active={pickerOpen}
+              data-active={pickerOpen && !catalogClosing}
               aria-label="添加或移除功能"
               title="添加或移除功能"
-              onClick={() => setPickerOpen((value) => !value)}
+              onClick={() => {
+                if (pickerOpen && !catalogClosing) closePicker();
+                else openPicker();
+              }}
             >
               <Icon name="plus" size={16} />
             </button>
@@ -1101,12 +1173,11 @@ export function FeatureMenu(): ReactNode {
               type="button"
               className="pi-fmenu__close"
               data-fmenu-dismiss="true"
-              aria-label="收起"
-              title="收起菜单"
+              aria-label="关闭菜单"
+              title="关闭菜单"
               onClick={() => requestClose()}
             >
-              {/* 下划打开的面板，收起用「向下箭头」，不再和左上那颗「＋」撞脸。 */}
-              <Icon name="chevronDown" size={15} />
+              <Icon name="close" size={15} />
             </button>
           </header>
 
@@ -1228,6 +1299,7 @@ export function FeatureMenu(): ReactNode {
             ref={catalogRef}
             className="pi-fmenu__catalog"
             data-fmenu-picker="true"
+            data-closing={catalogClosing ? 'true' : 'false'}
             data-interacting={
               catalogSettled ||
               catalogDrag !== null ||

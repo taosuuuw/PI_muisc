@@ -39,6 +39,7 @@
 
 .pi-fmenu__board {
   position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   /*
@@ -135,13 +136,6 @@
   font-weight: 600;
   color: var(--pi-text);
 }
-.pi-fmenu__count {
-  margin-left: auto;
-  font-size: 11px;
-  color: var(--pi-text-dim);
-  font-variant-numeric: tabular-nums;
-}
-
 /* 右上那两颗圆键：＋（增删功能）与 ×（收起）。 */
 .pi-fmenu__manage,
 .pi-fmenu__close {
@@ -158,6 +152,9 @@
   transition:
     transform 0.18s ease,
     background 0.18s ease;
+}
+.pi-fmenu__manage {
+  margin-left: auto;
 }
 .pi-fmenu__manage:hover,
 .pi-fmenu__close:hover {
@@ -505,6 +502,9 @@
  * 只有选项多到放不下时才封顶滚动。
  */
 .pi-fmenu__catalog {
+  --pi-catalog-from: calc(50% - 407px);
+  position: relative;
+  z-index: 0;
   display: flex;
   flex: none;
   flex-direction: column;
@@ -519,17 +519,32 @@
   background: var(--pi-quick-settings-bg);
   backdrop-filter: var(--pi-glass-blur-strong);
   box-shadow: var(--pi-glass-highlight), var(--pi-glass-shadow);
-  animation: pi-fmenu-catalog-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: pi-fmenu-catalog-in 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.pi-fmenu__catalog[data-closing='true'] {
+  animation: pi-fmenu-catalog-out 0.28s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  pointer-events: none;
 }
 
+/* 从左侧功能面板背后向右滑出；退出时原路滑回面板背后。 */
 @keyframes pi-fmenu-catalog-in {
   from {
     opacity: 0;
-    transform: translateX(-12px) scale(0.98);
+    transform: translateX(var(--pi-catalog-from));
   }
   to {
     opacity: 1;
     transform: none;
+  }
+}
+@keyframes pi-fmenu-catalog-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateX(var(--pi-catalog-from));
   }
 }
 
@@ -757,6 +772,7 @@
     align-items: center;
   }
   .pi-fmenu__catalog {
+    --pi-catalog-from: calc(-100% - 22px);
     width: min(400px, 92vw);
     max-height: 40vh;
   }
@@ -773,6 +789,7 @@
 @media (prefers-reduced-motion: reduce) {
   .pi-fmenu__board,
   .pi-fmenu__catalog,
+  .pi-fmenu__catalog[data-closing='true'],
   .pi-fmenu__backdrop,
   .pi-fmenu__card,
   .pi-fmenu__value,
