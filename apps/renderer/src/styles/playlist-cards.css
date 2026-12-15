@@ -190,8 +190,8 @@
 /*
  * 用户 m01402 第 1 条（「歌单卡片页底部多出了一条白边」）的根因与修法：
  *
- * 这一层（`.pi-pllist`）自己并不画底，它只是 10% 白底 + `backdrop-filter: blur(18px)`
- * 地**透出底下那一页**；底下那一页是 App 塞进主区的播放页（`App.tsx:121` 把 `PAGES.home`
+ * 这一层（`.pi-pllist`）自己不画底、也不做背景模糊，直接透出底下那一页；
+ * 底下那一页是 App 塞进主区的播放页（`App.tsx:121` 把 `PAGES.home`
  * 渲染进 `.pi-main`，`App.tsx:120` 同时下发 `data-avant-list`）。问题出在 `.pi-main`：
  * 它带着 `padding: 20px 24px 132px`（`global.css:413`，给歌单网格留的滚动内边距），
  * 而 `.pi-home` 是 `position: relative; height: 100%`（`global.css:1575`）——
@@ -218,12 +218,12 @@
 
 /*
  * 外壳从原 `.pi-coverflow` 搬过来（那份连同 `playlist-coverflow.css` 一起删了）：
- * 铺满整窗 + 模糊底，点它（`target === currentTarget`）等于退回播放页；
+ * 铺满整窗，点空白处（`target === currentTarget`）等于退回播放页；
  * 左上角只有非交互标签。里面的卡片流换成搜索 / 歌单详情用的同一个 `SongCards`，
  * 所以这里只管「把它摆到整屏中央」与命中测试 —— 卡片外观与手势全归 `song-cards.css`。
  *
  * pointer-events 的三段分工（少一段就会坏一件事）：
- * - 根 `auto`：接住模糊空白处的点击；
+ * - 根 `auto`：接住空白处的点击；
  * - `.pi-songcards` `none`：它整块铺满整屏，若吃事件就把空白点击全挡在自己身上，永远退不出去；
  * - 舞台 `auto`：卡片流自己的拖动 / 点击都在舞台这一层（`SongCards` 的 pointer 处理挂在它上面）。
  * 舞台之外的纵向空白于是落回根节点，卡片上/舞台内的点击仍归卡片流。
@@ -234,8 +234,6 @@
   z-index: 18;
   overflow: clip;
   isolation: isolate;
-  background: color-mix(in srgb, var(--pi-bg) 10%, transparent);
-  backdrop-filter: blur(18px) saturate(1.12);
   animation: pi-pllist-in 0.28s ease;
   touch-action: none;
   -webkit-app-region: no-drag;
@@ -281,6 +279,18 @@
 .pi-pllist .pi-songcards__stage {
   width: 100%;
   pointer-events: auto;
+}
+
+/* 歌单选择页的封面去掉细描边和焦点白圈，悬停也只保留柔和落影，不画亮边。 */
+.pi-pllist .pi-songcard__cover,
+.pi-pllist .pi-songcard:hover .pi-songcard__cover,
+.pi-pllist .pi-songcard:focus-visible .pi-songcard__cover {
+  border: 0;
+  box-shadow: var(--pi-shadow-float);
+}
+
+.pi-pllist .pi-songcard[data-focused='true'] .pi-songcard__cover {
+  outline: none;
 }
 
 /* 空态（读取失败 / 正在读 / 真的没有）：居中的一句话，形状对齐原 `.pi-coverflow__empty`。 */
