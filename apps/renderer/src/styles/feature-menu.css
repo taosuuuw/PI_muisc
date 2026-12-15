@@ -367,6 +367,7 @@
 .pi-fmenu__card[data-dragging='true'] {
   cursor: grabbing;
   z-index: 3;
+  background: var(--pi-quick-item-hover-bg);
   box-shadow: var(--pi-shadow-card);
   /* 位移由 JS 写在行内 transform 上，这里只切断「跟手」的过渡，免得拖起来追不上指针。 */
   transition: none;
@@ -477,6 +478,10 @@
 }
 
 /* 左边功能页 + 右边功能目录：两块并排居中（目录不再盖在卡片上）。 */
+/* 左卡压到目录上时不再拖原来的大方块：把它隐掉，跟手的换成目录同形的横条预览。 */
+.pi-fmenu[data-over-catalog='true'] .pi-fmenu__card[data-dragging='true'] {
+  opacity: 0;
+}
 .pi-fmenu__stage {
   /*
    * 必须自己叠一层定位：背板是 `position: absolute` 的兄弟节点，
@@ -593,7 +598,7 @@
  * 行入场是「opacity: 0 起步 + 错峰延迟」，一旦某行被重挂载就整个重播 —— 看起来就是闪烁。
  * 停掉之后即使发生重挂载也不会再闪。
  */
-.pi-fmenu__catalog[data-interacting='true'] .pi-fmenu__row {
+.pi-fmenu__catalog[data-interacting='true'] .pi-fmenu__row:not(.pi-fmenu__row--preview) {
   animation: none;
 }
 
@@ -601,29 +606,23 @@
   /* 放满 4 个时不能再「加」，但拖去换位还是允许的 —— 所以只变淡，不动光标。 */
   opacity: 0.42;
 }
-/* 拖起来时行本身只变淡（跟手的是下面那张浮起的小卡）。 */
+/* 拖回左边菜单（还能加入）时来源行隐掉，由左边的预览卡占位。 */
+.pi-fmenu__row[data-row-source='true'] {
+  opacity: 0;
+}
 .pi-fmenu__row[data-dragging='true'] {
-  opacity: 0.4;
   cursor: grabbing;
 }
-
-/* 从目录拖出来的小卡：fixed 跟着指针，不被目录的滚动容器裁掉。 */
-.pi-fmenu__ghost {
-  position: fixed;
-  z-index: 8;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 10px;
-  padding: 9px 14px;
-  border: 1px solid var(--pi-glass-border);
-  border-radius: 16px;
-  /* 不用 backdrop-filter：它在拖动时每帧重算背景，还会和目录那层玻璃叠出闪烁。 */
-  background: var(--pi-quick-settings-bg);
-  box-shadow: var(--pi-glass-highlight), var(--pi-glass-shadow);
-  color: var(--pi-text);
-  pointer-events: none;
-  transform: translate(-14px, -50%) rotate(-2deg);
+.pi-fmenu__row[data-dragging='true']:not([data-row-source='true']) {
+  opacity: 1;
+  background: var(--pi-quick-item-hover-bg);
+}
+/* 在目录里排序时，被拖的那一行自己滑到目标槽并高亮，标出它将要落下的位置。 */
+.pi-fmenu__row[data-order-moving='true'] {
+  position: relative;
+  z-index: 2;
+  opacity: 1;
+  background: var(--pi-quick-item-hover-bg);
 }
 
 .pi-fmenu__pick-icon {
@@ -665,30 +664,79 @@
 }
 
 /*
- * 插入预览的「空位」：只占住网格里那一格，**不画任何提示**（主人不要虚线）。
- * 卡片按新张数挪开让出的空档本身就是反馈。
+ * 插入预览：空位里浮出一张隐约的预览卡（同形、不抢眼，不画虚线），
+ * 标出松手后卡片会落在哪一格。
  */
+.pi-fmenu__card[data-swap-target='true'] {
+  background: var(--pi-quick-item-hover-bg);
+}
+.pi-fmenu__card--preview {
+  pointer-events: none;
+  opacity: 0.36;
+  border-color: var(--pi-glass-border);
+  background: var(--pi-glass-bg-quick-item);
+  transform-origin: left center;
+  /* 右边横条拖进来时，先从横条的宽扁比例收成左侧方卡。 */
+  animation: pi-fmenu-morph-card 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes pi-fmenu-morph-card {
+  from {
+    opacity: 0.36;
+    transform: scale(2.2, 0.45);
+  }
+  to {
+    opacity: 0.36;
+    transform: none;
+  }
+}
+
+/* 目录里的插入占位行：高度按一行卡算，里面放隐约的横条预览。 */
 .pi-fmenu__placeholder {
   display: block;
 }
-
-/* 目录里的插入占位行：高度按一行卡算，只占位、不画样式。 */
 .pi-fmenu__placeholder--row {
   height: 56px;
+}
+.pi-fmenu__row--preview {
+  height: 100%;
+  pointer-events: none;
+  opacity: 1;
+  background: var(--pi-quick-item-hover-bg);
+  /* 左卡压上来时从方卡的纵向比例收成这一行横条的宽度比例。 */
+  animation: pi-fmenu-morph-row 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes pi-fmenu-morph-row {
+  from {
+    opacity: 1;
+    transform: scale(0.42, 2.2);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes pi-fmenu-preview-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 0.36;
+    transform: none;
+  }
 }
 
 /* 刚被拖进目录的那一项：底色闪一下（位移交给 JS 的 FLIP，别和它抢 transform）。 */
 .pi-fmenu__row[data-arrived='true'] {
+  background: var(--pi-quick-item-hover-bg);
   animation: pi-fmenu-row-arrived 0.55s ease;
 }
 @keyframes pi-fmenu-row-arrived {
   0% {
-    transform: scale(1.07);
-    background: var(--pi-quick-item-active-bg);
+    transform: scale(1.05);
   }
   100% {
     transform: none;
-    background: var(--pi-glass-bg-quick-item);
   }
 }
 
