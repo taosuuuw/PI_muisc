@@ -36,6 +36,7 @@ import {
   prerollScreenOf,
   prerollWorldOf,
   queueIndexOf,
+  resolveActiveSlotForPlaying,
   slotHeightOf,
   slotRectOf,
   slotRefOfQueueIndex,
@@ -487,6 +488,33 @@ describe('song-collage-geometry 几何', () => {
     const empty = geometryFor(viewport, 0, scale);
     expect(slotRefOfQueueIndex(empty, 0, 0)).toBeNull();
     expect(slotRefOfQueueIndex(empty, 0, 7)).toBeNull();
+  });
+
+  it('resolveActiveSlotForPlaying 保留用户点中的重复格，不强行拉回第一遍座位', () => {
+    const viewport = { width: 1182, height: 772 };
+    const geometry = geometryFor(viewport, 32, cameraScaleFor(viewport.width));
+    const total = 32;
+    const songs = Array.from({ length: total }, (_, index) => ({ id: index + 1 }));
+    const wrappedSeat = total;
+    expect(wrappedSeat).toBeLessThan(builtCellCountOf(geometry));
+    const ordinal = Math.floor(wrappedSeat / SLOTS_PER_BLOCK);
+    const duplicate = {
+      blockCol: ordinal % geometry.blocksPerRow,
+      blockRow: Math.floor(ordinal / geometry.blocksPerRow),
+      slotIndex: wrappedSeat % SLOTS_PER_BLOCK,
+    };
+    const queueIndex = queueIndexOf(geometry, duplicate, total);
+    const canonical = slotRefOfQueueIndex(geometry, total, queueIndex);
+    const playedId = songs[queueIndex]?.id;
+
+    expect(canonical).not.toEqual(duplicate);
+    expect(resolveActiveSlotForPlaying(geometry, total, songs, playedId, duplicate)).toEqual(
+      duplicate,
+    );
+    expect(resolveActiveSlotForPlaying(geometry, total, songs, songs[7]?.id, duplicate)).toEqual(
+      slotRefOfQueueIndex(geometry, total, 7),
+    );
+    expect(resolveActiveSlotForPlaying(geometry, total, songs, undefined, duplicate)).toBeNull();
   });
 
   /**

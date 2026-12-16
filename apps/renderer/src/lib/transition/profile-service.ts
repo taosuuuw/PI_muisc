@@ -4,7 +4,7 @@ import { analyzeSamples, downmixAndDownsample, type TrackProfileCore } from './a
 import { detectBeatWithModelInWorker, type BeatGridResult } from './beat-this';
 import { readProfile, writeProfile } from './profile-cache';
 import { PROFILE_VERSION, type TrackProfile } from './profile';
-import { detectSections } from './structure';
+import { detectSections, type StructureResult } from './structure';
 
 /**
  * 分析服务（P3）：把一首歌变成一份 `TrackProfile`。
@@ -27,7 +27,12 @@ const ANALYZE_TIMEOUT_MS = 45_000;
 const inflight = new Map<number, Promise<TrackProfile | undefined>>();
 let worker: Worker | undefined;
 let requestId = 0;
-const pending = new Map<number, (core: TrackProfileCore) => void>();
+interface AnalysisWorkerResult {
+  core: TrackProfileCore;
+  structure: StructureResult;
+  structureMs: number;
+}
+const pending = new Map<number, (result: AnalysisWorkerResult) => void>();
 
 /** 模型地址只问一次主进程；不可用时缓存 `undefined`，之后不再反复问。 */
 let resourcesPromise: Promise<AutomixResources | undefined> | undefined;
@@ -37,7 +42,9 @@ function getResources(): Promise<AutomixResources | undefined> {
     resourcesPromise = invoke(CH.automixResources)
       .then((resources) => {
         if (!resources.available) {
-          console.info(`[pi/automix] Beat This! 不可用，拍点用 DSP 兜底：${resources.reason ?? '未知原因'}`);
+          console.info(
+            `[pi/automix] Beat This! 不可用，拍点用 DSP 兜底：${resources.reason ?? '未知原因'}`,
+          );
           return undefined;
         }
         return resources;
@@ -67,24 +74,33 @@ function withTimeout<T>(task: Promise<T>, ms: number): Promise<T> {
 }
 
 /** 把 PCM 交给 Worker 算；没有 Worker（单测环境）就同步算。 */
-function runWorker(samples: Float32Array, durationMs: number): Promise<TrackProfileCore> {
+function runWorker(samples: Float32Array, durationMs: number): Promise<AnalysisWorkerResult> {
   if (typeof Worker === 'undefined') {
-    return Promise.resolve(analyzeSamples(samples, ANALYZE_SAMPLE_RATE, durationMs));
+    const core = analyzeSamples(samples, ANALYZE_SAMPLE_RATE, durationMs);
+    const started = performance.now();
+    const structure = detectSections(samples, durationMs / 1000);
+    return Promise.resolve({
+      core,
+      structure,
+      structureMs: Math.round(performance.now() - started),
+    });
   }
   if (!worker) {
     worker = new Worker(new URL('./analyze.worker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = (event: MessageEvent<{ id: number; core: TrackProfileCore }>) => {
+    worker.onmessage = (event: MessageEvent<{ id: number } & AnalysisWorkerResult>) => {
       const resolve = pending.get(event.data.id);
       pending.delete(event.data.id);
-      resolve?.(event.data.core);
+      resolve?.(event.data);
     };
   }
   const active = worker;
-  return new Promise<TrackProfileCore>((resolve) => {
+  return new Promise<AnalysisWorkerResult>((resolve) => {
     const id = ++requestId;
     pending.set(id, resolve);
     // transferable：把 PCM 的所有权交出去，主线程这份立刻失效（本来也不再需要）。
-    active.postMessage({ id, samples, sampleRate: ANALYZE_SAMPLE_RATE, durationMs }, [samples.buffer]);
+    active.postMessage({ id, samples, sampleRate: ANALYZE_SAMPLE_RATE, durationMs }, [
+      samples.buffer,
+    ]);
   });
 }
 
@@ -144,15 +160,11 @@ async function analyze(song: Song, src: string): Promise<TrackProfile | undefine
         console.warn('[pi/automix] Beat This! 推理失败，拍点用 DSP 兜底：', error);
       }
     }
-    /*
-     * 结构段落要在 samples 被 transfer 给 Worker 之前算（detectSections 只读）。
-     * 全曲 mel 谱 + 自相似矩阵，3 分钟约几百毫秒；一次分析只做一回。
-     */
-    const structureStarted = performance.now();
-    const structure = detectSections(samples, durationMs / 1000);
-    const structureMs = Math.round(performance.now() - structureStarted);
-
-    const dspCore = await withTimeout(runWorker(samples, durationMs), ANALYZE_TIMEOUT_MS);
+    const {
+      core: dspCore,
+      structure,
+      structureMs,
+    } = await withTimeout(runWorker(samples, durationMs), ANALYZE_TIMEOUT_MS);
     const core: TrackProfileCore = beatGrid
       ? {
           ...dspCore,

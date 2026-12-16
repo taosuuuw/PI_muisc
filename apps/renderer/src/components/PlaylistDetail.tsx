@@ -131,7 +131,9 @@ export function PlaylistDetail({ playlist, onClose }: PlaylistDetailProps) {
       return;
     }
     const hit = collageRef.current?.focusSong(trimmed) ?? null;
-    setSearchNote(hit === null ? `墙上的歌里没有匹配的「${trimmed}」` : `已定位到第 ${hit.index + 1} 首拼贴`);
+    setSearchNote(
+      hit === null ? `墙上的歌里没有匹配的「${trimmed}」` : `已定位到第 ${hit.index + 1} 首拼贴`,
+    );
   }, []);
 
   const query = useQuery({
@@ -172,9 +174,12 @@ export function PlaylistDetail({ playlist, onClose }: PlaylistDetailProps) {
    * 「拼贴已经在、歌曲还在变」。出错就放行，不然骨架会一直挂着。
    */
   const preloadExhausted = query.data !== undefined && query.data.hasMore !== true;
+  // 查询缓存命中时 query.data 先于本地 tracks state 到位；等本地列表同步完再挂拼贴，避免先以 0 首挂空壳。
+  const tracksSynced =
+    query.data === undefined || tracks.length > 0 || query.data.tracks.length === 0;
   const collageReady =
     uiStyle !== 'avant' ||
-    preloadExhausted ||
+    (preloadExhausted && tracksSynced) ||
     query.isError ||
     offset >= PRELOAD_MAX_PAGES * PAGE_SIZE;
 

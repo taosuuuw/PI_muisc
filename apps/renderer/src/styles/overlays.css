@@ -254,6 +254,22 @@
   }
 }
 
+/* 先锋拼贴铺满整窗且自带不透明底：摘掉被完全盖住的整屏毛玻璃，入场只淡入，不再逐帧插值 blur。 */
+.pi-listoverlay--collage {
+  background: var(--pi-bg-subtle);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  animation: pi-listoverlay-collage-in 0.28s ease both;
+}
+@keyframes pi-listoverlay-collage-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 /*
  * **用户第 7 轮第 1 条**（原话：「铺满之后切播放页需要**交叠淡入**」）。
  *

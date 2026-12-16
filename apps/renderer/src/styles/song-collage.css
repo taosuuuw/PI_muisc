@@ -117,6 +117,16 @@
   cursor: grabbing;
 }
 
+/* 按住并滑过整面墙：从按下起就暂停逐个封面的悬停推近、变色、扫光及其过渡，松手立刻恢复。 */
+.pi-collage[data-collage-dragging='move'] .pi-collage__item {
+  pointer-events: none;
+}
+.pi-collage[data-collage-dragging] .pi-collage__item *,
+.pi-collage[data-collage-dragging] .pi-collage__item::after {
+  transition: none !important;
+  animation: none !important;
+}
+
 /* 焦点环：这一屏整个是「一张可操作画布」，用 box-shadow 描边（不吃布局）。 */
 .pi-collage:focus-visible {
   outline: none;
@@ -204,25 +214,19 @@
   cursor: pointer;
   /**
    * 定位 = `left/top`（格子的**中心**世界坐标）+ 这个 `translate(-50%, -50%)`。
-   * 它在入场动画的 `to` 帧里也有，`animation-fill-mode: both` 本来会一直替我们保留，
-   * 但显式写出来有两个必须的理由：
-   *   ① 文件末尾的 `prefers-reduced-motion` 会把 animation 关掉，那时布局仍然要成立（原来会塌到左上角）；
-   *   ② 第十六轮第 4 条(b) 的 `.pi-collage__item--exiting` 要 `animation: none`，好让**组件自己**写的
-   *      内联 `transform: translate(-50%, -50%) translate(...) scale(...)` 生效 —— CSS 动画填充态的
-   *      优先级**高于内联样式**，不关动画的话「放大填满屏幕」根本不会动。
+   * 入场结束就交还 `transform`（`fill-mode: backwards`）：换格的 FLIP 与退场的内联 transform
+   * 才能接管。若用 `both`，动画填充态的优先级更高，会把后续 transform 全部盖掉。
+   * 基础规则保留一份，所以 `prefers-reduced-motion` 或退场 `animation: none` 时布局仍然成立。
    */
   transform: translate(-50%, -50%);
-  /* ③ 不给 `will-change`/`transform: translateZ(0)`：分数缩放下会出现 1px 未遮罩接缝。 */
-  transition:
-    box-shadow 600ms ease,
-    filter 600ms ease;
+  /* ③ 静置不挂 will-change / transition：位置、尺寸与落影的切换不逐帧重排或重画。 */
   /**
    * folia 的入场是「Metro 磁贴对角波」：起点在视口左上角，按曼哈顿格数延迟 0.03s/格、
    * 封顶 0.34s，从上方 90px 落下并淡入。它原本是 framer-motion 的弹簧
    * （`stiffness 360 / damping 24`），这里用一条带轻微回弹的贝塞尔近似，
    * 不引入动画库；延迟由几何层算好放在 `--pi-collage-delay` 上。
    */
-  animation: pi-collage-land 520ms cubic-bezier(0.22, 1.12, 0.36, 1) both;
+  animation: pi-collage-land 520ms cubic-bezier(0.22, 1.12, 0.36, 1) backwards;
   animation-delay: var(--pi-collage-delay, 0s);
 }
 
@@ -238,22 +242,10 @@
 }
 
 /**
- * 「换中心」时的宽高过渡：**首帧落定之后才开**。入场那一帧中心块就已经是放大尺寸，
- * 若一上来就带过渡，冒烟探针会量到它还在长的中间态（`SETTLE_MS` 见组件）。
+ * 「换中心」的动画已改成 FLIP：DOM 一次落到最终 left/top/width/height，
+ * 组件在 layout effect 里用 Web Animations 只补间 transform（见 song-collage-reflow.ts）。
+ * 不要再给这些布局属性或 box-shadow 加 transition —— 那会让整块邻居与落影每帧重排/重绘。
  */
-.pi-collage--settled .pi-collage__item {
-  /**
-   * `left/top` 也必须过渡：第十五轮第 1 条的块内重排会让同一块里的邻居**换位置**，
-   * 只过渡宽高的话点击时会先读成「变小了」、再一跳平移，两段感很明显。
-   */
-  transition:
-    left 260ms ease,
-    top 260ms ease,
-    width 260ms ease,
-    height 260ms ease,
-    box-shadow 600ms ease,
-    filter 600ms ease;
-}
 
 /* 键盘可达：Tab 落到某一格时给「发丝线 / 亮环 / 发丝线」三层，在亮暗两种底上都看得清。 */
 .pi-collage__item:focus-visible {
