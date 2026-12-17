@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { Playlist, Song } from '@pi/shared';
 import { CH, errorMessage, invoke } from '../bridge';
 import { coverAt } from '../lib/cover';
+import { withPlaylistCoverReturnTransition } from '../lib/view-transition';
 import { useNowPlaying } from '../state/nowPlaying';
 import { useUi } from '../state/ui';
 import { AddTracksPanel } from './AddTracksPanel';
@@ -267,9 +268,15 @@ export function PlaylistDetail({ playlist, onClose }: PlaylistDetailProps) {
           data-playlist-exit="true"
           aria-label="回到歌单选择页"
           title="回到歌单选择页"
-          onClick={() => {
-            onClose();
-            navigate(playlistOrigin ?? 'home');
+          onClick={(event) => {
+            const detailCover =
+              event.currentTarget
+                .closest('.pi-detail')
+                ?.querySelector<HTMLElement>('.pi-detail__cover') ?? null;
+            withPlaylistCoverReturnTransition(detailCover, playlist.id, () => {
+              onClose();
+              navigate(playlistOrigin ?? 'home');
+            });
           }}
         >
           <Icon name="chevronLeft" size={16} />
@@ -312,7 +319,7 @@ export function PlaylistDetail({ playlist, onClose }: PlaylistDetailProps) {
               <PlaylistCover cover={cover} />
             </span>
           )}
-          <div style={{ minWidth: 0 }}>
+          <div className="pi-detail__heading" style={{ minWidth: 0 }}>
             <h2 className="pi-detail__title">{playlist.name}</h2>
             <p className="pi-page-sub">
               {playlist.creator ? `${playlist.creator} · ` : ''}

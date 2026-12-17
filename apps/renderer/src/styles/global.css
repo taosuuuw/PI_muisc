@@ -1259,11 +1259,19 @@ html[data-desktop-cover='true'] * {
  * 原话：「平凡风格下进入到收藏歌单 / 我的歌单 / 推荐歌单的歌曲选择页，正常情况下图3 红色框选
  * 位置的退出键隐藏，鼠标靠近才浮现，点击回到上一级歌单选择页。退出键液态玻璃材质。」
  *
- * 所以：绝对定位贴在浮层左上（`top/left` 跟着 `.pi-detail` 自己的内边距走），
- * 平时 `opacity: 0`；鼠标进到这一层浮层里给一点点轮廓（0.3，让人知道这儿有东西），
- * 真正指到它身上才完全显形。材质与拼贴那枚删除键同一套（透底 + 模糊 + 上缘高光 + 发丝边）。
+ * 平时透明并略向下收；指针进入左上热区后淡入、轻轻上浮，离开时淡出。
+ * 材质是烟色毛玻璃：只用更强的背景模糊和半透明底色，不画亮边、内高光或悬停光环。
+ * 位移、缩放、时长和缓动都走局部变量，降动效偏好下只保留透明度渐变。
  */
 .pi-detail__exit {
+  --exit-enter-duration: 260ms;
+  --exit-leave-duration: 180ms;
+  --exit-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --exit-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --exit-offset: 4px;
+  --exit-hidden-scale: 0.92;
+  --exit-shown-scale: 1;
+  --exit-hover-scale: 1.04;
   position: absolute;
   /*
    * ⚠️ 这一对偏移是**相对热区**（`.pi-detail__exit-zone`，它自己也是定位元素），不是相对面板。
@@ -1281,25 +1289,18 @@ html[data-desktop-cover='true'] * {
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: linear-gradient(
-    160deg,
-    rgba(255, 255, 255, 0.42),
-    rgba(255, 255, 255, 0.18) 46%,
-    rgba(255, 255, 255, 0.26)
-  );
-  -webkit-backdrop-filter: blur(16px) saturate(1.7);
-  backdrop-filter: blur(16px) saturate(1.7);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.55),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.3),
-    0 3px 10px rgba(6, 10, 16, 0.28);
+  /* 烟色毛玻璃：只留半透明底色与更强的背景模糊，没有描边和任何高光层。 */
+  background: color-mix(in srgb, var(--pi-glass-bg) 86%, var(--pi-text) 14%);
+  -webkit-backdrop-filter: blur(36px) saturate(1.2);
+  backdrop-filter: blur(36px) saturate(1.2);
+  box-shadow: 0 4px 16px rgba(6, 10, 16, 0.14);
   color: var(--pi-text);
   cursor: pointer;
   opacity: 0;
+  transform: translateY(var(--exit-offset)) scale(var(--exit-hidden-scale));
   transition:
-    opacity 0.18s ease,
-    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.18s ease;
+    opacity var(--exit-leave-duration) var(--exit-ease-in),
+    transform var(--exit-leave-duration) var(--exit-ease-in);
 }
 
 /*
@@ -1321,14 +1322,19 @@ html[data-desktop-cover='true'] * {
 }
 
 .pi-detail__exit-zone:hover .pi-detail__exit {
-  opacity: 0.4;
+  opacity: 1;
+  transform: translateY(0) scale(var(--exit-shown-scale));
+  transition-duration: var(--exit-enter-duration);
+  transition-timing-function: var(--exit-ease-out);
 }
 
 .pi-detail__exit:hover,
 .pi-detail__exit:focus-visible,
 .pi-detail__exit-zone:hover .pi-detail__exit:hover {
   opacity: 1;
-  transform: scale(1.06);
+  transform: translateY(0) scale(var(--exit-hover-scale));
+  transition-duration: var(--exit-enter-duration);
+  transition-timing-function: var(--exit-ease-out);
 }
 
 .pi-detail__exit:focus-visible {
@@ -1340,6 +1346,18 @@ html[data-desktop-cover='true'] * {
 @media (hover: none) {
   .pi-detail__exit {
     opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pi-detail__exit {
+    --exit-enter-duration: 180ms;
+    --exit-leave-duration: 120ms;
+    --exit-offset: 0px;
+    --exit-hidden-scale: 1;
+    --exit-hover-scale: 1;
   }
 }
 
@@ -1382,7 +1400,7 @@ html[data-desktop-cover='true'] * {
   z-index: 40;
 }
 
-/* 靠近才浮现：鼠标要先落到这枚键（或它周围那一小圈热区）上，它才显形。 */
+/* 与浮层同一套靠近动画：进入热区淡入上浮，直接指向按钮时轻微放大。 */
 .pi-mine-exit-zone {
   position: fixed;
   top: 8px;
@@ -1393,13 +1411,19 @@ html[data-desktop-cover='true'] * {
 }
 
 .pi-mine-exit-zone:hover .pi-mine-exit {
-  opacity: 0.4;
+  opacity: 1;
+  transform: translateY(0) scale(var(--exit-shown-scale));
+  transition-duration: var(--exit-enter-duration);
+  transition-timing-function: var(--exit-ease-out);
 }
 
 .pi-mine-exit:hover,
-.pi-mine-exit:focus-visible {
+.pi-mine-exit:focus-visible,
+.pi-mine-exit-zone:hover .pi-mine-exit:hover {
   opacity: 1;
-  transform: scale(1.06);
+  transform: translateY(0) scale(var(--exit-hover-scale));
+  transition-duration: var(--exit-enter-duration);
+  transition-timing-function: var(--exit-ease-out);
 }
 
 /*
@@ -3314,9 +3338,9 @@ body:has(.pi-immersive) .pi-home__stage {
      多出来的 20px 正好留给药丸顶部两角的「上一首 / 下一首」。宽度一 px 不变，
      所以「进度条本身长度不变」继续成立。 */
   transition:
-    opacity 0.18s ease,
-    height 0.3s cubic-bezier(0.33, 1, 0.68, 1),
-    width 0.3s cubic-bezier(0.33, 1, 0.68, 1);
+    opacity 0.16s ease,
+    height 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    width 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 /* 进度条磨砂颗粒：贴在药丸内的极淡噪声，增强磨砂触感且不挡控件。 */
 .pi-home__bar::before {
@@ -3425,11 +3449,10 @@ body:has(.pi-immersive) .pi-home__stage {
      所以整条进度条的长度**一 px 都不会变**（第十一轮第 2 条的要求继续成立）。 */
   transform-origin: center;
   transition:
-    opacity 0.2s ease,
-    transform 0.36s cubic-bezier(0.34, 1.56, 0.64, 1),
-    /* 用户 m00736 第 3 条：常态收掉的那段占位（负 margin）跟药丸变宽同一条曲线滑开/滑回，
-       读起来是「药丸张开、两颗键跟着长出来，内容被让开」——不要瞬移。 */
-    margin 0.3s cubic-bezier(0.33, 1, 0.68, 1),
+    opacity 0.14s ease,
+    transform 0.24s cubic-bezier(0.34, 1.45, 0.64, 1),
+    /* 药丸张开、两颗键长出来和占位回收共用一条利落的缓出曲线，交互反馈更跟手。 */
+    margin 0.2s cubic-bezier(0.22, 1, 0.36, 1),
     color 0.16s ease,
     background 0.16s ease;
 }
@@ -3537,9 +3560,9 @@ body:has(.pi-immersive) .pi-home__stage {
   pointer-events: none;
   transform-origin: center;
   transition:
-    opacity 0.18s ease,
-    transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1),
-    color 0.16s ease;
+    opacity 0.12s ease,
+    transform 0.2s cubic-bezier(0.34, 1.45, 0.64, 1),
+    color 0.14s ease;
 }
 /* 两个键各自的「中心压在轨道端点上」的位移写在 transform 里，浮出时只把 y 位移与缩放收回，
    水平那半个身位一直保留（否则键会跳半格）。 */
@@ -3593,8 +3616,19 @@ body:has(.pi-immersive) .pi-home__stage {
 .pi-collage-bar--overlay {
   z-index: 19;
 }
+/* 稳定停留时恢复浮层底栏的播放控件；只在退场阶段禁止再点击。 */
 .pi-collage-bar--overlay[data-closing='true'] > .pi-home__bar {
   pointer-events: none;
+}
+.pi-app:has(.pi-listoverlay:not([data-closing='true'])) .pi-quick-orb * {
+  pointer-events: none !important;
+}
+/* 歌曲选择浮层在场时，播放页左下角的名片不得被指针唤醒或靠切歌露出。 */
+.pi-app:has(.pi-listoverlay) .pi-home__card[data-home-card] {
+  opacity: 0 !important;
+  visibility: hidden;
+  pointer-events: none !important;
+  animation: none !important;
 }
 /* 回播放页的交接窗口不补间：被浮层遮住的那条立刻到展开档，揭幕时不能重新长一遍。 */
 .pi-home__bar[data-bar-held='true'],
@@ -4001,8 +4035,8 @@ body:has(.pi-immersive) .pi-home__stage {
   transform: translateX(-50%) scale(0.82);
   transform-origin: bottom center;
   transition:
-    opacity 0.2s ease,
-    transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
+    opacity 0.14s ease,
+    transform 0.24s cubic-bezier(0.34, 1.45, 0.64, 1);
 }
 /* 用户 m00001 第 2 条：「音量条在互动后并且鼠标已经离开的情况下，可以自己主动自然隐藏」。
    原来这里带 `:focus-within`：鼠标点/拖过一次滑块之后焦点就留在那根 range 上，指针走开了

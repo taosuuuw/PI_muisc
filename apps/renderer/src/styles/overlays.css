@@ -234,13 +234,11 @@
      用户根本点不到空白（点哪都是 sheet）。留白加到 44px、sheet 高度收成
      `min(760px, 100%)`，四周就有一圈真的能命中 `.pi-listoverlay` 本身的空白。 */
   padding: 44px;
-  /* 第十轮第 10 条（用户 m02362）：用户要的是「模糊歌曲播放面的效果」，
-     不是「加一个白色遮罩」。所以底色从 38% 的 `--pi-bg`（浅色主题下就是一层白纱）
-     降到 8%，模糊 26px → 16px：被糊的播放页（沉浸式封面 / 歌词 / 名片 / 进度条）
-     轮廓都还看得见，只是糊了——这层只负责「糊」，不负责「盖」。 */
-  background: color-mix(in srgb, var(--pi-bg) 8%, transparent);
-  backdrop-filter: blur(16px) saturate(1.12);
-  -webkit-backdrop-filter: blur(16px) saturate(1.12);
+  /* 歌曲选择页的毛玻璃：更强的背景模糊把下面的播放页化成纯色氛围，只剩柔和色块与明暗，
+     不再透出可辨认的封面、歌词和控件轮廓；轻底色负责统一色温。先锋拼贴另有不透明底，不受影响。 */
+  background: color-mix(in srgb, var(--pi-bg) 28%, transparent);
+  -webkit-backdrop-filter: blur(72px) saturate(1.4);
+  backdrop-filter: blur(72px) saturate(1.4);
   animation: pi-listoverlay-in 0.28s ease both;
 }
 @keyframes pi-listoverlay-in {
@@ -250,7 +248,7 @@
   }
   to {
     opacity: 1;
-    backdrop-filter: blur(16px) saturate(1.12);
+    backdrop-filter: blur(72px) saturate(1.4);
   }
 }
 

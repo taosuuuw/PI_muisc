@@ -63,6 +63,9 @@ export function VolumeSlider({
    * 合成输入没有捕获（但指针在条内时依然收得到 move），两种都能跟手。
    */
   const activeId = useRef<number | null>(null);
+  /* 指针采样也合并到动画帧，避免高回报率鼠标让音量状态和音频节点每帧更新多次。 */
+  const pointerFrame = useRef<number | null>(null);
+  const pendingY = useRef<number | null>(null);
   /**
    * 正在拖（组件自己的状态，拖完通知父层把弹层锁放掉）。
    *
@@ -81,6 +84,11 @@ export function VolumeSlider({
     if (!dragging) return undefined;
     const stop = (): void => {
       activeId.current = null;
+      if (pointerFrame.current !== null) {
+        window.cancelAnimationFrame(pointerFrame.current);
+        pointerFrame.current = null;
+      }
+      pendingY.current = null;
       setDragging(false);
     };
     window.addEventListener('pointerup', stop);
@@ -112,6 +120,27 @@ export function VolumeSlider({
     onChange(valueAt(event.clientY));
   };
 
+  const cancelPointerFrame = (): void => {
+    if (pointerFrame.current !== null) {
+      window.cancelAnimationFrame(pointerFrame.current);
+      pointerFrame.current = null;
+    }
+    pendingY.current = null;
+  };
+
+  const queuePointer = (event: PointerEvent<HTMLDivElement>): void => {
+    pendingY.current = event.clientY;
+    if (pointerFrame.current !== null) return;
+    pointerFrame.current = window.requestAnimationFrame(() => {
+      pointerFrame.current = null;
+      const y = pendingY.current;
+      pendingY.current = null;
+      if (y !== null && activeId.current !== null) onChange(valueAt(y));
+    });
+  };
+
+  useEffect(() => cancelPointerFrame, []);
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.key === 'ArrowUp' || event.key === 'ArrowRight') onChange(Math.min(1, value + STEP));
     else if (event.key === 'ArrowDown' || event.key === 'ArrowLeft')
@@ -139,6 +168,7 @@ export function VolumeSlider({
       aria-valuenow={percent}
       aria-valuetext={`${percent}%`}
       onPointerDown={(event) => {
+        cancelPointerFrame();
         activeId.current = event.pointerId;
         try {
           // 锁住指针：真机鼠标滑出这条 16px 宽的窄条也继续跟手（用户第二十二轮第 3 条）。
@@ -151,10 +181,14 @@ export function VolumeSlider({
       }}
       onPointerMove={(event) => {
         // 只在「这一颗指针正在拖」时更新；`activeId` 为空时纯 hover 不动值。
-        if (activeId.current !== null && activeId.current === event.pointerId) applyPointer(event);
+        if (activeId.current !== null && activeId.current === event.pointerId) queuePointer(event);
       }}
       onPointerUp={(event) => {
-        if (activeId.current === event.pointerId) activeId.current = null;
+        if (activeId.current === event.pointerId) {
+          activeId.current = null;
+          cancelPointerFrame();
+          applyPointer(event);
+        }
         try {
           if (event.currentTarget.hasPointerCapture(event.pointerId)) {
             event.currentTarget.releasePointerCapture(event.pointerId);
@@ -166,6 +200,7 @@ export function VolumeSlider({
       }}
       onPointerCancel={(event) => {
         if (activeId.current === event.pointerId) activeId.current = null;
+        cancelPointerFrame();
         setDragging(false);
       }}
       /*

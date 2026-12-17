@@ -5,6 +5,7 @@ import { NeedsLogin } from '../components/NeedsLogin';
 import { Icon } from '../components/Icons';
 import { PlaylistGrid } from '../components/PlaylistGrid';
 import { dailyCoverUrls } from '../lib/cover';
+import { withPlaylistCoverTransition } from '../lib/view-transition';
 import { useAccount, useMyPlaylists, usePersonalizedPlaylists, useRecommend } from '../lib/queries';
 import { useUi } from '../state/ui';
 
@@ -73,7 +74,12 @@ export function PlaylistPage({ tab }: PlaylistPageProps): ReactNode {
       data-daily-card="true"
       data-daily-count={dailyCount}
       data-daily-cover={dailyCovers.length}
-      onClick={() => openSongs({ kind: 'daily', id: 0, title: '每日推荐' })}
+      onClick={(event) => {
+        const cover = event.currentTarget.querySelector<HTMLElement>('.pi-plcard__cover');
+        withPlaylistCoverTransition(cover, () =>
+          openSongs({ kind: 'daily', id: 0, title: '每日推荐' }),
+        );
+      }}
       title="每日推荐"
     >
       {dailyCovers.length > 0 ? (

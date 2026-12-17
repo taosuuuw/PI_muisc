@@ -221,6 +221,26 @@ export function ShortcutLayer(): ReactNode {
     };
 
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (document.documentElement.dataset.vtLocked === 'true') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      /* 歌曲选择页停留期间也隔离播放快捷键；只放行 Esc 退回，以及浮层内输入框的正常打字。 */
+      const selectionOpen =
+        document.querySelector('.pi-listoverlay:not([data-closing="true"])') !== null;
+      if (selectionOpen && event.key !== 'Escape') {
+        const focused = document.activeElement;
+        const typingInOverlay =
+          focused instanceof Element &&
+          focused.closest('.pi-listoverlay') !== null &&
+          focused.matches('input, textarea, select, [contenteditable="true"]');
+        if (!typingInOverlay) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          return;
+        }
+      }
       if (event.isComposing) return;
       const shortcuts = useShortcuts.getState();
 
@@ -299,6 +319,15 @@ export function ShortcutLayer(): ReactNode {
     };
 
     const onKeyUp = (event: KeyboardEvent): void => {
+      if (document.documentElement.dataset.vtLocked === 'true') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      if (document.querySelector('.pi-listoverlay:not([data-closing="true"])') !== null) {
+        stopAllHolds();
+        return;
+      }
       if (holds.size === 0) return;
       if (useShortcuts.getState().capturing !== null) return;
       const action = findMatchingAction(useShortcuts.getState().bindings, event);

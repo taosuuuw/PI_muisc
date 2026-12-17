@@ -1,0 +1,212 @@
+/*
+ * 歌单选择页 → 歌单详情：被点的卡片封面作为共享元素，
+ * 由 View Transition 直接插值位置与大小，飞到详情里的同一张封面。
+ * 仅 withPlaylistCoverTransition 执行期间 <html> 才带 data-vt-shared。
+ */
+
+:root[data-vt-shared='playlist-cover'] .pi-listoverlay[data-playlist] .pi-detail__cover,
+:root[data-vt-shared='playlist-cover'] .pi-listoverlay[data-songs='daily'] .pi-songslist__cover {
+  view-transition-name: pi-playlist-cover;
+}
+
+/* 返回时不叠化整张旧详情：新歌单页直接稳定显示，只有共享封面在它上方回飞。 */
+:root[data-vt-shared='playlist-cover-return']::view-transition-old(root) {
+  animation: none;
+  opacity: 0;
+}
+:root[data-vt-shared='playlist-cover-return']::view-transition-new(root) {
+  animation: none;
+  opacity: 1;
+}
+
+/* 详情自己不再播整层淡入和纸张上浮，避免真实 DOM 与转场快照叠成两层动画。 */
+.pi-listoverlay[data-shared-cover-entered='true'],
+.pi-listoverlay[data-shared-cover-entered='true'] .pi-listoverlay__sheet {
+  animation: none;
+}
+
+/* 与全站换页同一时长、同一条强 ease-out：起步快，尾巴慢慢收住。 */
+::view-transition-group(pi-playlist-cover) {
+  z-index: 2;
+  animation-duration: 0.46s;
+  animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+::view-transition-old(pi-playlist-cover),
+::view-transition-new(pi-playlist-cover) {
+  animation-duration: 0.46s;
+  animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+::view-transition-image-pair(pi-playlist-cover) {
+  overflow: clip;
+  border-radius: 16px;
+}
+
+/* 进入：封面飞完才放行文字与歌曲。等待期间先藏住，落位后同一条时间线上错峰入场。 */
+.pi-listoverlay[data-cover-settled='waiting'] .pi-detail__title,
+.pi-listoverlay[data-cover-settled='waiting'] .pi-detail__heading .pi-page-sub,
+.pi-listoverlay[data-cover-settled='waiting'] .pi-detail .pi-songlist__item {
+  opacity: 0;
+}
+/* 歌单名从封面左侧冲出：先蓄力压缩在封面边，向右越一点点再回弹就位。 */
+.pi-listoverlay[data-cover-settled='true'] .pi-detail__title {
+  transform-origin: left center;
+  animation: pi-playlist-title-burst 0.56s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes pi-playlist-title-burst {
+  0% {
+    opacity: 0;
+    transform: translateX(-42px) scaleX(0.88);
+  }
+  55% {
+    opacity: 1;
+  }
+  72% {
+    transform: translateX(9px) scaleX(1.025);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scaleX(1);
+  }
+}
+.pi-listoverlay[data-cover-settled='true'] .pi-detail__heading .pi-page-sub {
+  animation: pi-playlist-meta-in 0.34s cubic-bezier(0.22, 1, 0.36, 1) 0.2s both;
+}
+
+@keyframes pi-playlist-meta-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 歌曲由标题下方依次向下淌入：越靠后的行出发越晚，像水流一层层涌出来。 */
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item {
+  --pi-flow-index: 11;
+  animation: pi-playlist-song-pour 0.56s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: calc(95ms + var(--pi-flow-index) * 42ms);
+}
+
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(1) {
+  --pi-flow-index: 0;
+}
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(2) {
+  --pi-flow-index: 1;
+}
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(3) {
+  --pi-flow-index: 2;
+}
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(4) {
+  --pi-flow-index: 3;
+}
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(5) {
+  --pi-flow-index: 4;
+}
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(6) {
+  --pi-flow-index: 5;
+}
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(7) {
+  --pi-flow-index: 6;
+}
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(8) {
+  --pi-flow-index: 7;
+}
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(9) {
+  --pi-flow-index: 8;
+}
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(10) {
+  --pi-flow-index: 9;
+}
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(11) {
+  --pi-flow-index: 10;
+}
+
+@keyframes pi-playlist-song-pour {
+  0% {
+    opacity: 0;
+    transform: translateY(-26px) scale(0.965);
+  }
+  55% {
+    opacity: 1;
+  }
+  82% {
+    transform: translateY(2px) scale(1);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* 返回第一拍：标题向左缩回封面，曲目数向上淡出；文字先退场，封面仍留在原位。 */
+.pi-listoverlay[data-cover-leaving='true'] .pi-detail__title {
+  transform-origin: left center;
+  animation: pi-playlist-title-retract 0.24s cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.pi-listoverlay[data-cover-leaving='true'] .pi-detail__heading .pi-page-sub {
+  animation: pi-playlist-meta-retract 0.16s cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+@keyframes pi-playlist-title-retract {
+  from {
+    opacity: 1;
+    transform: translateX(0) scaleX(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(-40px) scaleX(0.86);
+  }
+}
+
+@keyframes pi-playlist-meta-retract {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
+/* 歌曲从最下面的行先被收回，逐行向上缩回并淡出；120ms 收完、最晚约 175ms 让出舞台。 */
+.pi-listoverlay[data-cover-leaving='true'] .pi-detail .pi-songlist__item {
+  animation: pi-playlist-song-retract 0.12s cubic-bezier(0.4, 0, 1, 1) both;
+  animation-delay: calc((11 - var(--pi-flow-index, 10)) * 5ms);
+}
+
+@keyframes pi-playlist-song-retract {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-24px) scale(0.96);
+  }
+}
+
+/* 转场期间的全屏透明输入盾：高于浮层与播放底栏，只接事件不画东西。 */
+.pi-transition-shield {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  cursor: default;
+  touch-action: none;
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(pi-playlist-cover),
+  ::view-transition-old(pi-playlist-cover),
+  ::view-transition-new(pi-playlist-cover) {
+    animation-duration: 1ms;
+  }
+}

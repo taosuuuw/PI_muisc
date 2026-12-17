@@ -293,6 +293,26 @@
   outline: none;
 }
 
+/* 歌单选择页不铺整层遮罩：封面自身保持不透明，歌词只能从卡片之间露出。
+   两侧的压暗用静态色层，不再叠加 brightness/saturate 滤镜，避免持续动画时拖慢合成。 */
+.pi-pllist .pi-songcard {
+  opacity: 1 !important;
+}
+
+.pi-pllist .pi-songcard__cover {
+  position: relative;
+  background: var(--pi-surface);
+}
+
+.pi-pllist .pi-songcard[data-focused='false'] .pi-songcard__cover::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--pi-bg) 38%, transparent);
+  pointer-events: none;
+}
+
 /* 空态（读取失败 / 正在读 / 真的没有）：居中的一句话，形状对齐原 `.pi-coverflow__empty`。 */
 .pi-pllist .pi-placeholder {
   position: absolute;

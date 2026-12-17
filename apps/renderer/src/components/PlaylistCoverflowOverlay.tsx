@@ -277,7 +277,7 @@ export function PlaylistCoverflowOverlay({
       data-leaving={leaving ? 'true' : 'false'}
       data-closing={closing ? 'true' : undefined}
       onClick={(event) => {
-        // 只有点到这层模糊底本身（卡片流盒子之外）才退回播放页；卡片冒泡上来的不算。
+        // 只有点到前景空白处（卡片流盒子之外）才退回播放页；卡片冒泡上来的不算。
         // 与 `SearchOverlay` 的空白退出同口径（`event.target === event.currentTarget`）。
         if (event.target !== event.currentTarget) return;
         leave(() => navigate('home', { transition: false }));

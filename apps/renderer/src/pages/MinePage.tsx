@@ -631,7 +631,11 @@ export function MinePage({ tab }: MinePageProps): ReactNode {
                   }}
                 />
               ) : (
-                <PlaylistGrid playlists={minePlaylists} onOpen={openMinePlaylist} />
+                <PlaylistGrid
+                  playlists={minePlaylists}
+                  onOpen={openMinePlaylist}
+                  usesCoverTransition={(playlist) => !isLikedPlaylist(playlist)}
+                />
               )}
             </AsyncSection>
           ) : null}

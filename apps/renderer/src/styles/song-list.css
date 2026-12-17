@@ -247,3 +247,40 @@
     display: none;
   }
 }
+
+/* 平凡歌曲选择浮层（每日推荐 / 歌单等）：歌曲封面从 42px 放大到 56px。
+   96px 歌单封面右缘与行起点相差 90px；首列 15 + 间距 14 + 左内边距 4 + 边框 1，
+   正好让 56px 歌曲封面的右缘也落在同一竖线上（两类平凡浮层同时成立）。 */
+.pi-listoverlay .pi-songrow {
+  grid-template-columns: 15px 56px minmax(0, 0.9fr) minmax(0, 1.1fr) 48px;
+  gap: 14px;
+  padding: 8px 10px 8px 4px;
+  /* 全局列表规则把行高钉在 56px，这里松开让 56px 封面完整撑开。 */
+  height: auto;
+  border-radius: 12px;
+}
+.pi-listoverlay .pi-songrow__cover {
+  width: 56px;
+  height: 56px;
+  border-radius: 10px;
+}
+.pi-listoverlay .pi-songrow__name {
+  font-size: 15px;
+}
+.pi-listoverlay .pi-songrow__artists,
+.pi-listoverlay .pi-songrow__meta,
+.pi-listoverlay .pi-songrow__time {
+  font-size: 13px;
+}
+.pi-listoverlay .pi-songrow__badge svg {
+  width: 14px;
+  height: 14px;
+}
+
+@media (max-width: 720px) {
+  .pi-listoverlay .pi-songrow {
+    grid-template-columns: 56px minmax(0, 1fr) 48px;
+    /* 序号列隐藏后把左内边距从 4px 加到 19px，补回首列 15px，仍保持右缘对齐。 */
+    padding-left: 19px;
+  }
+}

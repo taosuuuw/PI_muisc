@@ -40,6 +40,8 @@ import './styles/overlays.css';
 // overlays.css 里没有任何 `.pi-plcard*` / `.pi-plgrid` 规则，所以排在它之后不冲突；
 // 放末尾是为了稳拿「同特异性靠后者」的覆盖权（`.pi-plcard*` 的旧值在 global.css 里）。
 import './styles/playlist-cards.css';
+// 歌单卡片 → 歌单详情的共享封面转场（原生 View Transition 伪元素与目标封面命名）。
+import './styles/playlist-cover-transition.css';
 // 用户第十七轮第 ②③⑤ 条：平凡风格的竖排歌曲列表。
 // （先锋那套「全屏歌单封面卡片」原来另有一个 `playlist-coverflow.css`；第十八轮第 ③ 条把它并进
 //  搜索那套 `SongCards` 之后，那个文件删了，外壳样式收口到 `playlist-cards.css` 的 `.pi-pllist*`。）

@@ -103,7 +103,10 @@ export function SongListOverlay(): ReactNode {
     return () => window.removeEventListener('keydown', onKey);
   }, [songs, closeSongs]);
 
-  if (!mounted) return null;
+  /* 打开当帧就必须有真实 DOM：共享封面转场要在同一帧找到目标封面并给它命名；
+     若等 mounted 的副作用再挂载，浏览器已经拍完新快照，入场动画就会时有时无。
+     关闭后仍由 mounted 陪跑退场，再卸载。 */
+  if (!mounted && !open) return null;
   // 退场期间用记住的那一份继续渲染（store 已经清空了）。
   const shownPlaylist = playlist ?? lastPlaylist.current;
   const shownSongs = songs ?? lastSongs.current;
@@ -316,6 +319,22 @@ function SongsListOverlay({ target, onClose, closing }: SongsListProps): ReactNo
         aria-modal="true"
         aria-label={target.title}
       >
+        {/* 平凡歌曲列表沿用歌单详情那枚悬浮退出键；鼠标靠近即完整显形，点它关闭本层。
+            先锋拼贴有自己的顶部栏与退出路径，不在这里叠加。 */}
+        {!collage ? (
+          <div className="pi-detail__exit-zone">
+            <button
+              type="button"
+              className="pi-detail__exit"
+              data-songs-exit="true"
+              aria-label="退出歌曲选择"
+              title="退出歌曲选择"
+              onClick={onClose}
+            >
+              <Icon name="chevronLeft" size={16} />
+            </button>
+          </div>
+        ) : null}
         <header className="pi-songslist__bar">
           <Icon
             name={
