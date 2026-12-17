@@ -277,9 +277,9 @@ export function HomePage(): ReactNode {
           挂在页面这一层、和 `<QuickDock />` 平级，理由见上面 `pickerOpen` 那段注释。 */}
       {pickerOpen ? (
         <PlaylistPickerOverlay
+          key={song.id}
           songId={song.id}
           onClose={() => setPickerOpen(false)}
-          onAdded={() => setPickerOpen(false)}
         />
       ) : null}
     </section>

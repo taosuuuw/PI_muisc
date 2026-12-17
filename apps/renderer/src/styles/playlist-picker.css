@@ -33,41 +33,31 @@
   position: absolute;
   inset: 0;
   pointer-events: auto;
-  background: color-mix(in srgb, var(--pi-text) 26%, transparent);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
-  animation: pi-picker-fade-in 0.16s ease;
-}
-
-@keyframes pi-picker-fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
+  background: transparent;
 }
 
 .pi-picker__card {
   position: relative;
   pointer-events: auto;
-  display: grid;
-  gap: 10px;
-  width: min(340px, 92vw);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(380px, 92vw);
   max-height: calc(100vh - 48px);
-  overflow: auto;
+  overflow: hidden;
   padding: 16px;
-  border: 1px solid var(--pi-divider);
-  border-radius: 18px;
-  background: var(--pi-surface);
-  box-shadow: var(--pi-glass-edge), var(--pi-shadow-float);
-  animation: pi-picker-card-in 0.22s cubic-bezier(0.34, 1.4, 0.64, 1);
+  border: 1px solid var(--pi-glass-border);
+  border-radius: var(--pi-glass-radius);
+  background: var(--pi-quick-settings-bg);
+  backdrop-filter: var(--pi-glass-blur-strong);
+  box-shadow: var(--pi-glass-highlight), var(--pi-glass-shadow);
+  animation: pi-picker-card-in 0.26s cubic-bezier(0.34, 1.4, 0.64, 1);
 }
 
 @keyframes pi-picker-card-in {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.96);
+    transform: translateY(14px) scale(0.94);
   }
   to {
     opacity: 1;
@@ -81,24 +71,14 @@
   pointer-events: none;
 }
 
-.pi-picker[data-closing='true'] .pi-picker__backdrop {
-  animation: pi-picker-fade-out 0.16s ease forwards;
-}
-
 .pi-picker[data-closing='true'] .pi-picker__card {
-  animation: pi-picker-card-out 0.16s ease forwards;
-}
-
-@keyframes pi-picker-fade-out {
-  to {
-    opacity: 0;
-  }
+  animation: pi-picker-card-out 0.22s cubic-bezier(0.4, 0, 0.2, 1) forwards;
 }
 
 @keyframes pi-picker-card-out {
   to {
     opacity: 0;
-    transform: translateY(6px) scale(0.98);
+    transform: translateY(10px) scale(0.96);
   }
 }
 
@@ -113,7 +93,7 @@
   min-width: 0;
   margin: 0;
   color: var(--pi-text);
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 600;
   display: flex;
   align-items: center;
@@ -138,74 +118,122 @@
   flex: none;
   border-radius: 50%;
   background: var(--pi-primary);
-  color: #fff;
+  color: var(--pi-on-primary);
   animation: pi-picker-success-in 0.22s cubic-bezier(0.34, 1.4, 0.64, 1);
 }
 
 .pi-picker__close {
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 30px;
+  height: 30px;
   padding: 0;
-  border: 1px solid var(--pi-divider);
+  border: 1px solid transparent;
   border-radius: 50%;
-  background: var(--pi-bg-subtle);
-  color: var(--pi-text-sub);
+  background: var(--pi-glass-bg-quick-item);
+  color: var(--pi-text);
   cursor: pointer;
   transition:
     color 0.16s ease,
-    background 0.16s ease;
+    background 0.16s ease,
+    transform 0.12s ease-out;
 }
 
-.pi-picker__close:hover {
-  color: var(--pi-text);
-  background: var(--pi-primary-weak);
+@media (hover: hover) and (pointer: fine) {
+  .pi-picker__close:hover {
+    background: var(--pi-quick-item-hover-bg);
+  }
+
+  .pi-picker__close:hover > svg {
+    transform: rotate(90deg);
+  }
 }
 
-/* 我的歌单列表：一行一个，整行可点。 */
+.pi-picker__close > svg {
+  transition: transform 0.28s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+.pi-picker__close:active {
+  transform: scale(0.9);
+}
+
+.pi-picker__close:focus-visible {
+  outline: 2px solid var(--pi-primary);
+  outline-offset: 2px;
+}
+
+/* 列表自己滚：外框裁圆角、标题固定。轨道向右伸进外框 16px 内边距，滑块贴右边框且不越圆角。 */
 .pi-picker__list {
   display: grid;
-  gap: 6px;
+  flex: 0 1 auto;
+  gap: 8px;
+  min-height: 0;
+  margin: -4px -16px -4px -4px;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 .pi-picker__row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
-  padding: 8px 10px;
+  padding: 9px 12px;
   border: 1px solid transparent;
-  border-radius: 12px;
-  background: var(--pi-bg-subtle);
+  border-radius: 16px;
+  background: var(--pi-glass-bg-quick-item);
   color: var(--pi-text);
   text-align: left;
   cursor: pointer;
   transition:
+    color 0.16s ease,
     background 0.16s ease,
-    border-color 0.16s ease;
+    transform 0.16s ease;
 }
 
-.pi-picker__row:hover:not(:disabled) {
-  border-color: var(--pi-primary);
-  background: var(--pi-primary-weak);
+.pi-picker__row:focus-visible {
+  outline: 2px solid var(--pi-primary);
+  outline-offset: -2px;
+}
+
+.pi-picker__row:not(:disabled):active {
+  transform: scale(0.96);
+  transition-duration: 0.1s;
 }
 
 .pi-picker__row:disabled {
   cursor: default;
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .pi-picker__row:hover:not(:disabled) {
+    background: var(--pi-quick-item-hover-bg);
+    transform: translateY(-1px);
+  }
+}
+
 /* 正在提交的那一行：和快捷卡片的选中态（`.pi-quick-choice[data-active='true']`）同一套语义。 */
 .pi-picker__row[data-active='true'] {
-  border-color: var(--pi-primary);
-  background: var(--pi-primary-weak);
+  background: var(--pi-quick-item-active-bg);
+  animation: pi-picker-row-pop 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes pi-picker-row-pop {
+  from {
+    transform: scale(0.96);
+  }
+  to {
+    transform: scale(1);
+  }
 }
 
 .pi-picker__cover {
   flex: none;
-  width: 36px;
-  height: 36px;
-  border-radius: 9px;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
   object-fit: cover;
   background: var(--pi-surface);
   box-shadow: var(--pi-glass-edge);
@@ -219,27 +247,29 @@
 
 .pi-picker__meta {
   display: grid;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
 }
 
 .pi-picker__name {
   overflow: hidden;
-  font-size: 13px;
+  font-size: 16px;
   font-weight: 600;
+  line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .pi-picker__count {
-  color: var(--pi-text-tertiary);
-  font-size: 11px;
+  color: var(--pi-text-sub);
+  font-size: 12px;
+  line-height: 1.3;
 }
 
 .pi-picker__busy {
   margin-left: auto;
   color: var(--pi-primary-deep);
-  font-size: 11.5px;
+  font-size: 12.5px;
 }
 
 @keyframes pi-picker-success-in {
@@ -254,8 +284,8 @@
 }
 
 .pi-picker__row[data-added='true'] {
-  border-color: color-mix(in srgb, var(--pi-primary) 45%, transparent);
-  background: color-mix(in srgb, var(--pi-primary) 12%, transparent);
+  border-color: color-mix(in srgb, var(--pi-primary) 38%, transparent);
+  background: color-mix(in srgb, var(--pi-primary) 14%, var(--pi-quick-item-active-bg));
   opacity: 1;
 }
 
@@ -265,7 +295,7 @@
   gap: 4px;
   margin-left: auto;
   color: var(--pi-primary-deep);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -280,9 +310,9 @@
 .pi-picker__error {
   margin: 0;
   padding: 9px 12px;
-  border: 1px solid var(--pi-divider);
-  border-radius: 12px;
-  background: var(--pi-bg-subtle);
+  border: 1px solid var(--pi-glass-border);
+  border-radius: 16px;
+  background: var(--pi-glass-bg-quick-item);
   color: var(--pi-text);
   font-size: 12px;
   line-height: 1.5;
@@ -290,10 +320,29 @@
 
 @media (prefers-reduced-motion: reduce) {
   .pi-picker__card,
-  .pi-picker__backdrop,
   .pi-picker__title-check,
   .pi-picker[data-closing='true'] .pi-picker__card,
-  .pi-picker[data-closing='true'] .pi-picker__backdrop {
+  .pi-picker__row[data-active='true'] {
     animation: none;
+  }
+
+  .pi-picker__close,
+  .pi-picker__close > svg,
+  .pi-picker__row {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pi-picker__close:active,
+  .pi-picker__close:hover > svg,
+  .pi-picker__row:not(:disabled):active {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) and (hover: hover) and (pointer: fine) {
+  .pi-picker__row:hover:not(:disabled) {
+    transform: none;
   }
 }
