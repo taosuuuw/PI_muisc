@@ -36,6 +36,8 @@ import {
 } from '@pi/ipc';
 import {
   type AccountCapability,
+  type ArtistAlbumPage,
+  type ArtistProfile,
   type AutomixResources,
   type CacheClearResult,
   type CommentLikeResult,
@@ -514,6 +516,19 @@ export function registerIpc(
     async (payload) => {
       await requireNcm();
       return services.ncm.artistSongs(payload.id, payload.offset ?? 0, payload.limit ?? 50);
+    },
+  );
+
+  register<{ id: number }, ArtistProfile | null>(CH.libraryArtistProfile, async (payload) => {
+    await requireNcm();
+    return (await services.ncm.artistProfile(payload.id)) ?? null;
+  });
+
+  register<{ id: number; offset?: number; limit?: number }, ArtistAlbumPage>(
+    CH.libraryArtistAlbums,
+    async (payload) => {
+      await requireNcm();
+      return services.ncm.artistAlbums(payload.id, payload.offset ?? 0, payload.limit ?? 50);
     },
   );
 

@@ -277,7 +277,7 @@ export function PlaylistCoverflowOverlay({
       data-leaving={leaving ? 'true' : 'false'}
       data-closing={closing ? 'true' : undefined}
       onClick={(event) => {
-        // 只有点到这层模糊底本身（卡片流盒子之外）才退回播放页；卡片冒泡上来的不算。
+        // 只有点到前景空白处（卡片流盒子之外）才退回播放页；卡片冒泡上来的不算。
         // 与 `SearchOverlay` 的空白退出同口径（`event.target === event.currentTarget`）。
         if (event.target !== event.currentTarget) return;
         leave(() => navigate('home', { transition: false }));
@@ -294,9 +294,11 @@ export function PlaylistCoverflowOverlay({
 
       {/* 卡片流就是搜索那一套（含它自己的拖动 / 滚轮 / ←→ 与拖动跟手高亮）。
           用户 m00736 第 7 条 a：只有这里打开 `dragFeel="free"`（大幅度拖动阻尼衰减）。 */}
+      {/* 先锋歌单只保留封面与名称：名称固定在舞台下方，卡内文字和底栏提示都不渲染。 */}
       <SongCards
         cards={cards}
         dragFeel="free"
+        caption="fixed"
         onCard={(index) => {
           /* 推荐面第 0 张是每日推荐哨兵卡：点它开每日推荐那一档歌曲浮层（与平凡面同一行为）。 */
           if (isRecommend && index === 0) {
@@ -307,7 +309,6 @@ export function PlaylistCoverflowOverlay({
           if (playlist === undefined) return;
           open(playlist);
         }}
-        hint="滚轮 / ←→ / 拖动切换，点中心卡片进入 · 点空白处回到播放页"
         empty={
           source.error ? (
             errorMessage(source.error)

@@ -709,6 +709,25 @@ export const slotRefOfQueueIndex = (
   };
 };
 
+/**
+ * 把「正在播放」同步成放大槽位。当前槽位若已经显示这首歌（含循环铺墙的重复格），
+ * 保留用户点中的那个座位；否则才回落到该曲在队列里的第一遍座位。
+ */
+export const resolveActiveSlotForPlaying = <T extends { id: number }>(
+  geometry: CollageGeometry,
+  total: number,
+  songs: readonly T[],
+  playingId: number | undefined,
+  current: CollageSlotRef | null,
+): CollageSlotRef | null => {
+  if (total <= 0 || playingId === undefined) return null;
+  if (current !== null && songs[queueIndexOf(geometry, current, total)]?.id === playingId) {
+    return current;
+  }
+  const index = songs.findIndex((song) => song.id === playingId);
+  return index < 0 ? null : slotRefOfQueueIndex(geometry, total, index);
+};
+
 /** 世界里的**槽位总数**（= 几何建出来的格子数，含取模回卷出来的重复格）。 */
 export const builtCellCountOf = (geometry: CollageGeometry): number =>
   geometry.blocksPerRow * geometry.blockRows * SLOTS_PER_BLOCK;

@@ -36,6 +36,7 @@ import {
 } from '../lib/queries';
 // 用户 m03805 第 1 条：平凡列表的「加载更多」按钮换成下滑自动加载。
 import { useAutoLoadMore } from '../lib/useAutoLoadMore';
+import { usePageScrollMemory } from '../lib/usePageScrollMemory';
 import { coverAt } from '../lib/cover';
 import { usePlayer } from '../state/player';
 import { useNowPlaying } from '../state/nowPlaying';
@@ -48,11 +49,12 @@ export interface MinePageProps {
   tab: 'recent' | 'like' | 'download' | 'playlists';
 }
 
-const TITLES: Record<MinePageProps['tab'], { title: string; sub: string }> = {
-  recent: { title: '最近听过', sub: '来自网易云的最近一周播放记录（/user/record）' },
-  like: { title: '我的喜欢', sub: '我喜欢的音乐（/likelist + /song/detail）· 拖拽看拼贴，滚轮向下搜歌' },
-  download: { title: '我的下载', sub: '下载队列与本地库 · 下完的能离线听' },
-  playlists: { title: '我的歌单', sub: '我创建与收藏的歌单（/user/playlist）' },
+/* 这些页面只保留标题；接口来源、操作提示等标题下的解释小字不面向使用者展示。 */
+const TITLES: Record<MinePageProps['tab'], string> = {
+  recent: '最近听过',
+  like: '我的喜欢',
+  download: '我的下载',
+  playlists: '我的歌单',
 };
 
 /**
@@ -137,7 +139,7 @@ export function MinePage({ tab }: MinePageProps): ReactNode {
   const searchTimer = useRef<number | null>(null);
   const searchOpenRef = useRef(false);
 
-  const meta = TITLES[tab];
+  const title = TITLES[tab];
 
   /**
    * 玻璃底（主人第 8 轮第 3 条）：「我的喜欢、听过的歌的歌曲选择页如图2所示不透明，需要改成玻璃底」。
@@ -382,6 +384,9 @@ export function MinePage({ tab }: MinePageProps): ReactNode {
     () => withLikedFirst(playlists.data?.playlists ?? []),
     [playlists.data],
   );
+  const scrollReady =
+    tab === 'playlists' && !playlists.isPending && !playlists.error && minePlaylists.length > 0;
+  const titleRef = usePageScrollMemory('mine:playlists', scrollReady);
 
   /**
    * 第 ④ 条的后半截：点「我喜欢的音乐」这一项时不能走 `openPlaylist`。
@@ -412,6 +417,9 @@ export function MinePage({ tab }: MinePageProps): ReactNode {
           style={{ backgroundImage: `url("${playingCover}")` }}
         />
       ) : null}
+      {/* 玻璃材质单独挂固定层：.pi-main 是滚动容器，backdrop-filter 不能加在它身上，
+          否则底栏的 fixed 会改成相对滚动内容定位，滚动时跟着偏位。 */}
+      {glassList ? <div className="pi-mine-glass" aria-hidden="true" /> : null}
       {/*
        * 主人第 11 轮第 1 条：「图1 红色框选部分应改成和其他歌单一样的歌单封面加上歌单名的形式」
        * —— 红圈圈的就是这两行（页面大标题 + 副标题）。「我的喜欢」这一页改成下面的抬头
@@ -419,8 +427,9 @@ export function MinePage({ tab }: MinePageProps): ReactNode {
        */}
       {tab === 'like' ? null : (
         <>
-          <h1 className="pi-page-title">{meta.title}</h1>
-          <p className="pi-page-sub">{meta.sub}</p>
+          <h1 className="pi-page-title" ref={titleRef}>
+            {title}
+          </h1>
         </>
       )}
 
@@ -612,8 +621,9 @@ export function MinePage({ tab }: MinePageProps): ReactNode {
               2026-11-11 主人：「最近听过的界面没有底部的进度条要补上」——所以 `recent`
               也加进来：它和「我的喜欢」是同一个列表/拼贴身体，形状一致，
               「点药丸回播放页」这件事在这一页同样成立。
+              「我的歌单」页也补上同一条底栏：四个分页统一挂载，
               `BottomBar` 自己在没有在播歌曲时返回 null。 */}
-          {tab === 'like' || tab === 'download' || tab === 'recent' ? <BottomBar /> : null}
+          <BottomBar />
 
           {tab === 'playlists' ? (
             <AsyncSection isPending={playlists.isPending} error={playlists.error}>
@@ -627,7 +637,11 @@ export function MinePage({ tab }: MinePageProps): ReactNode {
                   }}
                 />
               ) : (
-                <PlaylistGrid playlists={minePlaylists} onOpen={openMinePlaylist} />
+                <PlaylistGrid
+                  playlists={minePlaylists}
+                  onOpen={openMinePlaylist}
+                  usesCoverTransition={(playlist) => !isLikedPlaylist(playlist)}
+                />
               )}
             </AsyncSection>
           ) : null}
@@ -642,7 +656,7 @@ export function MinePage({ tab }: MinePageProps): ReactNode {
           ) : null}
         </>
       ) : (
-        <NeedsLogin what={meta.title} />
+        <NeedsLogin what={title} />
       )}
     </>
   );

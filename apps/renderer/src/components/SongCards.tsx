@@ -84,6 +84,11 @@ export interface SongCardsProps {
   /** 底部提示行文案。默认是「滚轮 / ←→ / 拖动切换，点中心卡片播放」；加歌面板要说「加入」。 */
   hint?: string;
   /**
+   * 标题呈现。`inline`（默认）保留卡片内标题、副标题与底部计数提示；
+   * `fixed` 只显示封面，并把当前居中卡片的标题固定在舞台下方，不随卡片位移。
+   */
+  caption?: 'inline' | 'fixed';
+  /**
    * 拖动手感（用户 m00736 第 7 条 a）：`'precise'`（默认）就是搜索页 / 搜索浮层 /
    * 加歌面板一直用的那套 —— 任何位移都 1:1 跟手；`'free'` 给歌单封面卡片流用：
    * 位移超过一整张卡片的间距之后跟手增益随幅度线性增大（等价于阻尼衰减），
@@ -247,6 +252,19 @@ function cardTransform(position: number, offset: number, dragX: number, look: Ca
   return `translate3d(calc(-50% + ${x.toFixed(1)}px), 0, 0) scale(${look.scale.toFixed(4)}) rotateY(${look.rotateY}deg)`;
 }
 
+/** 计算某张卡在拖动中的实时帧；超出中心窗口时返回 null，由绘制层隐藏。 */
+export function liveCardFrame(d: number, dragX: number, offset: number, centerOffset: number) {
+  const cd = d + dragX / offset;
+  if (Math.abs(cd) > SHOWN_RADIUS) return null;
+  const look = lookOf(cd);
+  return {
+    transform: cardTransform(d, offset, dragX, look),
+    opacity: String(look.opacity),
+    zIndex: String(look.zIndex),
+    focused: d === centerOffset,
+  };
+}
+
 /**
  * 拖动位移 → 真正生效的位移。
  *
@@ -297,6 +315,7 @@ export function SongCards({
   activeId,
   cardDataOf,
   hint,
+  caption = 'inline',
   dragFeel = 'precise',
   cards,
   onCard,
@@ -310,6 +329,7 @@ export function SongCards({
   const cardMode = cards !== undefined;
   /** 只有歌单封面卡片流传 `'free'`；默认那条路上 `applyMove` 连乘 1 都不做。 */
   const free = dragFeel === 'free';
+  const fixedCaption = caption === 'fixed';
   const play = usePlayer((s) => s.play);
   const playingId = usePlayer((s) => s.currentSong?.id);
   // 传了 activeId 就以它为准；没传时沿用老语义（播放器当前曲打高亮）。
@@ -349,6 +369,8 @@ export function SongCards({
   const stageRef = useRef<HTMLDivElement | null>(null);
   /** 根节点：拖动中要把 `data-focus-index` 改成一个 React 还没渲染到的值。 */
   const rootRef = useRef<HTMLDivElement | null>(null);
+  /** 固定标题：拖动过中线时与中心卡片一起直接换字，位置不动。 */
+  const captionRef = useRef<HTMLDivElement | null>(null);
   /** 当前跟手位移（已经过橡皮筋），松手那一刻用它换算落到哪一张。 */
   const dragX = useRef(0);
   const gesture = useRef<Gesture | null>(null);
@@ -368,8 +390,8 @@ export function SongCards({
   const focus = count === 0 ? 0 : Math.min(Math.max(focusedIndex, 0), count - 1);
 
   // window 上的监听（拖动、滚轮、键盘）要能读到最后一次渲染的值。
-  const live = useRef({ count, focus, offset });
-  live.current = { count, focus, offset };
+  const live = useRef({ count, focus, offset, models });
+  live.current = { count, focus, offset, models };
 
   // 换列表 / 换指定聚焦曲目时把焦点收回来。
   // 用「签名」而不是列表的引用去判断：调用方常常每次渲染都 map 出一个新数组
@@ -401,33 +423,43 @@ export function SongCards({
    * 顺带把「实时焦点」写进两个观测钩子：
    * - 每张可见卡片的 `data-focused`：离中心最近（`|cd|` 最小，等价于四舍五入）那张 true；
    * - 根节点 `data-focus-index`：同一张卡片的真实下标，拖动中跟着手指变（起点是原焦点）。
-   * 两者始终指向同一张卡：实时中心被夹在可见窗口 `|offset| ≤ SHOWN_RADIUS` 内，
-   * 因为窗口外的卡片是 `display: none`，一次拖过 4 张时也只能把高亮交给窗口里最近的那张。
+   * 可见窗口跟随实时中心滑动：拖动越过原来的 `SHOWN_RADIUS` 张后，
+   * 新进入窗口的卡片当场显示并定位，离开窗口的卡片重新隐藏，不需要等松手。
    */
   const paintCards = useCallback((next: number): void => {
     const stage = stageRef.current;
     if (stage === null) return;
     const { focus: at, count: total, offset: sideOffset } = live.current;
+    const shift = next / sideOffset;
     // 实时中心（四舍五入到最近整数那张），与松手落点、橡皮筋共用 virtualFocus。
-    const center = clampIndex(Math.round(virtualFocus(next, at, sideOffset)), total);
-    const centerOffset = Math.min(Math.max(center - at, -SHOWN_RADIUS), SHOWN_RADIUS);
+    const center = clampIndex(Math.round(at - shift), total);
+    const centerOffset = center - at;
     const root = rootRef.current;
-    const focusIndex = String(at + centerOffset);
+    const focusIndex = String(center);
     if (root !== null && root.dataset.focusIndex !== focusIndex) {
       root.dataset.focusIndex = focusIndex;
     }
+    const captionEl = captionRef.current;
+    if (captionEl !== null) {
+      const title = live.current.models[center]?.title ?? '';
+      if (captionEl.textContent !== title) captionEl.textContent = title;
+    }
     for (const el of stage.querySelectorAll<HTMLElement>('.pi-songcard')) {
-      // 藏起来的（|d| > 4）连画都不画，也不参与「谁在中心」的判定。
-      if (el.dataset.far === 'true') continue;
       const d = Number(el.dataset.offset ?? '0');
-      const cd = d + next / sideOffset;
-      const look = lookOf(cd);
-      el.style.transform = cardTransform(d, sideOffset, next, look);
-      el.style.zIndex = String(look.zIndex);
-      el.style.opacity = String(look.opacity);
+      // 以拖动中的实时中心为准切换显隐，原来在远处隐藏的卡片也能连续进入视野。
+      const frame = liveCardFrame(d, next, sideOffset, centerOffset);
+      if (frame === null) {
+        if (el.dataset.focused === 'true') el.dataset.focused = 'false';
+        if (el.dataset.far !== 'true') el.dataset.far = 'true';
+        continue;
+      }
+      el.style.transform = frame.transform;
+      el.style.zIndex = frame.zIndex;
+      el.style.opacity = frame.opacity;
+      if (el.dataset.far !== 'false') el.dataset.far = 'false';
       // 只在真的换人时写属性：每帧都赋值虽然视觉上等价，但会白白多出一次
       // 属性变更与样式失效判定（一秒上百帧）。
-      const focused = d === centerOffset ? 'true' : 'false';
+      const focused = frame.focused ? 'true' : 'false';
       if (el.dataset.focused !== focused) el.dataset.focused = focused;
     }
   }, []);
@@ -648,7 +680,13 @@ export function SongCards({
     move: (event: PointerEvent): void =>
       api.current.applyMove(event.pointerId, event.pointerType, event.clientX, event.clientY),
     up: (event: PointerEvent): void =>
-      api.current.applyFinish(event.pointerId, event.pointerType, true, event.clientX, event.clientY),
+      api.current.applyFinish(
+        event.pointerId,
+        event.pointerType,
+        true,
+        event.clientX,
+        event.clientY,
+      ),
     cancel: (event: PointerEvent): void =>
       api.current.applyFinish(
         event.pointerId,
@@ -741,6 +779,7 @@ export function SongCards({
       data-song-cards
       data-song-card-flow
       data-song-cards-size={tier}
+      data-song-cards-caption={caption}
       // 静止时=当前焦点；拖动中由 paintCards 实时写成「离中心最近那张」的下标。
       data-focus-index={focus}
       data-dragging={dragging ? 'true' : 'false'}
@@ -768,6 +807,8 @@ export function SongCards({
           const look = lookOf(d);
           const coverUrl = coverAt(model.coverUrl ?? undefined, coverPixels);
           const active = model.key === currentId;
+          const accessibleName =
+            fixedCaption || model.meta === '' ? model.title : `${model.title}，${model.meta}`;
           return (
             <button
               key={model.key}
@@ -778,7 +819,7 @@ export function SongCards({
               // 静止时的「谁是中心」；拖动中由 paintCards 按连续距离实时改写
               // （松手后 useLayoutEffect 会把它连同 style 一起交还给这里的渲染值）。
               data-focused={d === 0 ? 'true' : 'false'}
-              // 只画中心附近那几张；远处的留在 DOM 里但不参与绘制，也不参与中心判定。
+              // 静止时只画中心附近那几张；拖动中由 paintCards 按实时中心切换 data-far。
               data-far={Math.abs(d) > SHOWN_RADIUS ? 'true' : 'false'}
               // 与 LikedWall 一样直接传布尔量：CSS 端只用 [data-active='true'] 选择器。
               data-active={active}
@@ -791,45 +832,60 @@ export function SongCards({
                 opacity: look.opacity,
               }}
               onClick={(event) => onCardClick(event, index)}
-              title={`${model.title} - ${model.meta}`}
-              // 歌单卡片（卡片模式）保留原来那句无障碍标签；歌曲卡片以前没有，就不加。
-              aria-label={
-                cardMode ? (model.meta === '' ? model.title : `${model.title}，${model.meta}`) : undefined
-              }
+              title={fixedCaption ? model.title : `${model.title} - ${model.meta}`}
+              // 歌单卡片（卡片模式）保留无障碍名称；固定标题模式不把副标题带进提示。
+              aria-label={cardMode ? accessibleName : undefined}
             >
               {/* 没有封面时这一层本身就是占位块（背景/描边由 CSS 给），不再引入图标依赖。 */}
               <span className="pi-songcard__cover">
                 {coverUrl ? <img src={coverUrl} alt="" loading="lazy" draggable={false} /> : null}
               </span>
-              <span className="pi-songcard__name">
-                {model.title}
-                {model.badge !== undefined ? (
-                  <span
-                    className="pi-badge"
-                    style={{
-                      marginLeft: 8,
-                      borderColor: 'var(--pi-text-tertiary)',
-                      color: 'var(--pi-text-tertiary)',
-                    }}
-                  >
-                    {model.badge}
+              {!fixedCaption ? (
+                <>
+                  <span className="pi-songcard__name">
+                    {model.title}
+                    {model.badge !== undefined ? (
+                      <span
+                        className="pi-badge"
+                        style={{
+                          marginLeft: 8,
+                          borderColor: 'var(--pi-text-tertiary)',
+                          color: 'var(--pi-text-tertiary)',
+                        }}
+                      >
+                        {model.badge}
+                      </span>
+                    ) : null}
                   </span>
-                ) : null}
-              </span>
-              <span className="pi-songcard__meta">{model.meta}</span>
+                  <span className="pi-songcard__meta">{model.meta}</span>
+                </>
+              ) : null}
             </button>
           );
         })}
       </div>
 
-      <div className="pi-songcards__bar">
-        <span className="pi-songcards__count">
-          {focus + 1} / {count}
-        </span>
-        <span className="pi-songcards__hint">
-          {hint ?? '滚轮 / ←→ / 拖动切换，点中心卡片播放'}
-        </span>
-      </div>
+      {fixedCaption ? (
+        <div
+          className="pi-songcards__caption"
+          ref={captionRef}
+          data-songcards-caption
+          onClick={() => activate(live.current.focus)}
+        >
+          {models[focus]?.title ?? ''}
+        </div>
+      ) : null}
+
+      {!fixedCaption ? (
+        <div className="pi-songcards__bar">
+          <span className="pi-songcards__count">
+            {focus + 1} / {count}
+          </span>
+          <span className="pi-songcards__hint">
+            {hint ?? '滚轮 / ←→ / 拖动切换，点中心卡片播放'}
+          </span>
+        </div>
+      ) : null}
     </div>
   );
 }

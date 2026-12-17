@@ -101,6 +101,8 @@ export interface FeatureMenuState extends MenuLayout {
   addFeature: (id: FeatureId, index?: number) => void;
   /** 拖动换位：把第 `from` 张挪到第 `to` 个槽位（越界/同一个位置都当没发生）。 */
   reorderFeature: (from: number, to: number) => void;
+  /** 菜单已放满时，用目录里的一张卡替换左侧第 `index` 张（被替换的那张回到目录）。 */
+  swapFeature: (id: FeatureId, index: number) => void;
   /**
    * 目录里换位：把 `id` 挪到 `afterId` 后面（`null` ＝ 挪到最前面）。
    *
@@ -150,6 +152,17 @@ export const useFeatureMenu = create<FeatureMenuState>((set, get) => ({
     const [moved] = next.splice(from, 1);
     if (moved === undefined) return;
     next.splice(to, 0, moved);
+    const layout: MenuLayout = { features: next, catalogOrder: get().catalogOrder };
+    set({ ...layout });
+    persistMenu(layout);
+  },
+
+  swapFeature: (id, index) => {
+    const { features } = get();
+    if (features.includes(id)) return;
+    if (index < 0 || index >= features.length) return;
+    const next = [...features];
+    next[index] = id;
     const layout: MenuLayout = { features: next, catalogOrder: get().catalogOrder };
     set({ ...layout });
     persistMenu(layout);

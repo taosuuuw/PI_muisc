@@ -28,10 +28,6 @@
   position: absolute;
   inset: 0;
   pointer-events: auto;
-  background: color-mix(in srgb, var(--pi-text) 22%, transparent);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
-  animation: pi-quick-fade-in 0.18s ease;
 }
 
 @keyframes pi-quick-fade-in {
@@ -60,9 +56,10 @@
    */
   border: 1px solid var(--pi-glass-border);
   border-radius: var(--pi-glass-radius);
-  background: var(--pi-glass-bg-strong);
+  /* 快捷设置与上划歌单卡共用同一套暖棕磨砂外壳。 */
+  background: var(--pi-quick-settings-bg);
+  /* 仅 Electron/Chromium：标准属性放在唯一一处，避免构建把重复声明合并成 -webkit-。 */
   backdrop-filter: var(--pi-glass-blur-strong);
-  -webkit-backdrop-filter: var(--pi-glass-blur-strong);
   box-shadow: var(--pi-glass-highlight), var(--pi-glass-shadow);
   /*
    * 四个 tab 的内容高度不一样。真正把 auto 高度补间起来的是组件里的 FLIP
@@ -133,13 +130,6 @@
   margin-bottom: 12px;
 }
 
-.pi-quick-card__kicker {
-  color: var(--pi-text-tertiary);
-  font-size: 10.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
 .pi-quick-card__title {
   flex: 1;
   margin: 0;
@@ -155,10 +145,10 @@
   width: 26px;
   height: 26px;
   padding: 0;
-  border: 1px solid var(--pi-glass-border);
+  border: 1px solid transparent;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--pi-surface) 58%, transparent);
-  color: var(--pi-text-sub);
+  background: var(--pi-glass-bg-quick-item);
+  color: var(--pi-text);
   cursor: pointer;
   transition:
     color 0.16s ease,
@@ -167,7 +157,15 @@
 
 .pi-quick-card__close:hover {
   color: var(--pi-text);
-  background: var(--pi-primary-weak);
+  background: var(--pi-quick-item-hover-bg);
+}
+
+.pi-quick-card__close > svg {
+  transition: transform 0.28s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+.pi-quick-card__close:hover > svg {
+  transform: rotate(90deg);
 }
 
 .pi-quick-card__body {
@@ -201,8 +199,8 @@
   gap: 6px;
   padding: 12px 6px 10px;
   border: 1px solid transparent;
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--pi-surface) 62%, transparent);
+  border-radius: 16px;
+  background: var(--pi-glass-bg-quick-item);
   color: var(--pi-text);
   cursor: pointer;
   transition:
@@ -213,8 +211,8 @@
 
 .pi-quick-item:hover {
   transform: translateY(-1px);
-  background: var(--pi-primary-weak);
-  box-shadow: var(--pi-shadow-card);
+  background: var(--pi-quick-item-hover-bg);
+  box-shadow: none;
 }
 
 .pi-quick-item__icon {
@@ -223,9 +221,9 @@
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--pi-surface) 78%, transparent);
-  box-shadow: var(--pi-glass-edge);
-  color: var(--pi-primary-deep);
+  background: transparent;
+  box-shadow: none;
+  color: var(--pi-text);
 }
 
 /*
@@ -330,7 +328,8 @@
   gap: 4px;
   padding: 4px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--pi-text) 7%, transparent);
+  /* 暖棕深色轨道：跟卡片同色系，不再用突兀的冷蓝灰。 */
+  background: var(--pi-quick-tabs-bg);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pi-text) 5%, transparent);
 }
 
@@ -348,7 +347,7 @@
   width: calc((100% - 20px) / 4);
   border: 1px solid color-mix(in srgb, var(--pi-text) 8%, transparent);
   border-radius: 999px;
-  background: var(--pi-surface);
+  background: var(--pi-quick-tab-pill-bg);
   box-shadow: var(--pi-shadow-card);
   pointer-events: none;
   transform: translateX(calc(var(--pi-quick-tab-index, 0) * (100% + 4px)));
@@ -376,7 +375,7 @@
 
 .pi-quick-tab:hover:not([data-active='true']) {
   color: var(--pi-text);
-  background: color-mix(in srgb, var(--pi-surface) 55%, transparent);
+  background: color-mix(in srgb, var(--pi-text) 5%, transparent);
 }
 
 .pi-quick-tab[data-active='true'] {
@@ -487,9 +486,9 @@
   isolation: isolate;
   border: 1px solid transparent;
   border-radius: 16px;
-  /* 半透明软底：卡片本身已经是磨砂玻璃，方块用「更亮一点的玻璃」把层次叠出来。 */
-  background: color-mix(in srgb, var(--pi-surface) 62%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pi-text) 6%, transparent);
+  /* 参考图材质：无描边的暖色玻璃底，只比外壳亮一档。 */
+  background: var(--pi-glass-bg-quick-item);
+  box-shadow: none;
   color: var(--pi-text);
   cursor: pointer;
   transition:
@@ -499,23 +498,6 @@
     transform 0.16s ease;
 }
 
-/* 选中时从中心扩出去的一团主色光晕；只碰 opacity/transform，不触发布局。 */
-.pi-quick-choice::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  border-radius: inherit;
-  background: radial-gradient(
-    circle at 50% 38%,
-    color-mix(in srgb, var(--pi-primary) 34%, transparent) 0%,
-    transparent 66%
-  );
-  opacity: 0;
-  transform: scale(0.45);
-  pointer-events: none;
-}
-
 .pi-quick-choice > * {
   position: relative;
   z-index: 1;
@@ -523,7 +505,7 @@
 
 .pi-quick-choice:hover {
   transform: translateY(-1px);
-  background: var(--pi-primary-weak);
+  background: var(--pi-quick-item-hover-bg);
 }
 
 /* 按下就先给一点触感；真正的回弹在 data-active 变成 true 时播放。 */
@@ -533,19 +515,14 @@
 }
 
 .pi-quick-choice[data-active='true'] {
-  border-color: var(--pi-primary);
-  background: var(--pi-primary-weak);
-  color: var(--pi-primary-deep);
-  box-shadow: var(--pi-shadow-card);
+  border-color: transparent;
+  background: var(--pi-quick-item-active-bg);
+  color: var(--pi-text);
+  box-shadow: none;
   animation: pi-quick-choice-pop 0.46s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-.pi-quick-choice[data-active='true']::after {
-  animation: pi-quick-choice-bloom 0.62s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
 .pi-quick-choice[data-active='true'] .pi-quick-choice__icon {
-  background: color-mix(in srgb, var(--pi-primary) 16%, var(--pi-surface));
   animation: pi-quick-choice-icon 0.52s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
@@ -565,20 +542,6 @@
   }
   100% {
     transform: scale(1);
-  }
-}
-
-@keyframes pi-quick-choice-bloom {
-  0% {
-    opacity: 0.55;
-    transform: scale(0.45);
-  }
-  55% {
-    opacity: 0.28;
-  }
-  100% {
-    opacity: 0;
-    transform: scale(1.2);
   }
 }
 
@@ -616,9 +579,9 @@
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--pi-surface) 78%, transparent);
-  box-shadow: var(--pi-glass-edge);
-  color: var(--pi-primary-deep);
+  background: transparent;
+  box-shadow: none;
+  color: var(--pi-text);
 }
 
 .pi-quick-choice__text {
@@ -645,8 +608,7 @@
   gap: 8px 10px;
   padding: 10px 12px 11px;
   border-radius: 16px;
-  background: color-mix(in srgb, var(--pi-surface) 62%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pi-text) 6%, transparent);
+  background: var(--pi-glass-bg-quick-item);
 }
 
 /*
@@ -679,8 +641,7 @@
   padding: 11px 14px;
   border: 0;
   border-radius: 16px;
-  background: color-mix(in srgb, var(--pi-surface) 62%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pi-text) 6%, transparent);
+  background: var(--pi-glass-bg-quick-item);
   color: var(--pi-text);
   font-size: 13px;
   font-weight: 600;
@@ -721,7 +682,6 @@
     transform: none;
   }
   .pi-quick-choice,
-  .pi-quick-choice::after,
   .pi-quick-choice > * {
     animation: none;
     transition: none;

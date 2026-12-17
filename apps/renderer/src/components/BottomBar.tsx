@@ -60,7 +60,14 @@ function switchHome(navigate: (id: 'home') => void): void {
  * 点判定：只有「原地按一下」（位移 < 6px、按下不到 400ms）才算点击。拖进度条 / 拖音量 /
  * 长按都留给控件自己，不然拖一次进度就被拽回播放页。控件（button / input）上起的点击也不抢。
  */
-export function BottomBar(): ReactNode {
+interface BottomBarProps {
+  /** 歌曲浮层专用：底栏挂在淡出层外、层级压在浮层之上，退场时只留这一条。 */
+  overlay?: boolean;
+  /** 浮层正在退场：药丸保持展开档但不再接点击。 */
+  closing?: boolean;
+}
+
+export function BottomBar({ overlay = false, closing = false }: BottomBarProps): ReactNode {
   const song = usePlayer((s) => s.currentSong);
   const navigate = useUi((s) => s.navigate);
   const closePlaylist = useUi((s) => s.closePlaylist);
@@ -147,8 +154,9 @@ export function BottomBar(): ReactNode {
 
   return (
     <div
-      className="pi-collage-bar"
+      className={overlay ? 'pi-collage-bar pi-collage-bar--overlay' : 'pi-collage-bar'}
       data-collage-bar="true"
+      data-closing={closing ? 'true' : undefined}
       onPointerDown={onPointerDown}
       onClick={onClick}
     >

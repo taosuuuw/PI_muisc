@@ -1,0 +1,340 @@
+/* 歌手页聚光轮播（components/ArtistCarousel.tsx）：只扩展 `.pi-artist*` 命名空间。 */
+.pi-artist__carousel {
+  position: relative;
+  min-width: 0;
+  gap: 0;
+  /* 横向借用正文两侧留白，箭头可停在内容外侧；纵向不增加任何占位。 */
+  margin-inline: -40px;
+  padding-inline: 40px;
+}
+
+/* 拖动时内容跟手；只有松手后的归位/翻页才启用过渡。 */
+.pi-artist__carousel-viewport {
+  position: relative;
+  width: auto;
+  margin-inline: -10px;
+  overflow: hidden;
+  border-radius: 16px;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+.pi-artist__carousel-viewport[data-dragging='true'] {
+  cursor: grabbing;
+}
+.pi-artist__carousel-track {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  will-change: transform;
+}
+.pi-artist__carousel-track[data-animating='true'] {
+  transition: transform 420ms cubic-bezier(0.77, 0, 0.175, 1);
+}
+.pi-artist__carousel-viewport[data-dragging='true'] .pi-artist__carousel-track {
+  transition: none;
+}
+.pi-artist__carousel-slide {
+  flex: 0 0 100%;
+  width: 100%;
+  min-width: 0;
+}
+.pi-artist__carousel-page {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  /* 外扩裁切边界，文字仍与页面左缘对齐，字形不再贴边裁掉。 */
+  padding: 4px 10px 0;
+}
+
+/* 两页标题行统一高度；收藏页右侧提供进入完整收藏列表的入口。 */
+.pi-artist__carousel-page > .pi-artist__eyebrow {
+  line-height: 18px;
+}
+.pi-artist__liked-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 18px;
+}
+.pi-artist__liked-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--pi-primary-deep);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 0.16s ease;
+}
+.pi-artist__liked-more:hover {
+  background: color-mix(in srgb, var(--pi-primary) 10%, transparent);
+}
+.pi-artist__liked-more:focus-visible {
+  outline: 2px solid var(--pi-primary);
+  outline-offset: 1px;
+}
+
+/* 收藏歌曲：两列小行，两行总高与最新发行的大封面入口对齐。 */
+.pi-artist__liked-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 20px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.pi-artist__liked-list li {
+  min-width: 0;
+}
+.pi-artist__liked-item {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: calc(100% + 16px);
+  min-width: 0;
+  margin-left: -8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 13px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 0.16s ease,
+    transform 0.1s ease-out;
+}
+.pi-artist__liked-art {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  overflow: hidden;
+  border-radius: 11px;
+  background: var(--pi-artist-panel);
+  color: var(--pi-primary-deep);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.16);
+}
+.pi-artist__liked-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.pi-artist__liked-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.pi-artist__liked-name {
+  overflow: hidden;
+  color: var(--pi-text);
+  font-size: 14.5px;
+  font-weight: 650;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pi-artist__liked-artists {
+  overflow: hidden;
+  color: var(--pi-text-sub);
+  font-size: 12.5px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pi-artist__liked-time {
+  flex: none;
+  color: var(--pi-text-sub);
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+.pi-artist__liked-empty {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 124px;
+  margin-top: 8px;
+  color: var(--pi-text-sub);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.pi-artist__liked-empty-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--pi-primary) 10%, transparent);
+  color: var(--pi-primary-deep);
+}
+
+/* 底部只留位置圆点；当前页由小圆点拉成长胶囊。 */
+.pi-artist__carousel-dock {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 6px;
+}
+/* 左右切换键接替原进入键的位置，停在内容区左右边缘并镜像对称；仅鼠标悬停或键盘聚焦时浮现，鼠标点击后的焦点不常显。 */
+.pi-artist__carousel-control {
+  position: absolute;
+  top: calc(50% - 20px);
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--pi-primary) 14%, transparent);
+  color: var(--pi-primary-deep);
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  transition:
+    background 0.18s ease,
+    color 0.18s ease,
+    opacity 0.18s ease,
+    transform 0.18s ease;
+}
+.pi-artist__carousel-control--previous {
+  left: 40px;
+}
+.pi-artist__carousel-control--next {
+  right: 40px;
+}
+.pi-artist__carousel:hover .pi-artist__carousel-control,
+.pi-artist__carousel[data-key-focus='true'] .pi-artist__carousel-control {
+  opacity: 1;
+  pointer-events: auto;
+}
+.pi-artist__carousel-dots {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.pi-artist__carousel-dot {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+}
+.pi-artist__carousel-dot span {
+  display: block;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--pi-text) 28%, transparent);
+  transition:
+    width 0.24s cubic-bezier(0.23, 1, 0.32, 1),
+    background 0.2s ease;
+}
+.pi-artist__carousel-dot[data-active='true'] span {
+  width: 16px;
+  background: var(--pi-primary-deep);
+}
+.pi-artist__liked-item:focus-visible,
+.pi-artist__carousel-control:focus-visible {
+  outline: 2px solid var(--pi-primary);
+  outline-offset: 1px;
+}
+.pi-artist__carousel-dot:focus-visible {
+  outline: 2px solid var(--pi-primary);
+  outline-offset: -3px;
+}
+.pi-artist__carousel-control:active {
+  transform: scale(0.92);
+}
+.pi-artist__liked-item:active {
+  transform: scale(0.985);
+  transition-duration: 0.1s;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pi-artist__carousel-control:hover {
+    background: var(--pi-primary);
+    color: var(--pi-on-primary);
+  }
+  .pi-artist__carousel-dot:hover span {
+    background: color-mix(in srgb, var(--pi-text) 52%, transparent);
+  }
+  .pi-artist__carousel-dot[data-active='true']:hover span {
+    background: var(--pi-primary-deep);
+  }
+  .pi-artist__liked-item:hover {
+    background: var(--pi-quick-item-hover-bg);
+    transform: translateY(-1px);
+  }
+}
+
+@media (max-width: 720px) {
+  .pi-artist__carousel {
+    margin-inline: -20px;
+    padding-inline: 20px;
+  }
+  .pi-artist__carousel-control--previous {
+    left: 20px;
+  }
+  .pi-artist__carousel-control--next {
+    right: 20px;
+  }
+  .pi-artist__liked-empty {
+    min-height: 112px;
+  }
+  .pi-artist__liked-list {
+    gap: 8px 16px;
+  }
+  .pi-artist__liked-item {
+    gap: 9px;
+  }
+  .pi-artist__liked-art {
+    width: 42px;
+    height: 42px;
+    border-radius: 10px;
+  }
+}
+@media (max-width: 560px) {
+  .pi-artist__liked-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pi-artist__liked-list li:nth-child(n + 3) {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pi-artist__carousel-track[data-animating='true'] {
+    transition: none;
+  }
+  .pi-artist__carousel-control,
+  .pi-artist__carousel-dot span,
+  .pi-artist__liked-item,
+  .pi-artist__liked-more {
+    transition: none;
+  }
+  .pi-artist__carousel-control:active,
+  .pi-artist__liked-item:active {
+    transform: none;
+  }
+}

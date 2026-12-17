@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { AlbumPage } from '../pages/AlbumPage';
 import { ArtistPage } from '../pages/ArtistPage';
+import { LikedSongsPage } from '../pages/LikedSongsPage';
 import { useUi, type SongPageTarget } from '../state/ui';
 import { Icon } from './Icons';
 
@@ -66,10 +67,18 @@ export function SongPageOverlay(): ReactNode {
   if (!visible || last === null) return null;
   const shown = target ?? last;
   const artist = shown.kind === 'artist';
+  const liked = shown.kind === 'liked';
+  const pageKind = liked ? '已收藏歌曲' : artist ? '歌手' : '专辑';
+  const pageIcon = liked ? 'heart' : artist ? 'artist' : 'album';
+  const material = artist
+    ? ' pi-songpage-overlay--artist'
+    : liked
+      ? ''
+      : ' pi-songpage-overlay--album';
 
   return (
     <div
-      className={artist ? 'pi-songpage-overlay pi-songpage-overlay--artist' : 'pi-songpage-overlay'}
+      className={`pi-songpage-overlay${material}`}
       data-song-page-overlay="true"
       /* 冒烟钩子：`data-song-page` 是 artist|album，`data-song-page-id` 是当前那一条的 id，
          页面内部的 `data-artist-*` / `data-album-*` 由页体自己给（见 pages/ArtistPage.tsx）。 */
@@ -85,7 +94,7 @@ export function SongPageOverlay(): ReactNode {
         className="pi-songpage-overlay__box"
         role="dialog"
         aria-modal="true"
-        aria-label={`${artist ? '歌手' : '专辑'}：${shown.title}`}
+        aria-label={liked ? shown.title : `${pageKind}：${shown.title}`}
       >
         <header className="pi-songpage__bar">
           {canGoBack ? (
@@ -100,23 +109,25 @@ export function SongPageOverlay(): ReactNode {
               <Icon name="chevronLeft" size={18} />
             </button>
           ) : null}
-          <Icon name={artist ? 'artist' : 'album'} size={16} />
-          <strong>{artist ? '歌手' : '专辑'}</strong>
+          <Icon name={pageIcon} size={16} />
+          <strong>{pageKind}</strong>
           <span className="pi-detail__spacer" />
           <button
             type="button"
             className="pi-iconbtn"
             data-song-page-close="true"
-            aria-label={artist ? '关闭歌手页' : '关闭专辑页'}
+            aria-label={liked ? '关闭已收藏歌曲页' : artist ? '关闭歌手页' : '关闭专辑页'}
             title="关闭（Esc）"
             onClick={close}
           >
             <Icon name="close" size={16} />
           </button>
         </header>
-        {/* key：换一个歌手 / 专辑就整块重挂，滚动位置与列表内部状态全部回到初始态。 */}
+        {/* key：换一个歌手 / 专辑 / 收藏总览就整块重挂，滚动位置与列表内部状态全部回到初始态。 */}
         {artist ? (
           <ArtistPage key={`artist-${shown.id}`} target={shown} />
+        ) : liked ? (
+          <LikedSongsPage key="liked" target={shown} />
         ) : (
           <AlbumPage key={`album-${shown.id}`} target={shown} />
         )}

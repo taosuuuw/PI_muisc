@@ -26,7 +26,6 @@ import { useQuery } from '@tanstack/react-query';
 import { Icon } from './Icons';
 import { CH, invoke } from '../bridge';
 import {
-  FEATURE_CATALOG,
   FEATURE_MENU_MAX,
   cardTierFor,
   featureDefinition,
@@ -51,6 +50,10 @@ const EXIT_MS = 180;
 const CARD_REMOVE_MS = 180;
 /** 目录里那一行「刚收编」的高亮时长。 */
 const ROW_ARRIVE_MS = 620;
+/** 右侧目录收起动画时长（和 CSS 里 pi-fmenu-catalog-out 的 0.28s 对齐）。 */
+const CATALOG_EXIT_MS = 280;
+/** 点击卡片后，副标题先翻回去的等待时长（与关闭态 0.28s 过渡对齐）。 */
+const CARD_SUBTITLE_CLOSE_MS = 300;
 
 /**
  * 每张卡上那行「当前值」。
@@ -107,6 +110,7 @@ export function FeatureMenu(): ReactNode {
   const toggleFeature = useFeatureMenu((state) => state.toggleFeature);
   const reorderFeature = useFeatureMenu((state) => state.reorderFeature);
   const addFeature = useFeatureMenu((state) => state.addFeature);
+  const swapFeature = useFeatureMenu((state) => state.swapFeature);
   const catalogOrder = useFeatureMenu((state) => state.catalogOrder);
   const moveCatalogItem = useFeatureMenu((state) => state.moveCatalogItem);
 
@@ -124,6 +128,13 @@ export function FeatureMenu(): ReactNode {
   const openSearch = useUi((state) => state.openSearch);
 
   const [pickerOpen, setPickerOpen] = useState(false);
+  /** 目录正在播退场动画（滑回左侧面板背后）；动画播完才真正卸载。 */
+  const [catalogClosing, setCatalogClosing] = useState(false);
+  const catalogClosingRef = useRef(catalogClosing);
+  catalogClosingRef.current = catalogClosing;
+  const catalogCloseTimerRef = useRef(0);
+  /** 目录发生过拖动/插入后就保持关闭行入场动画，直到目录关闭，避免松手时整列重播。 */
+  const [catalogSettled, setCatalogSettled] = useState(false);
   const pickerRef = useRef(pickerOpen);
   pickerRef.current = pickerOpen;
 
@@ -137,13 +148,8 @@ export function FeatureMenu(): ReactNode {
     startY: number;
     moved: boolean;
   } | null>(null);
-  const [catalogDrag, setCatalogDrag] = useState<{
-    id: FeatureId;
-    /** 指针在视口里的位置：用来画「跟着手走的小卡」。 */
-    clientX: number;
-    clientY: number;
-    overMenu: boolean;
-  } | null>(null);
+  /** 目录里正在拖的那一项（不再画跟手幽灵卡，只用来标记来源行与拖拽态）。 */
+  const [catalogDrag, setCatalogDrag] = useState<{ id: FeatureId } | null>(null);
   /** 目录面板本体：拖着左边的卡压上去，松手＝把这张功能移出菜单。 */
   const catalogRef = useRef<HTMLElement | null>(null);
   /**
@@ -161,6 +167,14 @@ export function FeatureMenu(): ReactNode {
   /** 等待「飞出动画」播完才真正删除的那张卡：菜单若在 180ms 内被关掉，卸载时要补删。 */
   const pendingRemoveRef = useRef<FeatureId | null>(null);
   const arriveTimerRef = useRef(0);
+  /** 点击卡片时正在刷新副标题的那一张：先隐藏，等新值到了再翻开。 */
+  const [subtitleRefresh, setSubtitleRefresh] = useState<{
+    id: FeatureId;
+    before: string;
+    closed: boolean;
+  } | null>(null);
+  const subtitleCloseTimerRef = useRef(0);
+  const subtitleOpenTimerRef = useRef(0);
   /** 拖着菜单卡片压在目录上时，目录里先空出的插入位置（行会跟着让位）。 */
   const [catalogPlaceholder, setCatalogPlaceholder] = useState<number | null>(null);
   /** 目录行 DOM（FLIP 要按 id 找元素）。 */
@@ -188,10 +202,12 @@ export function FeatureMenu(): ReactNode {
     return rects;
   };
 
-  /** 开始拖目录卡片那一刻菜单各槽的矩形：预览期间卡片会重排，判定得用这份稳定的。 */
-  const rowSlotsRef = useRef<DOMRect[]>([]);
+  /** 菜单已满时，右侧卡片悬在左侧哪一张卡上（松手替换这一张）。 */
+  const [swapTarget, setSwapTarget] = useState<number | null>(null);
   /** 插入预览变化前的位置快照：变化后用 FLIP 让卡片滑到新位置。 */
   const previewRectsRef = useRef<Map<FeatureId, DOMRect> | null>(null);
+  /** 刚从目录拖进菜单的那一项：松手后从右侧行的原位飞 / 形变到左侧槽位。 */
+  const addedFromRef = useRef<{ id: FeatureId; rect: DOMRect } | null>(null);
 
   /** 量一遍当前每张卡的位置（给插入预览的 FLIP 用）。 */
   const snapshotCardRects = (): Map<FeatureId, DOMRect> => {
@@ -211,7 +227,9 @@ export function FeatureMenu(): ReactNode {
     moved: boolean;
   } | null>(null);
   /** 拖动中的位移（只做视觉位移，不动布局；松手才真的换槽）。 */
-  const [dragging, setDragging] = useState<{ id: FeatureId; dx: number; dy: number } | null>(null);
+  const [dragging, setDragging] = useState<{ id: FeatureId; dx: number; dy: number } | null>(
+    null,
+  );
   /**
    * 拖动中的「预览位移」：被拖那张跨过谁，谁就先滑到让出来的槽上。
    *
@@ -240,6 +258,68 @@ export function FeatureMenu(): ReactNode {
   const [leaving, setLeaving] = useState(false);
   const closingRef = useRef(false);
   const exitTimerRef = useRef(0);
+
+  const boardOpenFromRef = useRef<DOMRect | null>(null);
+  const boardCloseAnimRef = useRef<Animation | null>(null);
+
+  const openPicker = (): void => {
+    window.clearTimeout(catalogCloseTimerRef.current);
+    if (!pickerRef.current) {
+      const board = boardRef.current;
+      boardOpenFromRef.current = board !== null ? board.getBoundingClientRect() : null;
+    }
+    boardCloseAnimRef.current?.cancel();
+    boardCloseAnimRef.current = null;
+    setCatalogClosing(false);
+    setPickerOpen(true);
+  };
+  const closePicker = (): void => {
+    if (!pickerRef.current || catalogClosingRef.current) return;
+    window.clearTimeout(catalogCloseTimerRef.current);
+    // 收起时目录还占着位置，先量好「它消失后左侧面板要回到哪」，让面板平滑滑回居中位。
+    const board = boardRef.current;
+    const catalog = catalogRef.current;
+    const stage = board?.parentElement ?? null;
+    if (board !== null && catalog !== null && stage !== null) {
+      const cr = catalog.getBoundingClientRect();
+      const style = window.getComputedStyle(stage);
+      const column = style.flexDirection.startsWith('column');
+      const gap = Number.parseFloat(column ? style.rowGap : style.columnGap) || 14;
+      const dx = column ? 0 : (cr.width + gap) / 2;
+      const dy = column ? (cr.height + gap) / 2 : 0;
+      boardCloseAnimRef.current?.cancel();
+      boardCloseAnimRef.current = board.animate(
+        [{ transform: 'none' }, { transform: `translate(${dx}px, ${dy}px)` }],
+        { duration: CATALOG_EXIT_MS, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', fill: 'forwards' },
+      );
+    }
+    setCatalogClosing(true);
+    catalogCloseTimerRef.current = window.setTimeout(() => {
+      setPickerOpen(false);
+      setCatalogClosing(false);
+    }, CATALOG_EXIT_MS);
+  };
+  useLayoutEffect(() => {
+    if (!pickerOpen) {
+      boardCloseAnimRef.current?.cancel();
+      boardCloseAnimRef.current = null;
+      boardOpenFromRef.current = null;
+      return;
+    }
+    const from = boardOpenFromRef.current;
+    boardOpenFromRef.current = null;
+    if (from === null) return;
+    const board = boardRef.current;
+    if (board === null) return;
+    const after = board.getBoundingClientRect();
+    const dx = from.left - after.left;
+    const dy = from.top - after.top;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+    board.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], {
+      duration: 340,
+      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    });
+  }, [pickerOpen]);
   /** Esc 的 effect 注册得比 `requestClose` 早（它在 open 判断之后才定义），用 ref 兜过去。 */
   const requestCloseRef = useRef<(after?: () => void) => void>(() => {});
 
@@ -278,6 +358,16 @@ export function FeatureMenu(): ReactNode {
   const slotCount = features.length + (insertPreview === null ? 0 : 1);
   const tier = cardTierFor(slotCount);
 
+  useEffect(() => {
+    if (!pickerOpen) {
+      setCatalogSettled(false);
+      return;
+    }
+    if (catalogDrag !== null || catalogPlaceholder !== null || catalogMove !== null) {
+      setCatalogSettled(true);
+    }
+  }, [pickerOpen, catalogDrag, catalogPlaceholder, catalogMove]);
+
   /*
    * Esc：先关「增删」小面板，再关整个菜单。
    *
@@ -288,7 +378,7 @@ export function FeatureMenu(): ReactNode {
     if (!open) return undefined;
     const handler = (): boolean => {
       if (pickerRef.current) {
-        setPickerOpen(false);
+        closePicker();
         return true;
       }
       // 走 requestClose 而不是直接 closeMenu：Esc 也要有退场动画。
@@ -302,10 +392,18 @@ export function FeatureMenu(): ReactNode {
     };
   }, [open]);
 
-  // 打开时把焦点放到面板上：Tab 能挨个走到卡片（卡片自己是可聚焦的）。
+  // 打开时把焦点放到面板上；关闭时把副标题刷新状态和计时器一起收干净。
   useEffect(() => {
-    if (open) boardRef.current?.focus();
-    else setPickerOpen(false);
+    if (open) {
+      boardRef.current?.focus();
+      return;
+    }
+    setPickerOpen(false);
+    setCatalogClosing(false);
+    window.clearTimeout(catalogCloseTimerRef.current);
+    window.clearTimeout(subtitleCloseTimerRef.current);
+    window.clearTimeout(subtitleOpenTimerRef.current);
+    setSubtitleRefresh(null);
   }, [open]);
 
   /*
@@ -323,8 +421,11 @@ export function FeatureMenu(): ReactNode {
   useEffect(
     () => () => {
       window.clearTimeout(exitTimerRef.current);
+      window.clearTimeout(catalogCloseTimerRef.current);
       window.clearTimeout(removeTimerRef.current);
       window.clearTimeout(arriveTimerRef.current);
+      window.clearTimeout(subtitleCloseTimerRef.current);
+      window.clearTimeout(subtitleOpenTimerRef.current);
       // 菜单在「飞出动画」播完前被关掉：补上这次删除，别让用户的操作白做。
       if (pendingRemoveRef.current !== null) {
         useFeatureMenu.getState().toggleFeature(pendingRemoveRef.current);
@@ -355,6 +456,35 @@ export function FeatureMenu(): ReactNode {
     element.animate(
       [{ transform: `translate(${dx}px, ${dy}px) scale(1.03)` }, { transform: 'none' }],
       { duration: 340, easing: 'cubic-bezier(0.34, 1.4, 0.64, 1)' },
+    );
+  }, [features]);
+
+  /**
+   * 从右侧目录拖进左侧菜单的松手过渡：新卡片从右侧那一行的原位出发，
+   * 边飞边从横条比例收成左侧槽位的方卡，再落定。原来的即时换形没有过渡，这里补上。
+   */
+  useLayoutEffect(() => {
+    const from = addedFromRef.current;
+    addedFromRef.current = null;
+    if (from === null) return;
+    const element = cardsRef.current.get(from.id);
+    if (element === undefined) return;
+    const after = element.getBoundingClientRect();
+    if (after.width <= 0 || after.height <= 0) return;
+    const dx = from.rect.left - after.left;
+    const dy = from.rect.top - after.top;
+    const sx = from.rect.width / after.width;
+    const sy = from.rect.height / after.height;
+    element.animate(
+      [
+        {
+          transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`,
+          transformOrigin: 'left top',
+          opacity: 0.35,
+        },
+        { transform: 'none', transformOrigin: 'left top', opacity: 1 },
+      ],
+      { duration: 340, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
     );
   }, [features]);
 
@@ -403,6 +533,16 @@ export function FeatureMenu(): ReactNode {
       });
     }
   }, [catalogPlaceholder, features]);
+
+  useEffect(() => {
+    if (subtitleRefresh === null || !subtitleRefresh.closed) return;
+    if (featureValue(subtitleRefresh.id, context) === subtitleRefresh.before) return;
+    const id = subtitleRefresh.id;
+    window.clearTimeout(subtitleOpenTimerRef.current);
+    subtitleOpenTimerRef.current = window.setTimeout(() => {
+      setSubtitleRefresh((cur) => (cur !== null && cur.id === id ? null : cur));
+    }, 60);
+  }, [subtitleRefresh, rainOn, closeToBackground, introOn, lowPerfOn, poster, heartbeat.on, heartbeat.busy, heartbeat.pending, desktopTransparentOn, windowTransparent]);
 
   if (!open) return null;
 
@@ -485,6 +625,21 @@ export function FeatureMenu(): ReactNode {
     }
   };
 
+  /** 点击卡片：先收起副标题并执行动作，等新值落到界面后再翻开。 */
+  const activate = (id: FeatureId): void => {
+    window.clearTimeout(subtitleCloseTimerRef.current);
+    window.clearTimeout(subtitleOpenTimerRef.current);
+    const before = featureValue(id, context);
+    setSubtitleRefresh({ id, before, closed: false });
+    subtitleCloseTimerRef.current = window.setTimeout(() => {
+      setSubtitleRefresh((cur) => (cur !== null && cur.id === id ? { ...cur, closed: true } : cur));
+      subtitleOpenTimerRef.current = window.setTimeout(() => {
+        setSubtitleRefresh((cur) => (cur !== null && cur.id === id ? null : cur));
+      }, 450);
+    }, CARD_SUBTITLE_CLOSE_MS);
+    run(id);
+  };
+
   /**
    * 指针落在哪个槽：先看哪个槽的矩形把指针包住；都不包就按中心距离取最近的。
    *
@@ -561,12 +716,8 @@ export function FeatureMenu(): ReactNode {
       moved: false,
     };
     // 量一次目录槽位：等一下拖到右边时，插入点按这份稳定矩形算。
-    catalogSlotsRef.current = FEATURE_CATALOG.filter(
-      (definition) => !features.includes(definition.id),
-    )
-      .map(
-        (definition) => catalogRowsRef.current.get(definition.id)?.getBoundingClientRect() ?? null,
-      )
+    catalogSlotsRef.current = available
+      .map((definition) => catalogRowsRef.current.get(definition.id)?.getBoundingClientRect() ?? null)
       .filter((rect): rect is DOMRect => rect !== null);
     // 指针捕获只是「拖到卡片外面也继续收事件」的保险；合成的 pointer 事件（冒烟探针）
     // 没有真实 pointerId，setPointerCapture 会抛 InvalidPointerId —— 所以捕不住就算了。
@@ -587,6 +738,7 @@ export function FeatureMenu(): ReactNode {
     setDragging({ id, dx, dy });
     // 压在右边目录上＝准备移除：菜单内的预览位移全清掉（卡片回位），目录里先空出插槽。
     if (overCatalogArea(event.clientX, event.clientY)) {
+      if (!catalogSettled) setCatalogSettled(true);
       if (!overCatalog) setOverCatalog(true);
       previewTargetRef.current = null;
       setPreviewShifts((prev) => (prev.size === 0 ? prev : new Map()));
@@ -647,7 +799,7 @@ export function FeatureMenu(): ReactNode {
     slotsRef.current = [];
     // 没拖动过 = 一次点击（阈值以内的小抖动也算点击）。
     if (!drag.moved) {
-      run(id);
+      activate(id);
       return;
     }
     if (droppedOnCatalog) {
@@ -758,71 +910,38 @@ export function FeatureMenu(): ReactNode {
     return shifts;
   };
   /**
-   * 拖进来的卡插到第几位（按阅读顺序：先看落在第几行，再看落在这一行的哪一格）。
+   * 拖进来的卡插到第几位：直接用容器的目标网格几何算，不依赖现有卡片数量/位置。
    *
-   * 用**拖动开始时量好的槽位矩形**（`rowSlotsRef`），不用实时矩形：
-   * 预览会把卡片搬走，按实时矩形算的话插槽会跟着卡片一起跑、来回抖。
-   *
-   * 5~6 张时是 2 行 3 列，只按 Y 数「中心点在指针上方」会永远插到末尾，
-   * 所以要先按行分组、行内再按 X 判前后。
+   * 5~6 张时是 2 行 3 列；只按现有卡片中线判前后的话，右上角那格（最后一张卡右半边）
+   * 会被算成「下一行开头」，落不到右上角槽位。
    */
   const insertIndexAt = (clientX: number, clientY: number): number => {
-    const rects =
-      rowSlotsRef.current.length > 0
-        ? rowSlotsRef.current
-        : features
-            .map((id) => cardsRef.current.get(id)?.getBoundingClientRect() ?? null)
-            .filter((rect): rect is DOMRect => rect !== null);
-    if (rects.length === 0) return 0;
-
-    // 按「上沿接近」把槽位切成行（同一行的 top 差不超过一半高度）。
-    const rows: { indices: number[]; top: number; bottom: number }[] = [];
-    rects.forEach((rect, index) => {
-      const row = rows.find((item) => Math.abs(item.top - rect.top) <= rect.height / 2);
-      if (row === undefined) {
-        rows.push({ indices: [index], top: rect.top, bottom: rect.bottom });
-      } else {
-        row.indices.push(index);
-        row.bottom = Math.max(row.bottom, rect.bottom);
-      }
-    });
-
-    const hit = rows.find((row) => clientY >= row.top && clientY <= row.bottom);
-    const row =
-      hit ??
-      rows.reduce((best, item) =>
-        Math.abs((item.top + item.bottom) / 2 - clientY) <
-        Math.abs((best.top + best.bottom) / 2 - clientY)
-          ? item
-          : best,
-      );
-    const start = row.indices[0] ?? rects.length;
-
-    // 竖排（每行只有一格）：按上下半区判「插在它前面还是后面」，和以前的手感一致。
-    if (row.indices.length === 1) {
-      const rect = rects[row.indices[0] ?? 0];
-      const middle = rect === undefined ? row.top : rect.top + rect.height / 2;
-      return clientY > middle ? start + 1 : start;
-    }
-    // 指针整行上方 / 下方：直接贴到这一行的头 / 尾。
-    if (clientY < row.top) return start;
-    if (clientY > row.bottom) return start + row.indices.length;
-    // 行内按 X：指针落在某一格中线左边，就插到这一格前面。
-    const column = row.indices.findIndex((index) => {
-      const rect = rects[index];
-      return rect !== undefined && clientX < rect.left + rect.width / 2;
-    });
-    return start + (column < 0 ? row.indices.length : column);
+    const area = areaRef.current;
+    if (area === null) return 0;
+    const rect = area.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return 0;
+    // 按「多一张之后」的网格算，而不是只数现有卡片的中心线：
+    // 6 张是 2×3，指针在右上角那一格时就是插到第 3 槽（索引 2），
+    // 不会因为它在最后一张卡的右半边而被算成「末尾 / 下一行」。
+    const targetCount = Math.min(features.length + 1, FEATURE_MENU_MAX);
+    const cols = targetCount >= 5 ? 3 : targetCount === 4 ? 2 : 1;
+    const rows = targetCount >= 4 ? 2 : Math.max(1, targetCount);
+    const style = window.getComputedStyle(area);
+    const gapX = Number.parseFloat(style.columnGap) || 12;
+    const gapY = Number.parseFloat(style.rowGap) || gapX;
+    const cellW = (rect.width - gapX * (cols - 1)) / cols;
+    const cellH = (rect.height - gapY * (rows - 1)) / rows;
+    const col = Math.max(0, Math.min(cols - 1, Math.floor((clientX - rect.left) / (cellW + gapX))));
+    const row = Math.max(0, Math.min(rows - 1, Math.floor((clientY - rect.top) / (cellH + gapY))));
+    return Math.min(row * cols + col, features.length);
   };
   const onRowPointerDown = (event: ReactPointerEvent<HTMLElement>, id: FeatureId): void => {
     if (event.button !== 0) return;
     // 菜单放满时不能再「加」，但目录内部换位照旧可以拖。
     const index = available.findIndex((definition) => definition.id === id);
     if (index < 0) return;
-    // 量两套槽位：菜单（拖过去要插入）+ 目录（在本列里换位要用）。
-    rowSlotsRef.current = features
-      .map((featureId) => cardsRef.current.get(featureId)?.getBoundingClientRect() ?? null)
-      .filter((rect): rect is DOMRect => rect !== null);
+    setCatalogSettled(true);
+    // 量目录槽位（本列换位与拖动位移要用）。
     catalogSlotsRef.current = available
       .map(
         (definition) => catalogRowsRef.current.get(definition.id)?.getBoundingClientRect() ?? null,
@@ -845,14 +964,9 @@ export function FeatureMenu(): ReactNode {
     const canAdd = features.length < FEATURE_MENU_MAX;
     const overMenu = overMenuArea(event.clientX, event.clientY);
     const usable = canAdd && overMenu;
-    setCatalogDrag({
-      id,
-      clientX: event.clientX,
-      clientY: event.clientY,
-      overMenu: usable,
-    });
-    if (!usable && overMenu) {
-      // 悬在菜单上但已经放满 4 个：什么都不预览（既不插入，也不在目录里换位）。
+    setCatalogDrag({ id });
+    if (overMenu && !canAdd) {
+      // 菜单已放满 6 张：拖到左侧某张卡上就替换它（那张回到目录），不再整个忽略。
       if (catalogMove !== null) {
         setCatalogMove(null);
         setCatalogShifts(new Map());
@@ -861,8 +975,11 @@ export function FeatureMenu(): ReactNode {
         previewRectsRef.current = snapshotCardRects();
         setInsertPreview(null);
       }
+      const index = Math.min(insertIndexAt(event.clientX, event.clientY), features.length - 1);
+      setSwapTarget(index < 0 ? null : index);
       return;
     }
+    if (swapTarget !== null) setSwapTarget(null);
     if (usable) {
       // 悬在菜单上：先空出插入槽（卡片让位），同时清掉目录里那套换位预览。
       if (catalogMove !== null) {
@@ -893,17 +1010,18 @@ export function FeatureMenu(): ReactNode {
     rowDragRef.current = null;
     const previewIndex = insertPreview?.index ?? null;
     const moveTarget = catalogMove?.index ?? null;
-    const willAdd =
-      drag !== null &&
-      drag.moved &&
-      features.length < FEATURE_MENU_MAX &&
-      overMenuArea(event.clientX, event.clientY);
+    const swapIndex = swapTarget;
+    const overMenu = drag !== null && drag.moved && overMenuArea(event.clientX, event.clientY);
+    const willAdd = overMenu && features.length < FEATURE_MENU_MAX;
+    const willSwap = overMenu && features.length >= FEATURE_MENU_MAX;
     // 不加时把卡片滑回原位；真要加进去时布局本来就对得上，不用补这段。
-    if (!willAdd && insertPreview !== null) previewRectsRef.current = snapshotCardRects();
+    if (!willAdd && !willSwap && insertPreview !== null) {
+      previewRectsRef.current = snapshotCardRects();
+    }
     setCatalogDrag(null);
     setInsertPreview(null);
     setCatalogMove(null);
-    rowSlotsRef.current = [];
+    setSwapTarget(null);
     if (drag === null || drag.id !== id) {
       setCatalogShifts(new Map());
       return;
@@ -922,8 +1040,27 @@ export function FeatureMenu(): ReactNode {
       return;
     }
     if (willAdd) {
+      const source = catalogRowsRef.current.get(id)?.getBoundingClientRect() ?? null;
+      if (source !== null) addedFromRef.current = { id, rect: source };
       setCatalogShifts(new Map());
       addFeature(id, previewIndex ?? insertIndexAt(event.clientX, event.clientY));
+      return;
+    }
+    if (willSwap) {
+      const index = Math.max(
+        0,
+        Math.min(swapIndex ?? insertIndexAt(event.clientX, event.clientY), features.length - 1),
+      );
+      const source = catalogRowsRef.current.get(id)?.getBoundingClientRect() ?? null;
+      if (source !== null) addedFromRef.current = { id, rect: source };
+      const replaced = features[index];
+      setCatalogShifts(new Map());
+      swapFeature(id, index);
+      if (replaced !== undefined) {
+        setArrived(replaced);
+        window.clearTimeout(arriveTimerRef.current);
+        arriveTimerRef.current = window.setTimeout(() => setArrived(null), ROW_ARRIVE_MS);
+      }
       return;
     }
     // 没落在菜单上：就在目录里换位（第 drag.index 项挪到第 moveTarget 位）。
@@ -939,6 +1076,53 @@ export function FeatureMenu(): ReactNode {
     }
     setCatalogShifts(new Map());
   };
+
+  /** 拖进左边菜单时，目标槽里先浮现一张隐约的同形卡片，标出插入位置。 */
+  const menuPreviewCard = (key: string): ReactNode => {
+    if (insertPreview === null) return null;
+    const definition = featureDefinition(insertPreview.id);
+    if (definition === null) return null;
+    return (
+      <div
+        key={key}
+        className="pi-fmenu__card pi-fmenu__card--preview"
+        data-fmenu-placeholder="true"
+        data-tier={tier}
+        aria-hidden="true"
+      >
+        <div className="pi-fmenu__flip">
+          <div className="pi-fmenu__face pi-fmenu__face--front">
+            <span className="pi-fmenu__icon" aria-hidden="true">
+              <Icon
+                name={definition.icon}
+                size={tier === 'hero' ? 26 : tier === 'compact' ? 20 : 22}
+              />
+            </span>
+            <span className="pi-fmenu__label">{definition.label}</span>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  /** 左卡压在目录上时，目录的插入槽里画一张隐约的横条预览（和目录行同形）。 */
+  const catalogPreviewRow = (): ReactNode => {
+    if (!overCatalog || dragging === null) return null;
+    const definition = featureDefinition(dragging.id);
+    if (definition === null) return null;
+    return (
+      <div className="pi-fmenu__row pi-fmenu__row--preview" aria-hidden="true">
+        <span className="pi-fmenu__pick-icon" aria-hidden="true">
+          <Icon name={definition.icon} size={16} />
+        </span>
+        <span className="pi-fmenu__pick-text">
+          <strong>{definition.label}</strong>
+          <em>{definition.hint}</em>
+        </span>
+      </div>
+    );
+  };
+
   return (
     <div
       className="pi-fmenu"
@@ -946,6 +1130,7 @@ export function FeatureMenu(): ReactNode {
       data-fmenu-count={slotCount}
       data-leaving={leaving ? 'true' : 'false'}
       data-settling={settling ? 'true' : 'false'}
+      data-over-catalog={overCatalog ? 'true' : undefined}
     >
       <div
         className="pi-fmenu__backdrop"
@@ -967,20 +1152,19 @@ export function FeatureMenu(): ReactNode {
           tabIndex={-1}
         >
           <header className="pi-fmenu__head">
-            <span className="pi-fmenu__kicker">PI · 功能</span>
             <h2 className="pi-fmenu__title">功能菜单</h2>
-            <span className="pi-fmenu__count" data-fmenu-count-label="true">
-              {features.length}/{FEATURE_MENU_MAX}
-            </span>
             {/* 主人要的「按键图标」：点它展开 / 收起右边的功能目录。 */}
             <button
               type="button"
               className="pi-fmenu__manage"
               data-fmenu-manage="true"
-              data-active={pickerOpen}
+              data-active={pickerOpen && !catalogClosing}
               aria-label="添加或移除功能"
               title="添加或移除功能"
-              onClick={() => setPickerOpen((value) => !value)}
+              onClick={() => {
+                if (pickerOpen && !catalogClosing) closePicker();
+                else openPicker();
+              }}
             >
               <Icon name="plus" size={16} />
             </button>
@@ -988,12 +1172,11 @@ export function FeatureMenu(): ReactNode {
               type="button"
               className="pi-fmenu__close"
               data-fmenu-dismiss="true"
-              aria-label="收起"
-              title="收起菜单"
+              aria-label="关闭菜单"
+              title="关闭菜单"
               onClick={() => requestClose()}
             >
-              {/* 下划打开的面板，收起用「向下箭头」，不再和左上那颗「＋」撞脸。 */}
-              <Icon name="chevronDown" size={15} />
+              <Icon name="close" size={15} />
             </button>
           </header>
 
@@ -1014,6 +1197,11 @@ export function FeatureMenu(): ReactNode {
                 {features.map((id, index) => {
                   const definition = featureDefinition(id);
                   if (definition === null) return null;
+                  const currentValue = featureValue(id, context);
+                  const shownValue =
+                    subtitleRefresh !== null && subtitleRefresh.id === id && !subtitleRefresh.closed
+                      ? subtitleRefresh.before
+                      : currentValue;
                   const offset = dragging !== null && dragging.id === id ? dragging : null;
                   // 拖动中：跟手的位移；没被拖但有预览位移：滑到让出来的槽上。
                   const shift = offset === null ? previewShifts.get(id) : undefined;
@@ -1026,14 +1214,9 @@ export function FeatureMenu(): ReactNode {
                         ? undefined
                         : { transform: `translate(${shift.x}px, ${shift.y}px)` };
                   const before =
-                    insertPreview !== null && insertPreview.index === index ? (
-                      <div
-                        key={`preview-${insertPreview.id}`}
-                        className="pi-fmenu__placeholder"
-                        data-fmenu-placeholder="true"
-                        aria-hidden="true"
-                      />
-                    ) : null;
+                    insertPreview !== null && insertPreview.index === index
+                      ? menuPreviewCard(`preview-${insertPreview.id}`)
+                      : null;
                   const card = (
                     <div
                       key={id}
@@ -1045,11 +1228,13 @@ export function FeatureMenu(): ReactNode {
                       data-fmenu-card={id}
                       data-tier={tier}
                       data-dragging={offset !== null ? 'true' : 'false'}
+                      data-swap-target={swapTarget === index ? 'true' : undefined}
                       data-removing={removing === id ? 'true' : 'false'}
+                      data-subtitle={subtitleRefresh?.id === id ? 'closed' : undefined}
                       style={style}
                       role="button"
                       tabIndex={0}
-                      aria-label={`${definition.label}：${featureValue(id, context)}`}
+                      aria-label={`${definition.label}：${currentValue}`}
                       onPointerDown={(event) => onCardPointerDown(event, id, index)}
                       onPointerMove={(event) => onCardPointerMove(event, id)}
                       onPointerUp={(event) => onCardPointerEnd(event, id)}
@@ -1067,42 +1252,42 @@ export function FeatureMenu(): ReactNode {
                         // 阶段，比这里早），在这里拦也拦不住，索性不让空格兼作执行键。
                         if (event.key !== 'Enter') return;
                         event.preventDefault();
-                        run(id);
+                        activate(id);
                       }}
                     >
                       <span className="pi-fmenu__grip" aria-hidden="true">
                         <Icon name="grip" size={12} />
                       </span>
-                      <span className="pi-fmenu__icon" aria-hidden="true">
-                        <Icon
-                          name={definition.icon}
-                          size={tier === 'hero' ? 26 : tier === 'compact' ? 20 : 22}
-                        />
-                      </span>
-                      <span className="pi-fmenu__label">{definition.label}</span>
-                      {/* key 用值本身：切换开关时这个 span 重新挂载，播一下「弹出来」——
-                        否则新文字是瞬间替换的，看着像假数据。 */}
-                      <span
-                        key={featureValue(id, context)}
-                        className="pi-fmenu__value"
-                        data-fmenu-value={id}
-                      >
-                        {featureValue(id, context)}
-                      </span>
+                      <div className="pi-fmenu__flip">
+                        <div className="pi-fmenu__face pi-fmenu__face--front">
+                          <span className="pi-fmenu__icon" aria-hidden="true">
+                            <Icon
+                              name={definition.icon}
+                              size={tier === 'hero' ? 26 : tier === 'compact' ? 20 : 22}
+                            />
+                          </span>
+                          <span className="pi-fmenu__label">{definition.label}</span>
+                        </div>
+                        <div className="pi-fmenu__face pi-fmenu__face--back" aria-hidden="true">
+                          {/* key 用值本身：切换开关时这个 span 重新挂载，播一下「弹出来」。 */}
+                          <span
+                            key={shownValue}
+                            className="pi-fmenu__value"
+                            data-fmenu-value={id}
+                          >
+                            {shownValue}
+                          </span>
+                        </div>
+                      </div>
                     </div>
                   );
                   // 永远返回数组：形状稳定，插入预览的空位来去不会让这张卡重挂载。
                   return before === null ? [card] : [before, card];
                 })}
                 {/* 插到最末尾时的占位卡：空出来的那个槽。 */}
-                {insertPreview !== null && insertPreview.index >= features.length ? (
-                  <div
-                    key={`preview-${insertPreview.id}`}
-                    className="pi-fmenu__placeholder"
-                    data-fmenu-placeholder="true"
-                    aria-hidden="true"
-                  />
-                ) : null}
+                {insertPreview !== null && insertPreview.index >= features.length
+                  ? menuPreviewCard(`preview-${insertPreview.id}`)
+                  : null}
               </>
             )}
           </div>
@@ -1113,8 +1298,12 @@ export function FeatureMenu(): ReactNode {
             ref={catalogRef}
             className="pi-fmenu__catalog"
             data-fmenu-picker="true"
+            data-closing={catalogClosing ? 'true' : 'false'}
             data-interacting={
-              catalogDrag !== null || catalogPlaceholder !== null || catalogMove !== null
+              catalogSettled ||
+              catalogDrag !== null ||
+              catalogPlaceholder !== null ||
+              catalogMove !== null
                 ? 'true'
                 : 'false'
             }
@@ -1133,10 +1322,20 @@ export function FeatureMenu(): ReactNode {
               ) : null}
               {available.map((definition, index) => {
                 const full = features.length >= FEATURE_MENU_MAX;
-                const offset =
-                  catalogDrag !== null && catalogDrag.id === definition.id ? catalogDrag : null;
-                // 行本身不做位移（会被目录的滚动容器裁掉），跟手的是下面那张浮起的小卡。
-                const shift = catalogShifts.get(definition.id);
+                const isRowDragging = catalogDrag !== null && catalogDrag.id === definition.id;
+                const isOrderMoving = isRowDragging && catalogMove !== null;
+                // 排序时被拖的那一行自己滑到目标槽（不再靠跟手幽灵卡）；
+                // 拖回左边菜单时来源行才隐掉，由左边的预览卡占位。
+                const sourceHidden = isRowDragging && catalogMove === null && !full;
+                let shift = catalogShifts.get(definition.id);
+                if (isOrderMoving && catalogMove !== null) {
+                  const fromRect = catalogSlotsRef.current[catalogMove.from];
+                  const finalIndex = Math.min(catalogMove.index, available.length - 1);
+                  const toRect = catalogSlotsRef.current[finalIndex];
+                  if (fromRect !== undefined && toRect !== undefined) {
+                    shift = { x: toRect.left - fromRect.left, y: toRect.top - fromRect.top };
+                  }
+                }
                 const rowStyle = {
                   '--pi-fmenu-i': index,
                   ...(shift === undefined
@@ -1146,11 +1345,13 @@ export function FeatureMenu(): ReactNode {
                 const before =
                   catalogPlaceholder === index ? (
                     <div
-                      key={`catalog-preview-${index}`}
+                      key="catalog-preview-row"
                       className="pi-fmenu__placeholder pi-fmenu__placeholder--row"
                       data-catalog-placeholder="true"
                       aria-hidden="true"
-                    />
+                    >
+                      {catalogPreviewRow()}
+                    </div>
                   ) : null;
                 const row = (
                   <div
@@ -1162,7 +1363,9 @@ export function FeatureMenu(): ReactNode {
                     className="pi-fmenu__row"
                     data-fmenu-pick={definition.id}
                     data-disabled={full ? 'true' : 'false'}
-                    data-dragging={offset !== null ? 'true' : 'false'}
+                    data-dragging={isRowDragging ? 'true' : 'false'}
+                    data-row-source={sourceHidden ? 'true' : 'false'}
+                    data-order-moving={isOrderMoving ? 'true' : 'false'}
                     data-arrived={arrived === definition.id ? 'true' : 'false'}
                     style={rowStyle}
                     role="button"
@@ -1175,6 +1378,10 @@ export function FeatureMenu(): ReactNode {
                     onPointerCancel={() => {
                       rowDragRef.current = null;
                       setCatalogDrag(null);
+                      setCatalogMove(null);
+                      setCatalogShifts(new Map());
+                      setInsertPreview(null);
+                      setSwapTarget(null);
                     }}
                     onKeyDown={(event) => {
                       if (event.key !== 'Enter') return;
@@ -1196,37 +1403,19 @@ export function FeatureMenu(): ReactNode {
               })}
               {catalogPlaceholder !== null && catalogPlaceholder >= available.length ? (
                 <div
-                  key="catalog-preview-tail"
+                  key="catalog-preview-row"
                   className="pi-fmenu__placeholder pi-fmenu__placeholder--row"
                   data-catalog-placeholder="true"
                   aria-hidden="true"
-                />
+                >
+                  {catalogPreviewRow()}
+                </div>
               ) : null}
             </div>
           </aside>
         ) : null}
       </div>
 
-      {/*
-        从右边目录拖出来的那张卡：目录的滚动容器会裁掉子元素，所以跟手的不是行本身，
-        而是这张 fixed 的小卡（行那边只变淡），松手就消失。
-      */}
-      {catalogDrag !== null ? (
-        <div
-          className="pi-fmenu__ghost"
-          data-fmenu-ghost="true"
-          aria-hidden="true"
-          style={{ left: catalogDrag.clientX, top: catalogDrag.clientY }}
-        >
-          <span className="pi-fmenu__pick-icon">
-            <Icon name={featureDefinition(catalogDrag.id)?.icon ?? 'plus'} size={16} />
-          </span>
-          <span className="pi-fmenu__pick-text">
-            <strong>{featureDefinition(catalogDrag.id)?.label ?? ''}</strong>
-            <em>{catalogDrag.overMenu ? '松手加进菜单' : '拖到左边 / 松手换位'}</em>
-          </span>
-        </div>
-      ) : null}
     </div>
   );
 }

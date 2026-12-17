@@ -17,7 +17,7 @@
  *    时间阈值与位移容差都在下面两个常量里 —— 短按仍然是「点一下播放」，不抢原来的手感。
  */
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import type { Song } from '@pi/shared';
+import type { AlbumRef, ArtistRef, Song } from '@pi/shared';
 import { coverAt } from '../lib/cover';
 import { artistNames, formatDuration } from '../lib/format';
 import { usePlayer } from '../state/player';
@@ -38,6 +38,9 @@ export interface SongListProps {
   onRemove?: (song: Song, index: number) => void;
   /** 长按一行拖动改顺序；不给这个回调就完全没有拖动（只读列表用）。 */
   onReorder?: (from: number, to: number) => void;
+  /** 给出任一详情回调后，歌手与专辑独立成列；有效 id 的名字可点开各自的介绍页。 */
+  onOpenArtist?: (artist: ArtistRef, song: Song) => void;
+  onOpenAlbum?: (album: AlbumRef, song: Song) => void;
 }
 
 /** 按住多久算「进入拖动」。比系统双击间隔长一点，短按照旧是「点一下播放」。 */
@@ -55,6 +58,8 @@ export function SongList({
   editing,
   onRemove,
   onReorder,
+  onOpenArtist,
+  onOpenAlbum,
 }: SongListProps) {
   const play = usePlayer((s) => s.play);
   const playingId = usePlayer((s) => s.currentSong?.id);
@@ -104,7 +109,8 @@ export function SongList({
   const onRowPointerDown = (index: number) => (event: ReactPointerEvent<HTMLElement>) => {
     if (onReorder === undefined || event.button !== 0) return;
     /* 编辑态下的删除键自己处理点击，不要被卷进拖动。 */
-    if ((event.target as HTMLElement).closest('[data-song-row-del]') !== null) return;
+    if ((event.target as HTMLElement).closest('[data-song-row-del], [data-song-link]') !== null)
+      return;
     startRef.current = { index, y: event.clientY };
     clearHold();
     holdRef.current = window.setTimeout(() => {
@@ -170,6 +176,9 @@ export function SongList({
           const active = song.id === playingId;
           const cover = coverAt(song.album?.coverUrl, 120);
           const meta = metaOf?.(song) ?? song.album?.name ?? '';
+          const splitCredits = onOpenArtist !== undefined || onOpenAlbum !== undefined;
+          const artists = song.artists ?? [];
+          const album = song.album;
           const isDragged = drag?.from === index;
           return (
             <li
@@ -195,11 +204,11 @@ export function SongList({
                   <Icon name="close" size={13} />
                 </button>
               ) : null}
-              <button
-                type="button"
+              <div
                 className="pi-songrow"
                 data-song-row={song.id}
                 data-song-row-index={index}
+                data-song-row-links={splitCredits ? 'true' : undefined}
                 data-playing={active ? 'true' : 'false'}
                 title={`${song.name} - ${artistNames(song)}`}
                 onPointerDown={onRowPointerDown(index)}
@@ -213,6 +222,12 @@ export function SongList({
                   if (!disablePlay) void play(songs, index);
                 }}
               >
+                {/* 透明播放键铺满整行垫在内容下方，给键盘焦点与整行播放留一个真正的 button。 */}
+                <button
+                  type="button"
+                  className="pi-songrow__hit"
+                  aria-label={`播放 ${song.name} - ${artistNames(song)}`}
+                />
                 <span className="pi-songrow__no">
                   {dragging && onReorder !== undefined ? (
                     <Icon name="grip" size={14} />
@@ -236,11 +251,59 @@ export function SongList({
                 </span>
                 <span className="pi-songrow__main">
                   <span className="pi-songrow__name">{song.name}</span>
-                  <span className="pi-songrow__artists">{artistNames(song) || '未知歌手'}</span>
+                  {splitCredits ? null : (
+                    <span className="pi-songrow__artists">{artistNames(song) || '未知歌手'}</span>
+                  )}
                 </span>
-                <span className="pi-songrow__meta">{meta}</span>
+                {splitCredits ? (
+                  <>
+                    <span className="pi-songrow__artists pi-songrow__credit">
+                      {artists.length === 0
+                        ? '未知歌手'
+                        : artists.map((artist, artistIndex) => (
+                            <span key={`${artist.id}-${artistIndex}`}>
+                              {artistIndex > 0 ? <span aria-hidden="true"> / </span> : null}
+                              {onOpenArtist !== undefined && artist.id > 0 ? (
+                                <button
+                                  type="button"
+                                  className="pi-songrow__credit-link"
+                                  data-song-artist={artist.id}
+                                  title={`查看歌手：${artist.name}`}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    onOpenArtist(artist, song);
+                                  }}
+                                >
+                                  {artist.name}
+                                </button>
+                              ) : (
+                                artist.name
+                              )}
+                            </span>
+                          ))}
+                    </span>
+                    {album !== undefined && onOpenAlbum !== undefined && album.id > 0 ? (
+                      <button
+                        type="button"
+                        className="pi-songrow__meta pi-songrow__credit-link"
+                        data-song-album={album.id}
+                        title={`查看专辑：${album.name}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onOpenAlbum(album, song);
+                        }}
+                      >
+                        {album.name}
+                      </button>
+                    ) : (
+                      <span className="pi-songrow__meta">{album?.name ?? '未知专辑'}</span>
+                    )}
+                  </>
+                ) : (
+                  <span className="pi-songrow__meta">{meta}</span>
+                )}
                 <span className="pi-songrow__time">{formatDuration(song.durationMs)}</span>
-              </button>
+              </div>
             </li>
           );
         })}

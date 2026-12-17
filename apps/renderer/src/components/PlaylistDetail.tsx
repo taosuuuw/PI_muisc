@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import type { Playlist, Song } from '@pi/shared';
 import { CH, errorMessage, invoke } from '../bridge';
 import { coverAt } from '../lib/cover';
+import { artistNames } from '../lib/format';
+import { withPlaylistCoverReturnTransition } from '../lib/view-transition';
 import { useNowPlaying } from '../state/nowPlaying';
 import { useUi } from '../state/ui';
 import { AddTracksPanel } from './AddTracksPanel';
@@ -82,6 +84,7 @@ export function PlaylistDetail({ playlist, onClose }: PlaylistDetailProps) {
   const uiStyle = useUi((s) => s.uiStyle);
   /** 主人第 10 轮第 5 条：退出键要回「上一级歌单选择页」，来源在 store 里记着。 */
   const navigate = useUi((s) => s.navigate);
+  const openSongs = useUi((s) => s.openSongs);
   const playlistOrigin = useUi((s) => s.playlistOrigin);
   /** 第十八轮第 7 条：拼贴顶上那条搜索（往墙上定位）要拿到拼贴句柄。 */
   const collageRef = useRef<SongCollageHandle>(null);
@@ -131,7 +134,9 @@ export function PlaylistDetail({ playlist, onClose }: PlaylistDetailProps) {
       return;
     }
     const hit = collageRef.current?.focusSong(trimmed) ?? null;
-    setSearchNote(hit === null ? `墙上的歌里没有匹配的「${trimmed}」` : `已定位到第 ${hit.index + 1} 首拼贴`);
+    setSearchNote(
+      hit === null ? `墙上的歌里没有匹配的「${trimmed}」` : `已定位到第 ${hit.index + 1} 首拼贴`,
+    );
   }, []);
 
   const query = useQuery({
@@ -172,9 +177,12 @@ export function PlaylistDetail({ playlist, onClose }: PlaylistDetailProps) {
    * 「拼贴已经在、歌曲还在变」。出错就放行，不然骨架会一直挂着。
    */
   const preloadExhausted = query.data !== undefined && query.data.hasMore !== true;
+  // 查询缓存命中时 query.data 先于本地 tracks state 到位；等本地列表同步完再挂拼贴，避免先以 0 首挂空壳。
+  const tracksSynced =
+    query.data === undefined || tracks.length > 0 || query.data.tracks.length === 0;
   const collageReady =
     uiStyle !== 'avant' ||
-    preloadExhausted ||
+    (preloadExhausted && tracksSynced) ||
     query.isError ||
     offset >= PRELOAD_MAX_PAGES * PAGE_SIZE;
 
@@ -246,8 +254,8 @@ export function PlaylistDetail({ playlist, onClose }: PlaylistDetailProps) {
       data-playlist-editing={editing ? 'true' : 'false'}
     >
       {/* 第九轮第 3 条：歌单浮层里的「返回」键删掉了——点玻璃空白处（或按 Esc）就收回播放页。
-          主人第 9 轮第 3 条：「右上角红色框选的按键应该删去」——原来常驻的「添加歌曲」与
-          上一轮我加的「完成」都撤了，右上角回到只有「歌单」两个字。
+          主人第 9 轮第 3 条：右上角常驻的「添加歌曲」与「完成」都撤了；顶部的「歌单」标签也已移除，
+          普通歌曲选择页不再保留空顶栏，正文直接上移。
           进/出编辑态只剩一条路：点左边那张歌单封面（主人第 8 轮就是这么圈的）。
           加歌这条路没有断：空歌单那张「点这里搜一首歌加进来」还在（见下面的空态按钮）。 */}
       {/* 主人第 10 轮第 5 条：左上角那枚**退出键**（图3 红圈位置）。
@@ -262,19 +270,22 @@ export function PlaylistDetail({ playlist, onClose }: PlaylistDetailProps) {
           data-playlist-exit="true"
           aria-label="回到歌单选择页"
           title="回到歌单选择页"
-          onClick={() => {
-            onClose();
-            navigate(playlistOrigin ?? 'home');
+          onClick={(event) => {
+            const detailCover =
+              event.currentTarget
+                .closest('.pi-detail')
+                ?.querySelector<HTMLElement>('.pi-detail__cover') ?? null;
+            withPlaylistCoverReturnTransition(detailCover, playlist.id, () => {
+              onClose();
+              navigate(playlistOrigin ?? 'home');
+            });
           }}
         >
           <Icon name="chevronLeft" size={16} />
         </button>
       </div>
 
-      <header className="pi-detail__bar">
-        <strong>歌单</strong>
-        <span className="pi-detail__spacer" />
-      </header>
+      <header className="pi-detail__bar" />
 
       <div className="pi-detail__body">
         <div className="pi-detail__hero">
@@ -307,7 +318,7 @@ export function PlaylistDetail({ playlist, onClose }: PlaylistDetailProps) {
               <PlaylistCover cover={cover} />
             </span>
           )}
-          <div style={{ minWidth: 0 }}>
+          <div className="pi-detail__heading" style={{ minWidth: 0 }}>
             <h2 className="pi-detail__title">{playlist.name}</h2>
             <p className="pi-page-sub">
               {playlist.creator ? `${playlist.creator} · ` : ''}
@@ -403,6 +414,24 @@ export function PlaylistDetail({ playlist, onClose }: PlaylistDetailProps) {
             songs={tracks}
             onSelect={select}
             emptyText="这个歌单还没有歌。"
+            onOpenArtist={(artist, song) =>
+              openSongs({
+                kind: 'artist',
+                id: artist.id,
+                title: artist.name,
+                subtitle: '歌手',
+                ...(song.album?.coverUrl ? { coverUrl: song.album.coverUrl } : {}),
+              })
+            }
+            onOpenAlbum={(album, song) =>
+              openSongs({
+                kind: 'album',
+                id: album.id,
+                title: album.name,
+                subtitle: artistNames(song),
+                ...(album.coverUrl ? { coverUrl: album.coverUrl } : {}),
+              })
+            }
             editing={editing}
             {...(canEdit ? { onRemove: removeTrack } : {})}
           />

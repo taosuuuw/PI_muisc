@@ -1,4 +1,5 @@
 import { useAppVisibility } from '../state/app-visibility';
+import { useUi } from '../state/ui';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { LyricLine, PlayerBackground, Song } from '@pi/shared';
 
@@ -558,6 +559,8 @@ export function ImmersiveBackground({
   // 没有 song.id 就当作「没有歌」，画面静止，绝不让种子随机数退化成 0 号歌的图形。
   const songId = song.id ?? 0;
   const hasSong = songId > 0;
+  /** 歌单/队列浮层整屏盖住播放页时，底层既不出帧也不参与烤图，等揭开后再补。 */
+  const covered = useUi((s) => s.openedPlaylist !== null || s.openedSongs !== null);
 
   const seed = useMemo(() => hashSeed(songId, 0x1eaf), [songId]);
   /**
@@ -656,6 +659,7 @@ export function ImmersiveBackground({
       setPalette({ source: 'neutral', colors: neutral });
       return;
     }
+    if (covered) return;
     let cancelled = false;
     void extractCoverPalette(coverUrl).then((swatches) => {
       if (cancelled) return;
@@ -668,7 +672,7 @@ export function ImmersiveBackground({
     return () => {
       cancelled = true;
     };
-  }, [enabled, coverUrl, neutral, seed, dark, songMood]);
+  }, [enabled, covered, coverUrl, neutral, seed, dark, songMood]);
 
   const theme: ThemeContract = useMemo(() => composeTheme(palette.colors, mood), [palette, mood]);
 
@@ -709,7 +713,7 @@ export function ImmersiveBackground({
    */
   /** 这一档该不该有烤图、以及它的缓存键（三条闸门与下面那个 effect 完全一致）。 */
   const posterKey =
-    coverUrl !== undefined && enabled && customBackground === null && !coverPoster
+    coverUrl !== undefined && enabled && !covered && customBackground === null && !coverPoster
       ? posterCacheKey(coverUrl, seed, dark)
       : null;
   /* 热首帧：同一首歌重挂时直接拿上一次烤好的底图（见上面 `posterCache` 那段说明）。 */
@@ -722,6 +726,7 @@ export function ImmersiveBackground({
      * 烤图那条管线是「把封面洗成主题色」的，对用户自己的图做这件事既慢又没道理
      * （图变暗变色，等于把用户选的图改掉了）。裁切由 CSS 那头做，见 `playerBackgroundStyle`。
      */
+    if (covered) return;
     if (!enabled || customBackground !== null || coverPoster || !coverUrl) {
       /*
        * 封面海报模式**不烤莫奈那张洗色底图**：海报要的是「封面原图的明暗」，再叠一层
@@ -750,6 +755,7 @@ export function ImmersiveBackground({
     };
   }, [
     enabled,
+    covered,
     coverUrl,
     ambientGlow,
     customBackground,
@@ -785,7 +791,7 @@ export function ImmersiveBackground({
   }, [baseImage]);
   const activeCover = coverStack[coverStack.length - 1];
 
-  const paused = !hasSong || hidden || reducedMotion;
+  const paused = !hasSong || hidden || covered || reducedMotion;
 
   const rootStyle = {
     '--pi-immersive-bg': theme.backgroundColor,

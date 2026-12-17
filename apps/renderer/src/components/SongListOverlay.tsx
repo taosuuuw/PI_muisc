@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Song } from '@pi/shared';
 import { errorMessage } from '../bridge';
 import { coverAt, dailyCoverUrls } from '../lib/cover';
+import { artistNames } from '../lib/format';
+import { withPlaylistCoverReturnTransition } from '../lib/view-transition';
 import { useAlbumSongs, useArtistSongs, useEdgeVignette, useRecommend } from '../lib/queries';
 import { usePlayer } from '../state/player';
 import { useUi, type SongListTarget } from '../state/ui';
@@ -103,7 +105,10 @@ export function SongListOverlay(): ReactNode {
     return () => window.removeEventListener('keydown', onKey);
   }, [songs, closeSongs]);
 
-  if (!mounted) return null;
+  /* 打开当帧就必须有真实 DOM：共享封面转场要在同一帧找到目标封面并给它命名；
+     若等 mounted 的副作用再挂载，浏览器已经拍完新快照，入场动画就会时有时无。
+     关闭后仍由 mounted 陪跑退场，再卸载。 */
+  if (!mounted && !open) return null;
   // 退场期间用记住的那一份继续渲染（store 已经清空了）。
   const shownPlaylist = playlist ?? lastPlaylist.current;
   const shownSongs = songs ?? lastSongs.current;
@@ -111,6 +116,7 @@ export function SongListOverlay(): ReactNode {
 
   if (shownPlaylist !== null) {
     return (
+      <>
       <div
         className={collage ? 'pi-listoverlay pi-listoverlay--collage' : 'pi-listoverlay'}
         data-song-list-overlay="true"
@@ -130,12 +136,10 @@ export function SongListOverlay(): ReactNode {
           {/* key：换一个歌单就整块重挂，滚动位置、加载更多、拖拽焦点全部回到初始态。 */}
           <PlaylistDetail key={shownPlaylist.id} playlist={shownPlaylist} onClose={closePlaylist} />
         </div>
-        {/* 第十八轮第 5/8/10 条（用户 m01482）：歌单页底部也要有那条药丸（与播放页同款，
-            常态只留进度条），点它回歌曲播放页 —— `BottomBar` 自己会把这层浮层收掉。
-            挂在浮层内是为了盖在玻璃之上；`.pi-collage-bar` 的 fixed 定位在浮层的
-            堆叠上下文里照样成立（浮层 z-index 18）。 */}
-        <BottomBar />
       </div>
+      {/* 底栏挂在淡出层外：整层淡出时它不跟着变透明，退场 320ms 里保持同一形状。 */}
+      <BottomBar overlay closing={closing} />
+      </>
     );
   }
 
@@ -190,6 +194,9 @@ function SongsListOverlay({ target, onClose, closing }: SongsListProps): ReactNo
   const current = usePlayer((s) => s.currentSong);
   const playAt = usePlayer((s) => s.playAt);
   const play = usePlayer((s) => s.play);
+  const openSongs = useUi((s) => s.openSongs);
+  const navigate = useUi((s) => s.navigate);
+  const playlistOrigin = useUi((s) => s.playlistOrigin);
   /** 主人本轮第 3 条：播放列表这一档要能删歌、能长按拖动改顺序。 */
   const removeAt = usePlayer((s) => s.removeAt);
   const moveQueue = usePlayer((s) => s.moveQueue);
@@ -298,7 +305,22 @@ function SongsListOverlay({ target, onClose, closing }: SongsListProps): ReactNo
     return () => window.clearTimeout(timer);
   }, [kind, collage, list.length, loading, failure, current?.name]);
 
+  /* 每日推荐退出：先收文字和歌曲行，再让封面飞回来源卡片，最后回歌单选择页。 */
+  const exitPlainList = (source: HTMLElement | null): void => {
+    const origin = playlistOrigin;
+    const leave = (): void => {
+      onClose();
+      if (kind === 'daily') navigate(origin ?? 'home');
+    };
+    if (kind === 'daily') {
+      withPlaylistCoverReturnTransition(source, 'daily', leave);
+      return;
+    }
+    leave();
+  };
+
   return (
+    <>
     <div
       className={collageCls}
       data-song-list-overlay="true"
@@ -316,6 +338,28 @@ function SongsListOverlay({ target, onClose, closing }: SongsListProps): ReactNo
         aria-modal="true"
         aria-label={target.title}
       >
+        {/* 平凡歌曲列表沿用歌单详情那枚悬浮退出键；每日推荐点它先飞回封面再回来源页。
+            先锋拼贴有自己的顶部栏与退出路径，不在这里叠加。 */}
+        {!collage ? (
+          <div className="pi-detail__exit-zone">
+            <button
+              type="button"
+              className="pi-detail__exit"
+              data-songs-exit="true"
+              aria-label="退出歌曲选择"
+              title="退出歌曲选择"
+              onClick={(event) => {
+                const source =
+                  event.currentTarget
+                    .closest<HTMLElement>('.pi-listoverlay')
+                    ?.querySelector<HTMLElement>('.pi-songslist__cover') ?? null;
+                exitPlainList(source);
+              }}
+            >
+              <Icon name="chevronLeft" size={16} />
+            </button>
+          </div>
+        ) : null}
         <header className="pi-songslist__bar">
           <Icon
             name={
@@ -400,6 +444,24 @@ function SongsListOverlay({ target, onClose, closing }: SongsListProps): ReactNo
               songs={list}
               onSelect={onSelect}
               emptyText="这里还没有歌。"
+              onOpenArtist={(artist, song) =>
+                openSongs({
+                  kind: 'artist',
+                  id: artist.id,
+                  title: artist.name,
+                  subtitle: '歌手',
+                  ...(song.album?.coverUrl ? { coverUrl: song.album.coverUrl } : {}),
+                })
+              }
+              onOpenAlbum={(album, song) =>
+                openSongs({
+                  kind: 'album',
+                  id: album.id,
+                  title: album.name,
+                  subtitle: artistNames(song),
+                  ...(album.coverUrl ? { coverUrl: album.coverUrl } : {}),
+                })
+              }
               editing={kind === 'queue' && editing}
               {...(kind === 'queue'
                 ? {
@@ -420,13 +482,9 @@ function SongsListOverlay({ target, onClose, closing }: SongsListProps): ReactNo
           )}
         </div>
       </div>
-      {/* **用户 m00341 第 2 条**：「（每日推荐歌单页）底部也没有进度条部件」。
-          歌单那一档（上面 `:80`）一直挂着它，`--songs` 这一档（当前播放 / 每日推荐）漏了 ——
-          用户要的是「和歌曲播放页一致的那条药丸」，所以这里补上同一个 `BottomBar`：
-          它自己 `position: fixed`、没在播歌时返回 null，行为与歌单档 / 我的喜欢页逐像素一致。
-          平凡档的列表要在 CSS 里给正文垫出它的高度（`overlays.css` 的 `[data-songs]` 那条），
-          先锋档的拼贴本来就是绝对定位铺满，不受影响。 */}
-      <BottomBar />
     </div>
+    {/* 底栏挂在淡出层外：退场 320ms 里它保持展开档，随后与播放页药丸同帧交接。 */}
+    <BottomBar overlay closing={closing} />
+    </>
   );
 }

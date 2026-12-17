@@ -1,4 +1,7 @@
 import type {
+  ArtistAlbum,
+  ArtistAlbumPage,
+  ArtistProfile,
   Comment,
   CommentPage,
   CommentPostResult,
@@ -696,6 +699,33 @@ export class NcmClient {
   }
 
   /**
+   * 歌手公开档案：头像、简介、别名/身份与作品计数。
+   * 上游把主体放在 `data.artist` 里；查无此人或形状不完整时返回 undefined。
+   */
+  async artistProfile(artistId: number): Promise<ArtistProfile | undefined> {
+    const raw = asRecord(await this.call('/artist/detail', { id: artistId }));
+    const data = asRecord(raw?.['data']) ?? raw;
+    return mapArtistProfile(data?.['artist'] ?? data);
+  }
+
+  /**
+   * 歌手官方专辑列表（含发行时间、官方曲目数、唱片公司）。
+   * 内嵌路由是单数 `/artist/album`；`more` 缺失时按这一页是否装满推断下一页。
+   */
+  async artistAlbums(artistId: number, offset = 0, limit = 50): Promise<ArtistAlbumPage> {
+    const raw = asRecord(await this.call('/artist/album', { id: artistId, offset, limit }));
+    const items = asArray(raw?.['hotAlbums']);
+    const albums = items.map(mapArtistAlbum).filter(isPresent);
+    const more = raw?.['more'];
+    const total = nonNegativeInt(raw?.['total']);
+    return {
+      albums,
+      ...(total === undefined ? {} : { total }),
+      hasMore: typeof more === 'boolean' ? more : items.length >= limit,
+    };
+  }
+
+  /**
    * 专辑曲目（用户第九轮第 2 条：点播放页名片里的专辑名 → 专辑歌曲卡片）。
    *
    * `/album` 一次就把整张专辑的曲目给全了，所以这里在本地切片：`album.size` 是总数，
@@ -763,6 +793,73 @@ export function coverUrl(raw: string | undefined, size = 300): string | undefine
   if (!raw) return undefined;
   const base = (raw.split('?')[0] ?? raw).replace(/^http:\/\//i, 'https://');
   return `${base}?param=${size}y${size}`;
+}
+
+function stringList(value: unknown): string[] {
+  const seen = new Set<string>();
+  const list: string[] = [];
+  for (const item of asArray(value)) {
+    const text = asString(item)?.trim();
+    if (text === undefined || seen.has(text)) continue;
+    seen.add(text);
+    list.push(text);
+  }
+  return list;
+}
+
+function nonNegativeInt(value: unknown): number | undefined {
+  const n = asNumber(value);
+  return n !== undefined && n >= 0 ? Math.floor(n) : undefined;
+}
+
+export function mapArtistProfile(value: unknown): ArtistProfile | undefined {
+  const record = asRecord(value);
+  const id = asNumber(record?.['id']);
+  const name = asString(record?.['name'])?.trim();
+  if (record === undefined || id === undefined || id <= 0 || name === undefined || name === '') {
+    return undefined;
+  }
+  const rawAvatar =
+    asString(record['avatar']) ?? asString(record['cover']) ?? asString(record['picUrl']);
+  const avatarUrl = coverUrl(rawAvatar, 640);
+  const description = asString(record['briefDesc'])?.trim();
+  const aliases = [...new Set([...stringList(record['alias']), ...stringList(record['transNames'])])];
+  const albumCount = nonNegativeInt(record['albumSize']);
+  const songCount = nonNegativeInt(record['musicSize']);
+  const mvCount = nonNegativeInt(record['mvSize']);
+  return {
+    id,
+    name,
+    ...(avatarUrl === undefined ? {} : { avatarUrl }),
+    ...(description ? { description } : {}),
+    aliases,
+    identities: stringList(record['identities']),
+    ...(albumCount === undefined ? {} : { albumCount }),
+    ...(songCount === undefined ? {} : { songCount }),
+    ...(mvCount === undefined ? {} : { mvCount }),
+  };
+}
+
+export function mapArtistAlbum(value: unknown): ArtistAlbum | undefined {
+  const record = asRecord(value);
+  const id = asNumber(record?.['id']);
+  const name = asString(record?.['name'])?.trim();
+  if (record === undefined || id === undefined || id <= 0 || name === undefined || name === '') {
+    return undefined;
+  }
+  const rawCover = asString(record['picUrl']) ?? asString(record['blurPicUrl']);
+  const cover = coverUrl(rawCover, 400);
+  const releaseTime = nonNegativeInt(record['publishTime']);
+  const trackCount = nonNegativeInt(record['size']);
+  const company = asString(record['company'])?.trim();
+  return {
+    id,
+    name,
+    ...(cover === undefined ? {} : { coverUrl: cover }),
+    ...(releaseTime !== undefined && releaseTime > 0 ? { releaseTime } : {}),
+    ...(trackCount !== undefined && trackCount > 0 ? { trackCount } : {}),
+    ...(company ? { company } : {}),
+  };
 }
 
 export function mapSong(value: unknown): Song | undefined {

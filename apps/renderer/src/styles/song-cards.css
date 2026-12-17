@@ -25,6 +25,12 @@
   margin: 4px 0 12px;
 }
 
+/* 仅封面模式：卡内不再有标题区，腾出的高度交给下方固定标题槽，舞台总高与原来一致。 */
+.pi-songcards[data-song-cards-caption='fixed'] {
+  --pi-sc-gap: 0px;
+  --pi-sc-label: 0px;
+}
+
 .pi-songcards__stage {
   position: relative;
   height: var(--pi-sc-stage-h);
@@ -123,8 +129,8 @@
   transition: none;
 }
 
-/* 只画中心附近那几张（|d| ≤ 4）：更远的本来就全透明，画出来白吃合成开销。
-   注意它们仍然留在 DOM 里 —— 桌面冒烟按 .pi-songcard 的下标点歌，藏掉的也要数得上。 */
+/* 只画实时中心附近那几张（|d| ≤ 4）：更远的本来就会变成全透明。
+   拖动时 paintCards 会随中心移动改写 data-far；节点仍留在 DOM，自动化按卡片数仍数得上。 */
 .pi-songcard[data-far='true'] {
   display: none;
 }
@@ -240,6 +246,30 @@
    color-mix 让这圈高亮在深浅两套主题下都压得住封面本身的花色。 */
 .pi-songcard[data-active='true'] .pi-songcard__name {
   color: var(--pi-primary);
+}
+
+/* 先锋歌单选择的固定标题：在舞台下方单独占位，不继承任何卡片的 transform。
+   相对下移到封面下方的留白区，不改变封面舞台和标题槽的居中高度。 */
+.pi-songcards__caption {
+  position: relative;
+  top: 72px;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: min(720px, calc(100% - 48px));
+  height: 72.6px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  font-size: 23px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--pi-text);
+  cursor: pointer;
+  pointer-events: auto;
 }
 
 .pi-songcards__bar {

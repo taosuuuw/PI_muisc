@@ -277,9 +277,9 @@ export function HomePage(): ReactNode {
           挂在页面这一层、和 `<QuickDock />` 平级，理由见上面 `pickerOpen` 那段注释。 */}
       {pickerOpen ? (
         <PlaylistPickerOverlay
+          key={song.id}
           songId={song.id}
           onClose={() => setPickerOpen(false)}
-          onAdded={() => setPickerOpen(false)}
         />
       ) : null}
     </section>
@@ -470,6 +470,16 @@ function HomeCard({
       );
     };
     const onMove = (event: PointerEvent): void => {
+      /* 歌曲选择浮层盖在播放页上时，指针事件仍会冒泡到 window；这里不再把左下名片唤醒。 */
+      if (document.querySelector('.pi-listoverlay') !== null) {
+        at = null;
+        if (frame !== 0) {
+          window.cancelAnimationFrame(frame);
+          frame = 0;
+        }
+        setNear(false);
+        return;
+      }
       at = { x: event.clientX, y: event.clientY };
       // rAF 合帧：pointermove 一帧来好几次，每次读 rect 都是强制布局。
       if (frame === 0) frame = window.requestAnimationFrame(apply);
@@ -845,6 +855,9 @@ export function HomeBar({ song }: { song: Song }): ReactNode {
   const progressRef = useRef<HTMLInputElement | null>(null);
   /** 正在拖的那根指针（null = 没人在拖）。 */
   const scrubPointer = useRef<number | null>(null);
+  /* 高频指针事件合并到动画帧：每帧最多量一次轨道、让 React 重绘一次填充。 */
+  const scrubFrame = useRef<number | null>(null);
+  const pendingScrubX = useRef<number | null>(null);
 
   /** 拖动期间只更新填充的落点（不动播放）。 */
   const showScrubAt = (clientX: number): void => {
@@ -852,6 +865,27 @@ export function HomeBar({ song }: { song: Song }): ReactNode {
     if (track === null || total <= 0) return;
     setScrubMs(progressTargetMs(clientX, track.getBoundingClientRect(), total));
   };
+
+  const cancelPendingScrub = (): void => {
+    if (scrubFrame.current !== null) {
+      window.cancelAnimationFrame(scrubFrame.current);
+      scrubFrame.current = null;
+    }
+    pendingScrubX.current = null;
+  };
+
+  const queueScrubAt = (clientX: number): void => {
+    pendingScrubX.current = clientX;
+    if (scrubFrame.current !== null) return;
+    scrubFrame.current = window.requestAnimationFrame(() => {
+      scrubFrame.current = null;
+      const x = pendingScrubX.current;
+      pendingScrubX.current = null;
+      if (x !== null) showScrubAt(x);
+    });
+  };
+
+  useEffect(() => cancelPendingScrub, []);
 
   /** 松手（或键盘那条路）才真正改播放位置。 */
   const commitScrubAt = (clientX: number): void => {
@@ -869,6 +903,7 @@ export function HomeBar({ song }: { song: Song }): ReactNode {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     // 上一首 / 下一首那两颗键也挂在这一层里：它们自己的点击归它们，别当成 seek。
     if (event.target instanceof Element && event.target.closest('button') !== null) return;
+    cancelPendingScrub();
     scrubPointer.current = event.pointerId;
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -882,13 +917,14 @@ export function HomeBar({ song }: { song: Song }): ReactNode {
 
   const onTrackPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (scrubPointer.current !== event.pointerId) return;
-    showScrubAt(event.clientX);
+    queueScrubAt(event.clientX);
   };
 
   /** 抬手：这一下才真的改播放位置（用户本轮第 1 条）。 */
   const onTrackPointerUp = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (scrubPointer.current !== event.pointerId) return;
     scrubPointer.current = null;
+    cancelPendingScrub();
     commitScrubAt(event.clientX);
   };
 
@@ -900,6 +936,7 @@ export function HomeBar({ song }: { song: Song }): ReactNode {
   const onTrackScrubAbort = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (scrubPointer.current !== event.pointerId) return;
     scrubPointer.current = null;
+    cancelPendingScrub();
     setScrubMs(null);
   };
 

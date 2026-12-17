@@ -119,6 +119,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -154,8 +155,10 @@ import {
   prerollFor,
   prerollScreenOf,
   prerollWorldOf,
+  resolveActiveSlotForPlaying,
   sameSlot,
   slotKey,
+  slotRectOf,
   slotRefOfQueueIndex,
   viewCenterOf,
   type CollageCamera,
@@ -165,6 +168,12 @@ import {
   type CollageViewCenter,
   type CollageViewport,
 } from './song-collage-geometry';
+import {
+  animateCollageReflow,
+  snapshotCollageLayout,
+  stopCollageReflow,
+  type CollageLayoutRect,
+} from './song-collage-reflow';
 import '../styles/song-collage.css';
 
 export interface SongCollageProps {
@@ -248,13 +257,16 @@ const DRAG_TOLERANCE = 8;
  * 收浮层（`closePlaylist` / `closeSongs`）必须等它放完，否则淡出会被卸载打断、又变回硬切。
  */
 const COLLAGE_CROSSFADE_MS = 340;
+/** 放大封面要用的高清档；悬停/按下时预热，最近最多保留几张解码结果。 */
+const COLLAGE_CENTER_COVER_SIZE = 512;
+const WARMED_COVER_LIMIT = 6;
 /** 惯性：速度上限、低于这个速度直接停、每帧衰减系数（~60fps 下 0.9 → 约 0.35s 滑完）。 */
 const MAX_FLING = 2600;
 const MIN_FLING = 60;
 const FLING_DECAY = 0.9;
 /** 松手前超过这么久没有新的 move 采样，就不算「甩」（避免松手停住后又飞出去）。 */
 const FLING_STALE_MS = 90;
-/** 首帧落定后再开尺寸过渡：否则中心块会从普通尺寸「长」出来，被冒烟探针量成没放大。 */
+/** 首帧落定后才启用换格补间：否则中心块会被冒烟探针量到补间中间态，当成没放大。 */
 const SETTLE_MS = 140;
 /**
  * 第十六轮第 4 条(c)：`onNeedMore` 的最小间隔。拖动/惯性每一帧都会判一次「贴到边了吗」，
@@ -456,6 +468,14 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
   /** 刚拖完的那次 click 要吞掉，别顺手播了手指底下那首歌（也别顺手把它放大）。 */
   const suppressClickRef = useRef(false);
   const flingRef = useRef(0);
+  /** 拖动期间 pointermove 可能远高于刷新率：只记最新目标，每个动画帧最多写一次 transform。 */
+  const dragFrameRef = useRef(0);
+  const dragPendingRef = useRef<CollageCamera | null>(null);
+  /** 上一帧各卡片的最终世界矩形：换格后据此做 FLIP，只补间 transform。 */
+  const layoutRectsRef = useRef<Map<string, CollageLayoutRect>>(new Map());
+  /** 点过的槽位保持高清封面档，避免从放大块缩回时又把 img 的 src 降档重取。 */
+  const highResSlotsRef = useRef<Set<string>>(new Set());
+  const warmedCoversRef = useRef<Map<string, HTMLImageElement>>(new Map());
   /** 点开某一格后的镜头缓动 rAF id；0 = 没在跑。 */
   const followRef = useRef(0);
 
@@ -594,6 +614,24 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
     [],
   );
 
+  /** 预热放大档封面：鼠标先悬停/按下时就开始取图解码，别等放大动画跑起来才争带宽。 */
+  const warmCover = useCallback((song: Song): void => {
+    const url = coverAt(song.album?.coverUrl, COLLAGE_CENTER_COVER_SIZE);
+    if (url === undefined || typeof Image === 'undefined') return;
+    const warmed = warmedCoversRef.current;
+    if (warmed.has(url)) return;
+    const image = new Image();
+    image.decoding = 'async';
+    image.src = url;
+    if (typeof image.decode === 'function') void image.decode().catch(() => {});
+    warmed.set(url, image);
+    while (warmed.size > WARMED_COVER_LIMIT) {
+      const oldest = warmed.keys().next().value;
+      if (oldest === undefined) break;
+      warmed.delete(oldest);
+    }
+  }, []);
+
   /**
    * 拖动只动相机。**不再**在这里重算「哪一格该被放大」——
    * 用户第十五轮第 1 条要求：拖拽（平移/惯性）过程中拼贴尺寸不变，放大块只有点击才换人。
@@ -618,10 +656,17 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
     [maybeRequestMore, paintCamera],
   );
 
-  const stopFling = useCallback((): void => {
-    if (flingRef.current !== 0) {
-      window.cancelAnimationFrame(flingRef.current);
-      flingRef.current = 0;
+  /** 停掉惯性；`commit=true` 用于用户中途按住，把已经滑到的镜头交给 React，避免下一帧回弹。 */
+  const stopFling = useCallback((commit = false): void => {
+    if (flingRef.current === 0) return;
+    window.cancelAnimationFrame(flingRef.current);
+    flingRef.current = 0;
+    if (commit) {
+      setCamera((previous) =>
+        previous.x === cameraRef.current.x && previous.y === cameraRef.current.y
+          ? previous
+          : cameraRef.current,
+      );
     }
   }, []);
 
@@ -639,19 +684,27 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
       let speedX = Math.max(-MAX_FLING, Math.min(MAX_FLING, vx));
       let speedY = Math.max(-MAX_FLING, Math.min(MAX_FLING, vy));
       if (Math.hypot(speedX, speedY) < MIN_FLING) return;
+      // 惯性期间只写世界层的 transform；停下才把最终镜头交给 React，避免每个动画帧重渲染整面墙。
+      const finish = (): void => {
+        flingRef.current = 0;
+        setCamera((previous) =>
+          previous.x === cameraRef.current.x && previous.y === cameraRef.current.y
+            ? previous
+            : cameraRef.current,
+        );
+      };
       const step = (): void => {
         speedX *= FLING_DECAY;
         speedY *= FLING_DECAY;
         const before = cameraRef.current;
-        updateCamera({ x: before.x + speedX / 60, y: before.y + speedY / 60 }, true);
+        updateCamera({ x: before.x + speedX / 60, y: before.y + speedY / 60 }, false);
         const after = cameraRef.current;
         // 撞到边界就别再滑了，不然会「贴着墙抖」。
-        if (after.x === before.x && after.y === before.y) {
-          flingRef.current = 0;
-          return;
-        }
-        if (Math.hypot(speedX, speedY) < MIN_FLING) {
-          flingRef.current = 0;
+        if (
+          (after.x === before.x && after.y === before.y) ||
+          Math.hypot(speedX, speedY) < MIN_FLING
+        ) {
+          finish();
           return;
         }
         flingRef.current = window.requestAnimationFrame(step);
@@ -673,8 +726,10 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
       stopFollow();
       const start = cameraRef.current;
       if (start.x === target.x && start.y === target.y) return;
-      const startedAt = performance.now();
+      // 从第一帧的 rAF 时间戳起算：首帧镜头与邻居都停在起点，之后共用同一条时间轴。
+      let startedAt: number | null = null;
       const step = (now: number): void => {
+        if (startedAt === null) startedAt = now;
         const progress = Math.min(1, (now - startedAt) / COLLAGE_FOLLOW_MS);
         const eased = 1 - Math.pow(1 - progress, 3);
         const next = {
@@ -858,7 +913,7 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
     (event: PointerEvent<HTMLDivElement>): void => {
       if (event.button !== 0 || !event.isPrimary) return;
       if (gestureRef.current !== null) return;
-      stopFling();
+      stopFling(true);
       // 手一按住就打断镜头缓动：用户的手比动画优先。
       stopFollow();
       suppressClickRef.current = false;
@@ -878,6 +933,14 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
         vy: 0,
         moved: false,
       };
+      // 手指/鼠标已经按下：立刻停掉卡片悬停过渡和扫光，别等越过拖动阈值才开始。
+      // 焦点交给画布本身，原生按钮的 :active/:focus 不再随按住状态参与整墙重绘。
+      const stage = event.currentTarget;
+      stage.dataset.collageDragging = 'true';
+      // 浏览器会在 pointerdown 默认动作里把焦点交给按钮，等这一拍结束再收回画布。
+      window.setTimeout(() => {
+        if (gestureRef.current !== null) stage.focus({ preventScroll: true });
+      }, 0);
       paintActive(activeSlotRef.current);
     },
     [paintActive, stopFling, stopFollow],
@@ -894,6 +957,7 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
         gesture.moved = true;
         suppressClickRef.current = true;
         const stage = event.currentTarget;
+        stage.dataset.collageDragging = 'move';
         try {
           stage.setPointerCapture(event.pointerId);
         } catch {
@@ -909,7 +973,14 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
       gesture.lastY = event.clientY;
       gesture.lastTime = event.timeStamp;
       if (!gesture.moved) return;
-      updateCamera({ x: gesture.fromX + dx, y: gesture.fromY + dy }, false);
+      dragPendingRef.current = { x: gesture.fromX + dx, y: gesture.fromY + dy };
+      if (dragFrameRef.current !== 0) return;
+      dragFrameRef.current = window.requestAnimationFrame(() => {
+        dragFrameRef.current = 0;
+        const next = dragPendingRef.current;
+        dragPendingRef.current = null;
+        if (next !== null && gestureRef.current?.moved === true) updateCamera(next, false);
+      });
     },
     [updateCamera],
   );
@@ -918,8 +989,17 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
     (event: PointerEvent<HTMLDivElement>, cancelled: boolean): void => {
       const gesture = gestureRef.current;
       if (gesture === null || gesture.pointerId !== event.pointerId) return;
+      // 先把最后一次采样补上，再以最终镜头提交；取消的尾部 rAF 不再重复写。
+      if (dragFrameRef.current !== 0) {
+        window.cancelAnimationFrame(dragFrameRef.current);
+        dragFrameRef.current = 0;
+      }
+      const pending = dragPendingRef.current;
+      dragPendingRef.current = null;
+      if (pending !== null) updateCamera(pending, false);
       gestureRef.current = null;
       const stage = event.currentTarget;
+      delete stage.dataset.collageDragging;
       if (stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
       const stale = event.timeStamp - gesture.lastTime > FLING_STALE_MS;
       paintActive(activeSlotRef.current);
@@ -930,7 +1010,7 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
       setCamera(cameraRef.current);
       startFling(gesture.vx, gesture.vy);
     },
-    [paintActive, startFling],
+    [paintActive, startFling, updateCamera],
   );
 
   const handleClickCapture = useCallback(
@@ -1023,7 +1103,8 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
       window.clearTimeout(settle);
       observer.disconnect();
     };
-  }, [viewCenterNow]);
+    // 命中查询缓存时，父级会先用空 tracks 挂一次；等歌曲真正到齐、根节点出现后必须重新测量。
+  }, [total, viewCenterNow]);
 
   // 首帧落定后再开尺寸过渡（见 SETTLE_MS 的注释）。
   useEffect(() => {
@@ -1067,24 +1148,39 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
    *
    * 旧行为是 `centerSlot = activeSlot ?? 视口中心格`，等于**永远**把屏幕正中那一格放大；
    * 现在只认正在播放的那首歌在墙上的槽位。播放的歌不在当前列表里（或被卸载）就把
-   * `activeSlot` 清成 null，整面墙回到全正常尺寸。搜索定位 / 用户点击仍会临时设 activeSlot，
-   * 但播放状态一变，这里会把它拉回正在播放的那一格（或清空）。
+   * `activeSlot` 清成 null，整面墙回到全正常尺寸。播放状态变化时，如果当前放大格
+   * 已经显示正在播放的歌（包括用户点中的重复格），保留那个座位，避免镜头被带偏。
    */
   useEffect(() => {
     if (viewport.width <= 0 || viewport.height <= 0 || total <= 0) return;
-    const slot = playingSlot();
+    const previous = activeSlotRef.current;
+    const slot = resolveActiveSlotForPlaying(geometry, total, songs, playingId, previous);
     if (slot === null) {
-      if (activeSlotRef.current !== null) {
+      if (previous !== null) {
         activeSlotRef.current = null;
         setActiveSlot(null);
       }
       return;
     }
-    if (!sameSlot(activeSlotRef.current, slot)) {
+    if (!sameSlot(previous, slot)) {
       activeSlotRef.current = slot;
       setActiveSlot(slot);
+      // 点播的歌曲失败后播放器会自动跳到下一首：已经有放大格时让镜头改追新的在播格，
+      // 否则镜头仍在飞向旧格，用户会看到封面变大却停不到视野中心。
+      if (previous !== null && gestureRef.current === null) {
+        glideCameraTo(cameraCenteringSlot(slot));
+      }
     }
-  }, [geometry, playingId, playingSlot, total, viewport.height, viewport.width]);
+  }, [
+    cameraCenteringSlot,
+    geometry,
+    glideCameraTo,
+    playingId,
+    songs,
+    total,
+    viewport.height,
+    viewport.width,
+  ]);
 
   /**
    * 第十六轮第 4 条(c)：换歌数/换尺寸之后也要判一次「贴到内容边了吗」——
@@ -1115,8 +1211,8 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
     }
     cameraRef.current = next;
     paintedSlotRef.current = null;
-    // 镜头缓动正在跑的时候，相机 transform 的所有权归它，这个 effect 别去抢帧。
-    if (followRef.current === 0) paintCamera(next);
+    // 镜头缓动/惯性正在跑的时候，相机 transform 的所有权归它，这个 effect 别用旧的 state 抢帧。
+    if (followRef.current === 0 && flingRef.current === 0) paintCamera(next);
     paintActive(activeSlot);
   }, [activeSlot, camera, paintActive, paintCamera]);
 
@@ -1124,6 +1220,8 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
     () => () => {
       stopFling();
       stopFollow();
+      stopCollageReflow();
+      if (dragFrameRef.current !== 0) window.cancelAnimationFrame(dragFrameRef.current);
       // 用户 m00736 第 6 条：宿主自己切页/卸载时，别让那条「稍后回播放页」的定时器继续跑。
       if (enterTimerRef.current !== 0) window.clearTimeout(enterTimerRef.current);
       // 第 7 轮那条交叠淡入的收尾同理：组件走了就别再去收浮层。
@@ -1147,13 +1245,22 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
     return listVisibleSlots(geometry, total, camera, viewport, centerSlot, waveOrigin, preroll);
   }, [camera, centerSlot, geometry, preroll, total, viewport, waveOrigin]);
 
+  // 布局已提交、尚未绘制：有换位就让每张卡从上一帧矩形用 transform 补间到新矩形。
+  useLayoutEffect(() => {
+    const previous = layoutRectsRef.current;
+    layoutRectsRef.current = snapshotCollageLayout(items);
+    const world = worldRef.current;
+    if (!settled || world === null || items.length === 0) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    animateCollageReflow(world, items, previous, exitingKey);
+  }, [exitingKey, items, settled]);
+
   if (total === 0) {
     return <div className="pi-placeholder">这里还没有内容。</div>;
   }
 
   const pixelScale =
-    geometry.scale *
-    (typeof window === 'undefined' ? 1 : Math.max(1, renderDpr()));
+    geometry.scale * (typeof window === 'undefined' ? 1 : Math.max(1, renderDpr()));
 
   /**
    * 第十六轮第 4 条(c)：世界里的槽位总数（含为了让世界铺满视口而取模回卷出来的重复格）。
@@ -1240,18 +1347,21 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
           const isExiting = exitingKey === item.key;
           /** 父任务补充：`focusSong` 命中的那一格（搜索定位高亮）。 */
           const isHit = hitKey === item.key;
-          // folia 的封面按 `max(rect) × 相机缩放 × DPR` 取图：小片别拉原图，大片别糊。
-          // 取 64 的整数倍，避免同一张卡因为四舍五入反复换 URL 重新下载。
-          const wanted = Math.max(item.width, item.height) * pixelScale;
-          /*
-           * 峰值的大头是**封面的解码位图**：一张 768px 的封面解码后约 2.3MB 显存/内存，
-           * 512px 只要 1MB。整面墙同时在 DOM 里的封面可能有几百张，所以上限压到 512 ——
-           * 墙上的卡片最大也就 808px 世界像素、再乘相机与 DPR 才需要 768，实际观感差别很小。
-           */
-          const cover = coverAt(
-            song.album?.coverUrl,
-            Math.min(512, Math.max(192, Math.round(wanted / 64) * 64)),
+          // 普通卡的取图档位只看它自己的模板槽位，不看这一刻有没有被挤小/放大：
+          // 否则一次换格会让一排邻居跨过 64px 档位重新请求、解码。点过的放大格保持高清档。
+          const highRes = isCenter || highResSlotsRef.current.has(item.key);
+          if (isCenter) highResSlotsRef.current.add(item.key);
+          const templateRect = slotRectOf(
+            geometry,
+            item.ref.blockCol,
+            item.ref.blockRow,
+            item.ref.slotIndex,
           );
+          const wanted = Math.max(templateRect.width, templateRect.height) * pixelScale;
+          const coverSize = highRes
+            ? COLLAGE_CENTER_COVER_SIZE
+            : Math.min(COLLAGE_CENTER_COVER_SIZE, Math.max(192, Math.round(wanted / 64) * 64));
+          const cover = coverAt(song.album?.coverUrl, coverSize);
           // 标题字号跟着卡片走（folia 的 `LatticeTitle` 是按卡片宽度缩字号的）；歌手沿用 folia 的固定小号字。
           const copySize = isCenter
             ? Math.round(Math.min(56, Math.max(26, item.width * 0.062)))
@@ -1302,6 +1412,9 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
               style={style}
               title={`${song.name} - ${artistNames(song)}`}
               aria-label={`${item.queueIndex + 1}. ${song.name} - ${artistNames(song)}`}
+              onPointerEnter={() => warmCover(song)}
+              onPointerDown={() => warmCover(song)}
+              onFocus={() => warmCover(song)}
               onClick={() => {
                 if (suppressClickRef.current) {
                   suppressClickRef.current = false;

@@ -91,6 +91,7 @@
 }
 
 .pi-songrow {
+  position: relative;
   display: grid;
   grid-template-columns: 32px 42px minmax(0, 1.35fr) minmax(0, 1fr) 52px;
   align-items: center;
@@ -117,6 +118,21 @@
 .pi-songrow:focus-visible {
   outline: 2px solid var(--pi-primary);
   outline-offset: 1px;
+}
+.pi-songrow__hit {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  appearance: none;
+  cursor: pointer;
+}
+.pi-songrow__hit:focus-visible {
+  outline: 2px solid var(--pi-primary);
+  outline-offset: -2px;
 }
 
 .pi-songrow[data-playing='true'] {
@@ -244,6 +260,111 @@
 
   .pi-songrow__no,
   .pi-songrow__meta {
+    display: none;
+  }
+}
+
+/* 平凡歌曲选择浮层（每日推荐 / 歌单等）：歌曲封面从 42px 放大到 56px。
+   96px 歌单封面右缘与行起点相差 90px；首列 15 + 间距 14 + 左内边距 4 + 边框 1，
+   正好让 56px 歌曲封面的右缘也落在同一竖线上（两类平凡浮层同时成立）。 */
+.pi-listoverlay .pi-songrow {
+  grid-template-columns: 15px 56px minmax(0, 0.9fr) minmax(0, 1.1fr) 48px;
+  gap: 14px;
+  padding: 8px 10px 8px 4px;
+  /* 全局列表规则把行高钉在 56px，这里松开让 56px 封面完整撑开。 */
+  height: auto;
+  border-radius: 12px;
+}
+/* 歌手、专辑各自成列：歌名 / 歌手 / 专辑三列按弹性比例分宽，超出时各自省略。 */
+.pi-listoverlay .pi-songrow[data-song-row-links='true'] {
+  grid-template-columns: 15px 56px minmax(0, 1.15fr) minmax(0, 0.82fr) minmax(0, 1fr) 44px;
+}
+
+.pi-listoverlay .pi-songrow__cover {
+  width: 56px;
+  height: 56px;
+  border-radius: 10px;
+}
+.pi-listoverlay .pi-songrow__name {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.012em;
+}
+/* 序号保持醒目的半粗；歌手、专辑用中等字重，比歌名轻一档，又不回到弱灰细字。 */
+.pi-listoverlay .pi-songrow__no {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums lining-nums;
+  color: color-mix(in srgb, var(--pi-text-sub) 76%, var(--pi-text));
+}
+.pi-listoverlay .pi-songrow__artists,
+.pi-listoverlay .pi-songrow__meta {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--pi-text-sub) 55%, var(--pi-text));
+}
+.pi-listoverlay .pi-songrow__time {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--pi-text-sub) 70%, var(--pi-text));
+}
+.pi-listoverlay .pi-songrow__credit-link {
+  position: relative;
+  z-index: 1;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: color-mix(in srgb, var(--pi-text-sub) 55%, var(--pi-text));
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  font-style: normal;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  appearance: none;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+.pi-listoverlay .pi-songrow__badge svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* 独立可点：常态保持正文气质，悬停变主题色并出现细下划线；键盘聚焦有清晰描边。 */
+.pi-listoverlay .pi-songrow__credit-link:hover {
+  color: var(--pi-primary);
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+.pi-listoverlay .pi-songrow__credit-link:focus-visible {
+  outline: 2px solid var(--pi-primary);
+  outline-offset: 2px;
+}
+
+@media (max-width: 720px) {
+  .pi-listoverlay .pi-songrow {
+    grid-template-columns: 56px minmax(0, 1fr) 48px;
+    /* 序号列隐藏后把左内边距从 4px 加到 19px，补回首列 15px，仍保持右缘对齐。 */
+    padding-left: 19px;
+  }
+  .pi-listoverlay .pi-songrow[data-song-row-links='true'] {
+    grid-template-columns: 56px minmax(0, 1fr) 48px;
+  }
+  /* 窄窗口只留封面、歌名和时长，避免把独立列挤成几截碎字。 */
+  .pi-listoverlay .pi-songrow[data-song-row-links='true'] .pi-songrow__artists {
     display: none;
   }
 }

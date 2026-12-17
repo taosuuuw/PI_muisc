@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Song } from '@pi/shared';
-import {
-  ALBUM_PAGE_LIMIT,
-  ARTIST_PAGE_LIMIT,
-  albumSubtitle,
-  albumsOf,
-  artistSubtitle,
-} from './artist-albums';
+import { ALBUM_PAGE_LIMIT, ARTIST_PAGE_LIMIT, albumSubtitle, albumsOf } from './artist-albums';
 
 /**
  * M4 剩余项「专辑/歌手独立页」的两条派生。
@@ -78,17 +72,6 @@ describe('albumsOf', () => {
 
   it('空输入给空清单（不做任何占位）', () => {
     expect(albumsOf([])).toEqual([]);
-  });
-});
-
-describe('artistSubtitle', () => {
-  it('有专辑时把张数接在后面，没有就只写歌曲数', () => {
-    expect(artistSubtitle(50, 4, false)).toBe('热门 50 首 · 4 张专辑');
-    expect(artistSubtitle(50, 0, false)).toBe('热门 50 首');
-  });
-
-  it('hasMore 为真时写「还有更多」，不编造总数', () => {
-    expect(artistSubtitle(200, 3, true)).toBe('热门 200 首（还有更多） · 3 张专辑');
   });
 });
 

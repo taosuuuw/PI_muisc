@@ -5,6 +5,8 @@ import { NeedsLogin } from '../components/NeedsLogin';
 import { Icon } from '../components/Icons';
 import { PlaylistGrid } from '../components/PlaylistGrid';
 import { dailyCoverUrls } from '../lib/cover';
+import { usePageScrollMemory } from '../lib/usePageScrollMemory';
+import { withPlaylistCoverTransition } from '../lib/view-transition';
 import { useAccount, useMyPlaylists, usePersonalizedPlaylists, useRecommend } from '../lib/queries';
 import { useUi } from '../state/ui';
 
@@ -33,9 +35,10 @@ export interface PlaylistPageProps {
   tab: 'star' | 'recommend';
 }
 
-const TITLES: Record<PlaylistPageProps['tab'], { title: string; sub: string }> = {
-  star: { title: '收藏', sub: '我收藏的歌单（/user/playlist 里 subscribed=1 的部分）' },
-  recommend: { title: '推荐歌单', sub: '网易云的推荐歌单（/personalized，未登录也能看）' },
+/* 歌单选择页只保留标题；接口来源之类的内部说明不面向使用者展示。 */
+const TITLES: Record<PlaylistPageProps['tab'], string> = {
+  star: '收藏',
+  recommend: '推荐歌单',
 };
 
 export function PlaylistPage({ tab }: PlaylistPageProps): ReactNode {
@@ -47,13 +50,17 @@ export function PlaylistPage({ tab }: PlaylistPageProps): ReactNode {
   const playlists = useMyPlaylists(loggedIn && tab === 'star');
   /* 第十六轮第 6 条：推荐面不吃登录（`/personalized` 未登录也能返回结果，只是不个性化）。 */
   const personalized = usePersonalizedPlaylists(tab === 'recommend', 30);
-  const meta = TITLES[tab];
+  const title = TITLES[tab];
   // 收藏面只看订阅来的歌单；「我喜欢的音乐」这种 specialType=5 的系统歌单在「我的面」里。
   const starred = (playlists.data?.playlists ?? []).filter((item) => item.subscribed === true);
   const recommended = personalized.data?.playlists ?? [];
   const isRecommend = tab === 'recommend';
   const source = isRecommend ? personalized : playlists;
   const items = isRecommend ? recommended : starred;
+  const pageKey = isRecommend ? 'playlist:recommend' : 'playlist:star';
+  const scrollReady =
+    !source.isPending && !source.error && (isRecommend || account.data?.loggedIn === true);
+  const titleRef = usePageScrollMemory(pageKey, scrollReady);
 
   /* 推荐面网格最前面那张「每日推荐」卡：数据走 `library:recommend`（`/recommend/songs`）。
      点它不新开页面 —— `openSongs({ kind: 'daily', ... })` 把同一层歌曲浮层切到 `'daily'`，
@@ -73,7 +80,12 @@ export function PlaylistPage({ tab }: PlaylistPageProps): ReactNode {
       data-daily-card="true"
       data-daily-count={dailyCount}
       data-daily-cover={dailyCovers.length}
-      onClick={() => openSongs({ kind: 'daily', id: 0, title: '每日推荐' })}
+      onClick={(event) => {
+        const cover = event.currentTarget.querySelector<HTMLElement>('.pi-plcard__cover');
+        withPlaylistCoverTransition(cover, () =>
+          openSongs({ kind: 'daily', id: 0, title: '每日推荐' }),
+        );
+      }}
       title="每日推荐"
     >
       {dailyCovers.length > 0 ? (
@@ -96,8 +108,9 @@ export function PlaylistPage({ tab }: PlaylistPageProps): ReactNode {
 
   return (
     <>
-      <h1 className="pi-page-title">{meta.title}</h1>
-      <p className="pi-page-sub">{meta.sub}</p>
+      <h1 className="pi-page-title" ref={titleRef}>
+        {title}
+      </h1>
 
       {account.isPending && !isRecommend ? (
         <div className="pi-placeholder">正在读取账号信息…</div>
@@ -125,7 +138,7 @@ export function PlaylistPage({ tab }: PlaylistPageProps): ReactNode {
           )}
         </AsyncSection>
       ) : (
-        <NeedsLogin what={meta.title} />
+        <NeedsLogin what={title} />
       )}
 
       {/* 用户 m02898 第 6 条后半段：「平凡风格下进入图5 所示的歌单选择页（推荐歌单 / 收藏

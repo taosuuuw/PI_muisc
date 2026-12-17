@@ -428,10 +428,10 @@ html[data-desktop-cover='true'] * {
  *
  * 原话：「我的喜欢、听过的歌的歌曲选择页如图2所示不透明，需要改成玻璃底」。
  *
- * 这两页的平凡风格（竖排列表）原来是整屏铺在底色上的一整块不透明板。现在把**主区自己**
- * 变成一块玻璃面板：材质直接用全仓那套 `--pi-glass-*`（和浮层、卡片同一份料），
- * 于是它糊到的东西就是底下那层封面虚化（`MinePage` 里那颗 `.pi-mine-backdrop`，
- * 用当前歌曲封面 + 大半径 blur）。
+ * 这两页的平凡风格（竖排列表）原来是整屏铺在底色上的一整块不透明板。玻璃材质直接用全仓
+ * 那套 `--pi-glass-*`，糊到的东西是底下那层封面虚化（`MinePage` 里那颗
+ * `.pi-mine-backdrop`）。材质**不能挂在 .pi-main 自己身上**：.pi-main 是滚动容器，
+ * backdrop-filter 会把它变成 fixed 后代的包含块，底栏会跟着列表滚动而偏位。
  *
  * 为什么改**主区**而不是在页子里包一层 div：主区就是「这一页的可视范围」，
  * 而页子里的排版一个像素都不用动（那页里有拼贴、列表、底栏三种宿主，包一层就得改三处）。
@@ -460,10 +460,19 @@ html[data-desktop-cover='true'] * {
   margin: 0;
   border: 0;
   border-radius: 0;
-  background: var(--pi-glass-sheen), var(--pi-glass-bg-strong);
-  -webkit-backdrop-filter: var(--pi-glass-blur);
-  backdrop-filter: var(--pi-glass-blur);
+  background: transparent;
   box-shadow: none;
+}
+
+/* 玻璃材质单独一层：fixed 相对视口，不随 .pi-main 滚动；z-index -1 垫在正文下面、
+   盖在封面虚化上面（DOM 里排在 .pi-mine-backdrop 之后）。 */
+.pi-mine-glass {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--pi-glass-sheen), var(--pi-glass-bg-strong);
+  backdrop-filter: var(--pi-glass-blur);
 }
 
 /* 玻璃底下那层封面虚化：铺满视口、压到最底（`-1` 让正文与玻璃都在它上面），
@@ -1250,11 +1259,19 @@ html[data-desktop-cover='true'] * {
  * 原话：「平凡风格下进入到收藏歌单 / 我的歌单 / 推荐歌单的歌曲选择页，正常情况下图3 红色框选
  * 位置的退出键隐藏，鼠标靠近才浮现，点击回到上一级歌单选择页。退出键液态玻璃材质。」
  *
- * 所以：绝对定位贴在浮层左上（`top/left` 跟着 `.pi-detail` 自己的内边距走），
- * 平时 `opacity: 0`；鼠标进到这一层浮层里给一点点轮廓（0.3，让人知道这儿有东西），
- * 真正指到它身上才完全显形。材质与拼贴那枚删除键同一套（透底 + 模糊 + 上缘高光 + 发丝边）。
+ * 平时透明并略向下收；指针进入左上热区后淡入、轻轻上浮，离开时淡出。
+ * 材质是烟色毛玻璃：只用更强的背景模糊和半透明底色，不画亮边、内高光或悬停光环。
+ * 位移、缩放、时长和缓动都走局部变量，降动效偏好下只保留透明度渐变。
  */
 .pi-detail__exit {
+  --exit-enter-duration: 260ms;
+  --exit-leave-duration: 180ms;
+  --exit-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --exit-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --exit-offset: 4px;
+  --exit-hidden-scale: 0.92;
+  --exit-shown-scale: 1;
+  --exit-hover-scale: 1.04;
   position: absolute;
   /*
    * ⚠️ 这一对偏移是**相对热区**（`.pi-detail__exit-zone`，它自己也是定位元素），不是相对面板。
@@ -1272,25 +1289,18 @@ html[data-desktop-cover='true'] * {
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: linear-gradient(
-    160deg,
-    rgba(255, 255, 255, 0.42),
-    rgba(255, 255, 255, 0.18) 46%,
-    rgba(255, 255, 255, 0.26)
-  );
-  -webkit-backdrop-filter: blur(16px) saturate(1.7);
-  backdrop-filter: blur(16px) saturate(1.7);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.55),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.3),
-    0 3px 10px rgba(6, 10, 16, 0.28);
+  /* 烟色毛玻璃：只留半透明底色与更强的背景模糊，没有描边和任何高光层。 */
+  background: color-mix(in srgb, var(--pi-glass-bg) 86%, var(--pi-text) 14%);
+  -webkit-backdrop-filter: blur(36px) saturate(1.2);
+  backdrop-filter: blur(36px) saturate(1.2);
+  box-shadow: 0 4px 16px rgba(6, 10, 16, 0.14);
   color: var(--pi-text);
   cursor: pointer;
   opacity: 0;
+  transform: translateY(var(--exit-offset)) scale(var(--exit-hidden-scale));
   transition:
-    opacity 0.18s ease,
-    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.18s ease;
+    opacity var(--exit-leave-duration) var(--exit-ease-in),
+    transform var(--exit-leave-duration) var(--exit-ease-in);
 }
 
 /*
@@ -1312,14 +1322,19 @@ html[data-desktop-cover='true'] * {
 }
 
 .pi-detail__exit-zone:hover .pi-detail__exit {
-  opacity: 0.4;
+  opacity: 1;
+  transform: translateY(0) scale(var(--exit-shown-scale));
+  transition-duration: var(--exit-enter-duration);
+  transition-timing-function: var(--exit-ease-out);
 }
 
 .pi-detail__exit:hover,
 .pi-detail__exit:focus-visible,
 .pi-detail__exit-zone:hover .pi-detail__exit:hover {
   opacity: 1;
-  transform: scale(1.06);
+  transform: translateY(0) scale(var(--exit-hover-scale));
+  transition-duration: var(--exit-enter-duration);
+  transition-timing-function: var(--exit-ease-out);
 }
 
 .pi-detail__exit:focus-visible {
@@ -1331,6 +1346,18 @@ html[data-desktop-cover='true'] * {
 @media (hover: none) {
   .pi-detail__exit {
     opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pi-detail__exit {
+    --exit-enter-duration: 180ms;
+    --exit-leave-duration: 120ms;
+    --exit-offset: 0px;
+    --exit-hidden-scale: 1;
+    --exit-hover-scale: 1;
   }
 }
 
@@ -1355,7 +1382,8 @@ html[data-desktop-cover='true'] * {
  * 副本的使命只是「把刚才那一屏原样端住然后淡掉」，那层垫底不属于那一屏的内容，去掉它，
  * 剩下的就与「我的歌单」这些页的退场完全一致了。
  */
-.pi-page-leaving .pi-mine-backdrop {
+.pi-page-leaving .pi-mine-backdrop,
+.pi-page-leaving .pi-mine-glass {
   display: none;
 }
 
@@ -1372,7 +1400,7 @@ html[data-desktop-cover='true'] * {
   z-index: 40;
 }
 
-/* 靠近才浮现：鼠标要先落到这枚键（或它周围那一小圈热区）上，它才显形。 */
+/* 与浮层同一套靠近动画：进入热区淡入上浮，直接指向按钮时轻微放大。 */
 .pi-mine-exit-zone {
   position: fixed;
   top: 8px;
@@ -1383,13 +1411,19 @@ html[data-desktop-cover='true'] * {
 }
 
 .pi-mine-exit-zone:hover .pi-mine-exit {
-  opacity: 0.4;
+  opacity: 1;
+  transform: translateY(0) scale(var(--exit-shown-scale));
+  transition-duration: var(--exit-enter-duration);
+  transition-timing-function: var(--exit-ease-out);
 }
 
 .pi-mine-exit:hover,
-.pi-mine-exit:focus-visible {
+.pi-mine-exit:focus-visible,
+.pi-mine-exit-zone:hover .pi-mine-exit:hover {
   opacity: 1;
-  transform: scale(1.06);
+  transform: translateY(0) scale(var(--exit-hover-scale));
+  transition-duration: var(--exit-enter-duration);
+  transition-timing-function: var(--exit-ease-out);
 }
 
 /*
@@ -3293,20 +3327,33 @@ body:has(.pi-immersive) .pi-home__stage {
   padding: 0;
   /* 药丸：999px 在任何高度下都是完美胶囊（悬停会往上长高 12px）。 */
   border-radius: 999px;
-  /* 第十轮第 2 条（用户 m02362）：进度条也换成「透光玻璃」，底下的封面颜色透上来 */
-  background: var(--pi-glass-bg-light);
-  backdrop-filter: var(--pi-glass-blur-light);
-  -webkit-backdrop-filter: var(--pi-glass-blur-light);
-  border: 1px solid var(--pi-glass-border-light);
-  box-shadow: var(--pi-glass-highlight), var(--pi-shadow-slots);
+  /* 进度条专用材质：亮档透光白玻璃，暗档近黑烟熏玻璃。
+     只写标准属性：重复写 -webkit- 时构建会把它合并成只剩前缀版，Electron 里模糊失效。 */
+  background: var(--pi-bar-bg);
+  backdrop-filter: var(--pi-bar-blur);
+  border: 1px solid var(--pi-bar-border);
+  box-shadow: var(--pi-bar-shadow);
   /* 第十三轮第 3 条（用户 m04663）：「底部进度条部件在鼠标悬停时变大一点」——
      变大只往上长：下沿（bottom: 18px）与里面那一行（`__barlyn` 贴底、高度固定）都不动，
      多出来的 20px 正好留给药丸顶部两角的「上一首 / 下一首」。宽度一 px 不变，
      所以「进度条本身长度不变」继续成立。 */
   transition:
-    opacity 0.18s ease,
-    height 0.3s cubic-bezier(0.33, 1, 0.68, 1),
-    width 0.3s cubic-bezier(0.33, 1, 0.68, 1);
+    opacity 0.16s ease,
+    height 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    width 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+/* 进度条磨砂颗粒：贴在药丸内的极淡噪声，增强磨砂触感且不挡控件。 */
+.pi-home__bar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background-image: var(--pi-noise);
+  background-size: 120px 120px;
+  opacity: calc(var(--pi-grain-opacity) * 0.8);
+  mix-blend-mode: soft-light;
 }
 /* 2026-11-11（主人：「从歌单页退出到歌曲播放页时，底部进度条的过渡动画不是很连贯」）：
    展开档多了**第三个来源** `[data-bar-held='true']` —— 回播放页的交接窗口里由 `HomeBar`
@@ -3402,11 +3449,10 @@ body:has(.pi-immersive) .pi-home__stage {
      所以整条进度条的长度**一 px 都不会变**（第十一轮第 2 条的要求继续成立）。 */
   transform-origin: center;
   transition:
-    opacity 0.2s ease,
-    transform 0.36s cubic-bezier(0.34, 1.56, 0.64, 1),
-    /* 用户 m00736 第 3 条：常态收掉的那段占位（负 margin）跟药丸变宽同一条曲线滑开/滑回，
-       读起来是「药丸张开、两颗键跟着长出来，内容被让开」——不要瞬移。 */
-    margin 0.3s cubic-bezier(0.33, 1, 0.68, 1),
+    opacity 0.14s ease,
+    transform 0.24s cubic-bezier(0.34, 1.45, 0.64, 1),
+    /* 药丸张开、两颗键长出来和占位回收共用一条利落的缓出曲线，交互反馈更跟手。 */
+    margin 0.2s cubic-bezier(0.22, 1, 0.36, 1),
     color 0.16s ease,
     background 0.16s ease;
 }
@@ -3514,9 +3560,9 @@ body:has(.pi-immersive) .pi-home__stage {
   pointer-events: none;
   transform-origin: center;
   transition:
-    opacity 0.18s ease,
-    transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1),
-    color 0.16s ease;
+    opacity 0.12s ease,
+    transform 0.2s cubic-bezier(0.34, 1.45, 0.64, 1),
+    color 0.14s ease;
 }
 /* 两个键各自的「中心压在轨道端点上」的位移写在 transform 里，浮出时只把 y 位移与缩放收回，
    水平那半个身位一直保留（否则键会跳半格）。 */
@@ -3565,6 +3611,35 @@ body:has(.pi-immersive) .pi-home__stage {
 }
 .pi-collage-bar > .pi-home__bar {
   pointer-events: auto;
+}
+/* 歌曲浮层的底栏挂在淡出层外、压在浮层（z 18）上：整层淡出时它不变透明。 */
+.pi-collage-bar--overlay {
+  z-index: 19;
+}
+/* 稳定停留时恢复浮层底栏的播放控件；只在退场阶段禁止再点击。 */
+.pi-collage-bar--overlay[data-closing='true'] > .pi-home__bar {
+  pointer-events: none;
+}
+.pi-app:has(.pi-listoverlay:not([data-closing='true'])) .pi-quick-orb * {
+  pointer-events: none !important;
+}
+/* 歌曲选择浮层在场时，播放页左下角的名片不得被指针唤醒或靠切歌露出。 */
+.pi-app:has(.pi-listoverlay) .pi-home__card[data-home-card] {
+  opacity: 0 !important;
+  visibility: hidden;
+  pointer-events: none !important;
+  animation: none !important;
+}
+/* 回播放页的交接窗口不补间：被浮层遮住的那条立刻到展开档，揭幕时不能重新长一遍。 */
+.pi-home__bar[data-bar-held='true'],
+.pi-home__bar[data-bar-held='true']
+  :is(.pi-home__play, .pi-home__volbtn, .pi-home__prev, .pi-home__next) {
+  transition: none;
+}
+/* 浮层在场（含退场 320ms）时播放页自己那条让位，避免两条药丸叠着各动各的。 */
+.pi-app:has(.pi-listoverlay) .pi-home > .pi-home__bar {
+  visibility: hidden;
+  pointer-events: none;
 }
 /* 第 7 轮那条「交叠淡入」**故意不动这条底栏**：它跟播放页自己那条 `.pi-home__bar` 是同一个
    组件、同一个位置（`BottomBar` 注释：「与歌曲播放页逐像素一致」），而播放页那条在
@@ -3960,8 +4035,8 @@ body:has(.pi-immersive) .pi-home__stage {
   transform: translateX(-50%) scale(0.82);
   transform-origin: bottom center;
   transition:
-    opacity 0.2s ease,
-    transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
+    opacity 0.14s ease,
+    transform 0.24s cubic-bezier(0.34, 1.45, 0.64, 1);
 }
 /* 用户 m00001 第 2 条：「音量条在互动后并且鼠标已经离开的情况下，可以自己主动自然隐藏」。
    原来这里带 `:focus-within`：鼠标点/拖过一次滑块之后焦点就留在那根 range 上，指针走开了

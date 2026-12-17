@@ -80,10 +80,6 @@ export function AlbumPage({ target }: AlbumPageProps): ReactNode {
           <p className="pi-placeholder">这张专辑里还没有能播放的歌。</p>
         ) : (
           <section className="pi-songpage__section pi-songpage__tracks" data-album-section="tracks">
-            <div className="pi-songpage__section-head">
-              <h3 className="pi-songpage__section-title">曲目</h3>
-              <span className="pi-songpage__section-count">{subtitle}</span>
-            </div>
             {/* 专辑页里「专辑名」是废话（整页都是它），行右侧改成这首歌自己的演唱者。 */}
             <SongList songs={songs} onSelect={noop} metaOf={artistNames} />
           </section>
