@@ -70,10 +70,15 @@ export function SongPageOverlay(): ReactNode {
   const liked = shown.kind === 'liked';
   const pageKind = liked ? '已收藏歌曲' : artist ? '歌手' : '专辑';
   const pageIcon = liked ? 'heart' : artist ? 'artist' : 'album';
+  const material = artist
+    ? ' pi-songpage-overlay--artist'
+    : liked
+      ? ''
+      : ' pi-songpage-overlay--album';
 
   return (
     <div
-      className={artist ? 'pi-songpage-overlay pi-songpage-overlay--artist' : 'pi-songpage-overlay'}
+      className={`pi-songpage-overlay${material}`}
       data-song-page-overlay="true"
       /* 冒烟钩子：`data-song-page` 是 artist|album，`data-song-page-id` 是当前那一条的 id，
          页面内部的 `data-artist-*` / `data-album-*` 由页体自己给（见 pages/ArtistPage.tsx）。 */

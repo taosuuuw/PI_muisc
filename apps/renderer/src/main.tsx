@@ -53,6 +53,8 @@ import './styles/artist-page.css';
 import './styles/artist-carousel.css';
 // 歌手页收藏轮播进入的完整「已收藏歌曲」二级页。
 import './styles/liked-songs.css';
+// 专辑页的暖棕玻璃材质：与快捷面板、歌手页共用令牌，仅作用于 --album 外壳。
+import './styles/album-page.css';
 // M5「下载与本地库」：`我的下载` 页的下载队列 + 本地库只读清单（`.pi-dl*` / `.pi-lib*`）。
 // 同样排在末尾：新 class 前缀没有历史取值要覆盖，放这里只为顺序稳定。
 import './styles/download-list.css';

@@ -1,0 +1,64 @@
+/*
+ * 专辑二级页的材质（SongPageOverlay 的 --album 修饰）：与快捷面板、歌手页统一。
+ * 只覆盖专辑页自己的外层玻璃和内部控件；不改布局尺寸，也不影响 .pi-liked。
+ */
+.pi-songpage-overlay--album .pi-songpage-overlay__box {
+  background: var(--pi-quick-settings-bg);
+  backdrop-filter: var(--pi-glass-blur-strong);
+  -webkit-backdrop-filter: var(--pi-glass-blur-strong);
+  box-shadow: var(--pi-glass-highlight), var(--pi-glass-shadow);
+}
+
+/* 顶栏不再用冷色分隔线；按钮沿用暖色玻璃的一档微亮底，而不是旧蓝色 hover。 */
+.pi-songpage-overlay--album .pi-songpage__bar {
+  border-bottom-color: color-mix(in srgb, var(--pi-text) 8%, transparent);
+}
+.pi-songpage-overlay--album .pi-songpage__bar .pi-iconbtn {
+  background: var(--pi-glass-bg-quick-item);
+  color: var(--pi-text-sub);
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    transform 0.1s ease-out;
+}
+@media (hover: hover) and (pointer: fine) {
+  .pi-songpage-overlay--album .pi-songpage__bar .pi-iconbtn:hover:not(:disabled) {
+    background: var(--pi-quick-item-hover-bg);
+    color: var(--pi-text);
+  }
+}
+.pi-songpage-overlay--album .pi-songpage__bar .pi-iconbtn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+.pi-songpage-overlay--album .pi-songpage__bar .pi-iconbtn:focus-visible {
+  outline: 2px solid var(--pi-primary);
+  outline-offset: 1px;
+}
+
+/* 类型徽章与无封面占位：用同一档暖色玻璃，不再在暖底上叠冷白小玻璃。 */
+.pi-songpage-overlay--album .pi-songpage__kind {
+  border-color: var(--pi-glass-border);
+  background: var(--pi-glass-bg-quick-item);
+  color: var(--pi-text-sub);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.pi-songpage-overlay--album .pi-songpage__cover {
+  border: 0;
+  background: var(--pi-glass-bg-quick-item);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .pi-songpage-overlay--album .pi-songpage-overlay__box {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pi-songpage-overlay--album .pi-songpage__bar .pi-iconbtn {
+    transition: none;
+  }
+  .pi-songpage-overlay--album .pi-songpage__bar .pi-iconbtn:active:not(:disabled) {
+    transform: none;
+  }
+}
