@@ -14,6 +14,12 @@
  * 同时在 `main.tsx` 里它排在 `overlays.css` 之后（最后一条），顺序上也是安全的。
  */
 
+/* 歌单选择页去掉说明小字后，标题和首排封面之间保留一点呼吸空间（不依赖副标题撑高）。 */
+.pi-main:is([data-page='playlist:star'], [data-page='playlist:recommend'], [data-page='mine:playlists'])
+.pi-grid {
+  margin-top: 12px;
+}
+
 /* ---- 1. 歌单卡（对齐 song-cards.css 的 .pi-songcard）---------------- */
 
 .pi-grid .pi-plcard,

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Song } from '@pi/shared';
 import { errorMessage } from '../bridge';
 import { coverAt, dailyCoverUrls } from '../lib/cover';
+import { artistNames } from '../lib/format';
+import { withPlaylistCoverReturnTransition } from '../lib/view-transition';
 import { useAlbumSongs, useArtistSongs, useEdgeVignette, useRecommend } from '../lib/queries';
 import { usePlayer } from '../state/player';
 import { useUi, type SongListTarget } from '../state/ui';
@@ -192,6 +194,9 @@ function SongsListOverlay({ target, onClose, closing }: SongsListProps): ReactNo
   const current = usePlayer((s) => s.currentSong);
   const playAt = usePlayer((s) => s.playAt);
   const play = usePlayer((s) => s.play);
+  const openSongs = useUi((s) => s.openSongs);
+  const navigate = useUi((s) => s.navigate);
+  const playlistOrigin = useUi((s) => s.playlistOrigin);
   /** 主人本轮第 3 条：播放列表这一档要能删歌、能长按拖动改顺序。 */
   const removeAt = usePlayer((s) => s.removeAt);
   const moveQueue = usePlayer((s) => s.moveQueue);
@@ -300,6 +305,20 @@ function SongsListOverlay({ target, onClose, closing }: SongsListProps): ReactNo
     return () => window.clearTimeout(timer);
   }, [kind, collage, list.length, loading, failure, current?.name]);
 
+  /* 每日推荐退出：先收文字和歌曲行，再让封面飞回来源卡片，最后回歌单选择页。 */
+  const exitPlainList = (source: HTMLElement | null): void => {
+    const origin = playlistOrigin;
+    const leave = (): void => {
+      onClose();
+      if (kind === 'daily') navigate(origin ?? 'home');
+    };
+    if (kind === 'daily') {
+      withPlaylistCoverReturnTransition(source, 'daily', leave);
+      return;
+    }
+    leave();
+  };
+
   return (
     <>
     <div
@@ -319,7 +338,7 @@ function SongsListOverlay({ target, onClose, closing }: SongsListProps): ReactNo
         aria-modal="true"
         aria-label={target.title}
       >
-        {/* 平凡歌曲列表沿用歌单详情那枚悬浮退出键；鼠标靠近即完整显形，点它关闭本层。
+        {/* 平凡歌曲列表沿用歌单详情那枚悬浮退出键；每日推荐点它先飞回封面再回来源页。
             先锋拼贴有自己的顶部栏与退出路径，不在这里叠加。 */}
         {!collage ? (
           <div className="pi-detail__exit-zone">
@@ -329,7 +348,13 @@ function SongsListOverlay({ target, onClose, closing }: SongsListProps): ReactNo
               data-songs-exit="true"
               aria-label="退出歌曲选择"
               title="退出歌曲选择"
-              onClick={onClose}
+              onClick={(event) => {
+                const source =
+                  event.currentTarget
+                    .closest<HTMLElement>('.pi-listoverlay')
+                    ?.querySelector<HTMLElement>('.pi-songslist__cover') ?? null;
+                exitPlainList(source);
+              }}
             >
               <Icon name="chevronLeft" size={16} />
             </button>
@@ -419,6 +444,24 @@ function SongsListOverlay({ target, onClose, closing }: SongsListProps): ReactNo
               songs={list}
               onSelect={onSelect}
               emptyText="这里还没有歌。"
+              onOpenArtist={(artist, song) =>
+                openSongs({
+                  kind: 'artist',
+                  id: artist.id,
+                  title: artist.name,
+                  subtitle: '歌手',
+                  ...(song.album?.coverUrl ? { coverUrl: song.album.coverUrl } : {}),
+                })
+              }
+              onOpenAlbum={(album, song) =>
+                openSongs({
+                  kind: 'album',
+                  id: album.id,
+                  title: album.name,
+                  subtitle: artistNames(song),
+                  ...(album.coverUrl ? { coverUrl: album.coverUrl } : {}),
+                })
+              }
               editing={kind === 'queue' && editing}
               {...(kind === 'queue'
                 ? {

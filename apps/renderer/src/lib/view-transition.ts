@@ -212,7 +212,9 @@ export function withPlaylistCoverReturnTransition(
     update();
     return;
   }
-  const overlay = source.closest<HTMLElement>('.pi-listoverlay[data-playlist]');
+  const overlay = source.closest<HTMLElement>(
+    '.pi-listoverlay[data-playlist], .pi-listoverlay[data-songs="daily"]',
+  );
   if (overlay?.dataset.coverLeaving === 'true') return;
   const root = document.documentElement;
   const token = ++sharedTransitionToken;
@@ -226,15 +228,23 @@ export function withPlaylistCoverReturnTransition(
       flushSync(update);
       /* 旧快照已拍完；关闭中的详情还会短暂留存，先摘掉它的临时名字，避免与新卡片同名。 */
       source.style.removeProperty('view-transition-name');
-      const closing = document.querySelector<HTMLElement>('.pi-listoverlay[data-playlist]');
+      const closing = document.querySelector<HTMLElement>(
+        '.pi-listoverlay[data-playlist], .pi-listoverlay[data-songs="daily"]',
+      );
       if (closing !== null) closing.style.display = 'none';
-      const cards = document.querySelectorAll<HTMLElement>('.pi-plcard[data-playlist-id]');
-      for (const card of cards) {
-        if (card.dataset.playlistId !== String(playlistId)) continue;
-        target = card.querySelector<HTMLElement>('.pi-plcard__cover');
-        target?.style.setProperty('view-transition-name', PLAYLIST_COVER_NAME);
-        break;
+      if (playlistId === 'daily') {
+        target = document.querySelector<HTMLElement>(
+          '.pi-plcard[data-daily-card] .pi-plcard__cover',
+        );
+      } else {
+        const cards = document.querySelectorAll<HTMLElement>('.pi-plcard[data-playlist-id]');
+        for (const card of cards) {
+          if (card.dataset.playlistId !== String(playlistId)) continue;
+          target = card.querySelector<HTMLElement>('.pi-plcard__cover');
+          break;
+        }
       }
+      target?.style.setProperty('view-transition-name', PLAYLIST_COVER_NAME);
     });
     if (transition === undefined) {
       source.style.removeProperty('view-transition-name');

@@ -45,12 +45,16 @@
 
 /* 进入：封面飞完才放行文字与歌曲。等待期间先藏住，落位后同一条时间线上错峰入场。 */
 .pi-listoverlay[data-cover-settled='waiting'] .pi-detail__title,
+.pi-listoverlay[data-cover-settled='waiting'] .pi-songslist__title,
 .pi-listoverlay[data-cover-settled='waiting'] .pi-detail__heading .pi-page-sub,
-.pi-listoverlay[data-cover-settled='waiting'] .pi-detail .pi-songlist__item {
+.pi-listoverlay[data-cover-settled='waiting'] .pi-songslist__hero .pi-page-sub,
+.pi-listoverlay[data-cover-settled='waiting'] .pi-detail .pi-songlist__item,
+.pi-listoverlay[data-cover-settled='waiting'] .pi-songslist .pi-songlist__item {
   opacity: 0;
 }
 /* 歌单名从封面左侧冲出：先蓄力压缩在封面边，向右越一点点再回弹就位。 */
-.pi-listoverlay[data-cover-settled='true'] .pi-detail__title {
+.pi-listoverlay[data-cover-settled='true'] .pi-detail__title,
+.pi-listoverlay[data-cover-settled='true'] .pi-songslist__title {
   transform-origin: left center;
   animation: pi-playlist-title-burst 0.56s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
@@ -71,7 +75,8 @@
     transform: translateX(0) scaleX(1);
   }
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail__heading .pi-page-sub {
+.pi-listoverlay[data-cover-settled='true'] .pi-detail__heading .pi-page-sub,
+.pi-listoverlay[data-cover-settled='true'] .pi-songslist__hero .pi-page-sub {
   animation: pi-playlist-meta-in 0.34s cubic-bezier(0.22, 1, 0.36, 1) 0.2s both;
 }
 
@@ -87,43 +92,55 @@
 }
 
 /* 歌曲由标题下方依次向下淌入：越靠后的行出发越晚，像水流一层层涌出来。 */
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item {
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item,
+.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item {
   --pi-flow-index: 11;
   animation: pi-playlist-song-pour 0.56s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   animation-delay: calc(95ms + var(--pi-flow-index) * 42ms);
 }
 
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(1) {
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(1),
+.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(1) {
   --pi-flow-index: 0;
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(2) {
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(2),
+.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(2) {
   --pi-flow-index: 1;
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(3) {
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(3),
+.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(3) {
   --pi-flow-index: 2;
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(4) {
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(4),
+.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(4) {
   --pi-flow-index: 3;
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(5) {
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(5),
+.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(5) {
   --pi-flow-index: 4;
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(6) {
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(6),
+.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(6) {
   --pi-flow-index: 5;
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(7) {
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(7),
+.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(7) {
   --pi-flow-index: 6;
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(8) {
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(8),
+.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(8) {
   --pi-flow-index: 7;
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(9) {
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(9),
+.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(9) {
   --pi-flow-index: 8;
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(10) {
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(10),
+.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(10) {
   --pi-flow-index: 9;
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(11) {
+.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(11),
+.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(11) {
   --pi-flow-index: 10;
 }
 
@@ -145,12 +162,14 @@
 }
 
 /* 返回第一拍：标题向左缩回封面，曲目数向上淡出；文字先退场，封面仍留在原位。 */
-.pi-listoverlay[data-cover-leaving='true'] .pi-detail__title {
+.pi-listoverlay[data-cover-leaving='true'] .pi-detail__title,
+.pi-listoverlay[data-cover-leaving='true'] .pi-songslist__title {
   transform-origin: left center;
   animation: pi-playlist-title-retract 0.24s cubic-bezier(0.4, 0, 1, 1) both;
 }
 
-.pi-listoverlay[data-cover-leaving='true'] .pi-detail__heading .pi-page-sub {
+.pi-listoverlay[data-cover-leaving='true'] .pi-detail__heading .pi-page-sub,
+.pi-listoverlay[data-cover-leaving='true'] .pi-songslist__hero .pi-page-sub {
   animation: pi-playlist-meta-retract 0.16s cubic-bezier(0.4, 0, 1, 1) both;
 }
 
@@ -177,7 +196,8 @@
 }
 
 /* 歌曲从最下面的行先被收回，逐行向上缩回并淡出；120ms 收完、最晚约 175ms 让出舞台。 */
-.pi-listoverlay[data-cover-leaving='true'] .pi-detail .pi-songlist__item {
+.pi-listoverlay[data-cover-leaving='true'] .pi-detail .pi-songlist__item,
+.pi-listoverlay[data-cover-leaving='true'] .pi-songslist .pi-songlist__item {
   animation: pi-playlist-song-retract 0.12s cubic-bezier(0.4, 0, 1, 1) both;
   animation-delay: calc((11 - var(--pi-flow-index, 10)) * 5ms);
 }

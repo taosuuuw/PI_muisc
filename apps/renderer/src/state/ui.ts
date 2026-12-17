@@ -334,9 +334,9 @@ interface UiState {
    * 打开这个歌单浮层时**人站在哪一页**（主人第 10 轮第 5 条）。
    *
    * 原话：「平凡风格下进入到收藏歌单 / 我的歌单 / 推荐歌单的歌曲选择页……点击回到**上一级**
-   * 歌单选择页」。浮层是盖在播放页上的（`openPlaylist` 会把 `nav` 拨回 `home`），
+   * 歌单选择页」。浮层是盖在播放页上的（打开时会把 `nav` 拨回 `home`），
    * 所以「上一级」必须在这里记一笔 —— 否则退出去只能回播放页，回不到刚才那张歌单列表。
-   * 记的是 `nav` 而不是历史栈：这一层浮层同时只可能开一个，一个来源就够了。
+   * 每日推荐同样从歌单选择页打开，也共用这份来源记录；记 `nav` 即可，因为同一时刻只开一层。
    */
   playlistOrigin: NavId | null;
   openPlaylist: (playlist: Playlist) => void;
@@ -655,14 +655,16 @@ export const useUi = create<UiState>((set, get) => ({
       });
       return;
     }
-    set({
+    set((state) => ({
       openedSongs: target,
       openedPlaylist: null,
       openedSongPage: null,
+      // 在把 `nav` 拨回 `home` 之前记下来源，每日推荐的退出键才能回到原歌单选择页。
+      playlistOrigin: state.nav,
       nav: 'home',
       navOpen: false,
       searchOpen: false,
-    });
+    }));
   },
   closeSongs: () => set({ openedSongs: null }),
 

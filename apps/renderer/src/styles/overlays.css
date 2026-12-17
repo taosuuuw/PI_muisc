@@ -337,7 +337,21 @@
   position: absolute;
   inset: 0;
   background: transparent;
-  grid-template-rows: 48px 1fr;
+  /* 标题标签已移除：普通档不再留空顶栏，正文从浮层顶端开始，整块上移 48px。 */
+  grid-template-rows: 1fr;
+}
+/* 普通歌曲选择页的顶栏整条收起；先锋拼贴仍由自己的样式把它定位在顶部。 */
+.pi-listoverlay:not(.pi-listoverlay--collage) .pi-detail__bar {
+  display: none;
+}
+/* 返回键落在浮层左上外侧的留白里；感应区只围住这一小块，不挡上移后的歌单封面。 */
+.pi-listoverlay:not(.pi-listoverlay--collage) .pi-detail__exit-zone {
+  width: 78px;
+  height: 70px;
+}
+.pi-listoverlay:not(.pi-listoverlay--collage) .pi-detail__exit {
+  top: 20px;
+  left: 23px;
 }
 /* 浮层里的顶栏不该还能拖动整个 Electron 窗口（那是整页时代留给无边框窗口的） */
 .pi-listoverlay .pi-detail__bar {
@@ -425,6 +439,20 @@
  * 这里把普通档补齐：把浮层的行**定死**成内容盒高度，百分比才有得可解。 */
 .pi-listoverlay[data-songs]:not(.pi-listoverlay--collage) {
   grid-template-rows: minmax(0, 1fr);
+}
+/* 平凡档各来源统一成歌单详情的版式：移除顶部重复标签，标题与封面从同一位置开始。 */
+.pi-listoverlay[data-songs]:not(.pi-listoverlay--collage) .pi-songslist {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.pi-listoverlay[data-songs]:not(.pi-listoverlay--collage) .pi-songslist__bar {
+  display: none;
+}
+.pi-listoverlay[data-songs]:not(.pi-listoverlay--collage) .pi-songslist__hero {
+  padding: 20px 24px 18px;
+}
+.pi-listoverlay[data-songs]:not(.pi-listoverlay--collage) .pi-songslist__body {
+  padding-left: 24px;
+  padding-right: 24px;
 }
 
 .pi-listoverlay--collage[data-songs] {
