@@ -47,6 +47,12 @@ import './styles/playlist-cover-transition.css';
 //  搜索那套 `SongCards` 之后，那个文件删了，外壳样式收口到 `playlist-cards.css` 的 `.pi-pllist*`。）
 // 排在所有既有样式之后：新组件没有历史取值要盖，放末尾只为拿「同特异性靠后者」的稳定顺序。
 import './styles/song-list.css';
+// Apple Music 式歌手主页（`pages/ArtistPage.tsx`）：排在歌曲行样式之后，复用并微调其行布局。
+import './styles/artist-page.css';
+// 歌手页顶部的「最新发行 / 已收藏歌曲」轮播：排在歌手页之后，复用其标题与卡片文字样式。
+import './styles/artist-carousel.css';
+// 歌手页收藏轮播进入的完整「已收藏歌曲」二级页。
+import './styles/liked-songs.css';
 // M5「下载与本地库」：`我的下载` 页的下载队列 + 本地库只读清单（`.pi-dl*` / `.pi-lib*`）。
 // 同样排在末尾：新 class 前缀没有历史取值要覆盖，放这里只为顺序稳定。
 import './styles/download-list.css';

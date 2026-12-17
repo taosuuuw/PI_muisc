@@ -187,6 +187,38 @@ export interface AlbumRef {
   coverUrl?: string;
 }
 
+/** 歌手主页的公开档案。上游没给的字段就留空，不用猜测补齐。 */
+export interface ArtistProfile {
+  id: number;
+  name: string;
+  avatarUrl?: string;
+  /** 歌手简介（上游 briefDesc，保留原有分段）。 */
+  description?: string;
+  aliases: string[];
+  identities: string[];
+  albumCount?: number;
+  songCount?: number;
+  mvCount?: number;
+}
+
+/** 歌手官方专辑列表里的一张专辑。 */
+export interface ArtistAlbum {
+  id: number;
+  name: string;
+  coverUrl?: string;
+  /** 发行时间（毫秒时间戳）；缺失时不要按「最新发行」展示日期。 */
+  releaseTime?: number;
+  /** 官方专辑曲目数。 */
+  trackCount?: number;
+  company?: string;
+}
+
+export interface ArtistAlbumPage {
+  albums: ArtistAlbum[];
+  total?: number;
+  hasMore: boolean;
+}
+
 export interface Song {
   id: number;
   name: string;

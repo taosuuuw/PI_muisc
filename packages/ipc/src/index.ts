@@ -11,6 +11,8 @@
 import { z } from 'zod';
 import type {
   AccountCapability,
+  ArtistAlbumPage,
+  ArtistProfile,
   AudioProbe,
   AutomixResources,
   CacheClearResult,
@@ -85,6 +87,33 @@ export const SongSchema = z.object({
   durationMs: z.number().optional(),
   playable: z.boolean().optional(),
   maxQuality: QualitySchema.optional(),
+});
+
+export const ArtistProfileSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  avatarUrl: z.string().optional(),
+  description: z.string().optional(),
+  aliases: z.array(z.string()),
+  identities: z.array(z.string()),
+  albumCount: z.number().optional(),
+  songCount: z.number().optional(),
+  mvCount: z.number().optional(),
+});
+
+export const ArtistAlbumSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  coverUrl: z.string().optional(),
+  releaseTime: z.number().optional(),
+  trackCount: z.number().optional(),
+  company: z.string().optional(),
+});
+
+export const ArtistAlbumPageSchema = z.object({
+  albums: z.array(ArtistAlbumSchema),
+  total: z.number().optional(),
+  hasMore: z.boolean(),
 });
 
 export const PlaylistSchema = z.object({
@@ -541,6 +570,11 @@ export const PlaylistTracksRequestSchema = PagedRequestSchema.extend({
  * `PlaylistTracksRequestSchema` 是因为那个字段名写死了 `playlistId`。
  */
 export const IdPageRequestSchema = PagedRequestSchema.extend({
+  id: z.number().int().positive(),
+});
+
+/** 只按歌手 id 查档案，不需要分页。 */
+export const ArtistIdRequestSchema = z.object({
   id: z.number().int().positive(),
 });
 
@@ -1090,6 +1124,14 @@ export type _QrTicketOk = AssertAssignable<z.infer<typeof QrLoginTicketSchema>, 
 export type _QrStateOk = AssertAssignable<z.infer<typeof QrLoginStateSchema>, QrLoginState>;
 export type _PlayedTrackOk = AssertAssignable<z.infer<typeof PlayedTrackSchema>, PlayedTrack>;
 export type _TrackPageOk = AssertAssignable<z.infer<typeof TrackPageSchema>, TrackPage>;
+export type _ArtistProfileOk = AssertAssignable<
+  z.infer<typeof ArtistProfileSchema>,
+  ArtistProfile
+>;
+export type _ArtistAlbumPageOk = AssertAssignable<
+  z.infer<typeof ArtistAlbumPageSchema>,
+  ArtistAlbumPage
+>;
 export type _RuntimeInfoOk = AssertAssignable<z.infer<typeof RuntimeInfoSchema>, RuntimeInfo>;
 export type _CapabilityOk = AssertAssignable<
   z.infer<typeof AccountCapabilitySchema>,
@@ -1202,6 +1244,9 @@ export const CH = {
   libraryRadar: 'library:radar',
   libraryNewSongs: 'library:new-songs',
   libraryArtistSongs: 'library:artist-songs',
+  /** 歌手主页的公开档案与官方专辑（均为公开数据，不要求登录）。 */
+  libraryArtistProfile: 'library:artist-profile',
+  libraryArtistAlbums: 'library:artist-albums',
   libraryAlbumSongs: 'library:album-songs',
   libraryPlaylistTracks: 'library:playlist-tracks',
   libraryPlaylistCreate: 'library:playlist-create',
@@ -1378,6 +1423,16 @@ export interface RouteMap {
     input: z.input<typeof IdPageRequestSchema>;
     output: TrackPage;
   };
+  /** 歌手档案；上游查无此人时返回 null。 */
+  [CH.libraryArtistProfile]: {
+    input: z.input<typeof ArtistIdRequestSchema>;
+    output: ArtistProfile | null;
+  };
+  /** 歌手官方专辑列表（分页）。 */
+  [CH.libraryArtistAlbums]: {
+    input: z.input<typeof IdPageRequestSchema>;
+    output: ArtistAlbumPage;
+  };
   /** 专辑的曲目（用户第九轮第 2 条：点播放页名片里的专辑名）。 */
   [CH.libraryAlbumSongs]: {
     input: z.input<typeof IdPageRequestSchema>;
@@ -1509,6 +1564,8 @@ export const INPUT_SCHEMAS: Record<string, z.ZodType> = {
   [CH.libraryPersonalized]: LimitRequestSchema,
   [CH.libraryNewSongs]: LimitRequestSchema,
   [CH.libraryArtistSongs]: IdPageRequestSchema,
+  [CH.libraryArtistProfile]: ArtistIdRequestSchema,
+  [CH.libraryArtistAlbums]: IdPageRequestSchema,
   [CH.libraryAlbumSongs]: IdPageRequestSchema,
   [CH.playerResolve]: PlayResolveRequestSchema,
   [CH.downloadsAdd]: DownloadAddRequestSchema,
@@ -1556,6 +1613,8 @@ export const OUTPUT_SCHEMAS: Record<string, z.ZodType> = {
   [CH.libraryRadar]: RadarSchema,
   [CH.libraryNewSongs]: SongsSchema,
   [CH.libraryArtistSongs]: TrackPageSchema,
+  [CH.libraryArtistProfile]: ArtistProfileSchema.nullable(),
+  [CH.libraryArtistAlbums]: ArtistAlbumPageSchema,
   [CH.libraryAlbumSongs]: TrackPageSchema,
   [CH.playerResolve]: PlayResolveResponseSchema,
   [CH.downloadsList]: DownloadListSchema,

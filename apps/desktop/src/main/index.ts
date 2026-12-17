@@ -17994,7 +17994,8 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
           artistRead.kind === 'artist' &&
           artistRead.hasArtist &&
           Number(artistRead.artistSongs) > 0 &&
-          (artistRead.hotRows <= 0 || artistRead.hotRows === Number(artistRead.artistSongs)) &&
+          artistRead.hotRows > 0 &&
+          artistRead.hotRows <= Number(artistRead.artistSongs) &&
           artistRead.albumCards === Number(artistRead.artistAlbums));
       const firstCard = (await win.webContents.executeJavaScript(
         `(() => {

@@ -37,6 +37,7 @@ export function useAccount() {
       subscribeEvent(EVT.accountChanged, (capability) => {
         queryClient.setQueryData(['capability'], capability);
         void queryClient.invalidateQueries({ queryKey: ['library'] });
+        void queryClient.invalidateQueries({ queryKey: ['like-check', 'all'] });
       }),
     [queryClient],
   );
@@ -66,12 +67,13 @@ export function useRecentTracks(enabled: boolean, limit = 100) {
   });
 }
 
-/** 我喜欢的音乐。 */
-export function useLikedTracks(enabled: boolean, limit = 100) {
+/** 当前账号全部已喜欢歌曲的 ID；供歌手页求「该歌手歌曲 ∩ 我喜欢」的交集。 */
+export function useLikedSongIds(enabled: boolean) {
   return useQuery({
-    queryKey: ['library', 'liked', limit],
-    queryFn: () => invoke(CH.libraryLiked, { offset: 0, limit }),
+    queryKey: ['like-check', 'all'],
+    queryFn: async () => (await invoke(CH.ncmLikeCheck, { songIds: [] })).liked,
     enabled,
+    staleTime: 30_000,
   });
 }
 
@@ -82,9 +84,8 @@ export function useLikedTracks(enabled: boolean, limit = 100) {
  * 一次 `limit` 最多 200（`PagedRequestSchema` 的上限，见 `packages/ipc/src/index.ts:246-249`），
  * 所以「一直拖」必须靠 offset 翻页，而不是把 limit 一路调大。
  *
- * 和 `useLikedTracks` 并存：那个是「一次拿一屏」的老接口（别处还在用），这个是拼贴墙专用的
- * 无限列表。offset 用**已拿到的曲目数**推进（不是页数 × limit），这样最后一页不满时也不会
- * 跳号漏歌。
+ * 拼贴墙专用的无限列表。offset 用**已拿到的曲目数**推进（不是页数 × limit），
+ * 这样最后一页不满时也不会跳号漏歌。
  */
 export function useLikedTracksPaged(enabled: boolean, limit = 100) {
   return useInfiniteQuery({
@@ -188,6 +189,38 @@ export function useArtistSongs(id: number, enabled: boolean, limit = 50) {
   return useQuery({
     queryKey: ['library', 'artist-songs', id, limit],
     queryFn: () => invoke(CH.libraryArtistSongs, { id, limit }),
+    enabled: enabled && id > 0,
+  });
+}
+
+/** 歌手完整歌曲目录分页；接口每次上限 200，用于按歌手精确筛选已收藏作品。 */
+export function useArtistSongCatalog(id: number, enabled: boolean, limit = 200) {
+  return useInfiniteQuery({
+    queryKey: ['library', 'artist-catalog', id, limit],
+    queryFn: ({ pageParam }) => invoke(CH.libraryArtistSongs, { id, offset: pageParam, limit }),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, allPages) => {
+      if (!lastPage.hasMore || lastPage.tracks.length === 0) return undefined;
+      return allPages.reduce((count, page) => count + page.tracks.length, 0);
+    },
+    enabled: enabled && id > 0,
+  });
+}
+
+/** 歌手公开档案：头像、简介与作品计数；与热歌查询互不阻塞。 */
+export function useArtistProfile(id: number, enabled: boolean) {
+  return useQuery({
+    queryKey: ['library', 'artist-profile', id],
+    queryFn: () => invoke(CH.libraryArtistProfile, { id }),
+    enabled: enabled && id > 0,
+  });
+}
+
+/** 歌手官方专辑列表（含发行时间），歌手主页资料区与专辑区共用。 */
+export function useArtistAlbums(id: number, enabled: boolean, limit = 50) {
+  return useQuery({
+    queryKey: ['library', 'artist-albums', id, limit],
+    queryFn: () => invoke(CH.libraryArtistAlbums, { id, limit }),
     enabled: enabled && id > 0,
   });
 }
@@ -433,6 +466,15 @@ export function useToggleLike() {
     onSuccess: (data, variables) => {
       // 接口回的就是最新已喜欢列表，直接写进缓存，省一次往返。
       queryClient.setQueryData(['like-check', variables.songId], data);
+      // 全量喜欢 ID 的缓存也立即增删，歌手页的收藏交集无需等下一次网络往返。
+      queryClient.setQueryData<number[]>(['like-check', 'all'], (ids) => {
+        if (ids === undefined) return ids;
+        return variables.like
+          ? ids.includes(variables.songId)
+            ? ids
+            : [variables.songId, ...ids]
+          : ids.filter((id) => id !== variables.songId);
+      });
       // 「我的喜欢」页面要跟着变。
       void queryClient.invalidateQueries({ queryKey: ['library'] });
     },

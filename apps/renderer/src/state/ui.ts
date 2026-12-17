@@ -51,7 +51,7 @@ export interface SongListTarget {
  * 用同一个类型就得在每个渲染处按 kind 猜，改一处必漏另一处。
  */
 export interface SongPageTarget {
-  kind: 'artist' | 'album';
+  kind: 'artist' | 'album' | 'liked';
   id: number;
   /** 页面标题：歌手名 / 专辑名。 */
   title: string;
@@ -63,6 +63,8 @@ export interface SongPageTarget {
   subtitle?: string;
   /** 封面：专辑用专辑封面；歌手没有头像通道，用当前这首歌的专辑封面兜底。 */
   coverUrl?: string;
+  /** 已收藏歌曲详情所属的歌手；用它筛选该歌手作品里被我喜欢的歌。 */
+  artistId?: number;
 }
 
 /**
@@ -690,13 +692,11 @@ export const useUi = create<UiState>((set, get) => ({
       const previous = state.songPageHistory.at(-1) ?? null;
       return {
         openedSongPage: previous,
-        songPageHistory:
-          previous === null ? [] : state.songPageHistory.slice(0, -1),
+        songPageHistory: previous === null ? [] : state.songPageHistory.slice(0, -1),
         songPageReturned: previous !== null,
       };
     }),
-  closeSongPage: () =>
-    set({ openedSongPage: null, songPageHistory: [], songPageReturned: false }),
+  closeSongPage: () => set({ openedSongPage: null, songPageHistory: [], songPageReturned: false }),
 
   navOpen: false,
   // 第十六轮第 6 条：抽屉与那颗 PI 键的卡片互斥（抽屉盖住整页时，飘在前面的卡片要收掉）。

@@ -1,13 +1,9 @@
 /**
  * 歌手页 / 专辑页要用到的两次派生 + 一次文案拼装（M4 剩余项：专辑/歌手独立页）。
  *
- * 为什么派生放在这里、不放进组件：这两页的数据源只有两条既有通道
- * （`library:artist-songs` / `library:album-songs`，见 `packages/ipc/src/index.ts:584-585`），
- * 它们**只给歌**，不给「歌手的专辑列表」「专辑发行日期」这些字段
- * （`packages/shared/src/index.ts` 里 `ArtistRef` / `AlbumRef` 只有 id / name / coverUrl，
- * `ncm-client` 的 `artistSongs` 连总数都不给，注释原话是「歌手歌曲的总数接口不给」）。
- * 所以歌手页的「专辑」区只能从**已拉回来的热门歌曲**里按 `song.album.id` 去重派生 ——
- * 这一段是纯函数，能单测，且「派生出来的张数」会写进 `data-artist-albums` 供冒烟读。
+ * 旧版只有热歌数据时，专辑区只能从已载回歌曲按 `song.album.id` 去重派生。
+ * 新版歌手主页已接入官方专辑列表；这里的 `albumsOf` 仍作为接口失败时的降级兜底，
+ * 纯函数由单测锁定；专辑页副标题拼装 albumSubtitle 也留在这里。
  */
 import type { Song } from '@pi/shared';
 
@@ -63,19 +59,6 @@ export function albumsOf(songs: readonly Song[]): AlbumEntry[] {
   return [...byId.values()].sort(
     (a, b) => b.count - a.count || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
   );
-}
-
-/**
- * 歌手页副标题。
- *
- * 只写**真拿得到**的两个数：已拉回来的热门歌曲数、派生出来的专辑数。
- * 不写「歌手简介」（`packages/shared` 没有这个字段，也没有对应通道）、
- * 不写「共 N 首」（同上，`artistSongs` 的注释明说不给总数）——
- * `hasMore` 为真时把「还有更多」写出来，比编一个更大的数字诚实。
- */
-export function artistSubtitle(songCount: number, albumCount: number, hasMore: boolean): string {
-  const songs = hasMore ? `热门 ${songCount} 首（还有更多）` : `热门 ${songCount} 首`;
-  return albumCount > 0 ? `${songs} · ${albumCount} 张专辑` : songs;
 }
 
 /**

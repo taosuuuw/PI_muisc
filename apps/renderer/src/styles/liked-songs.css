@@ -1,0 +1,67 @@
+/* 已收藏歌曲二级页（pages/LikedSongsPage.tsx）：复用 `.pi-songpage` 外壳，只加收藏主题细节。 */
+.pi-liked__cover {
+  color: var(--pi-primary-deep);
+  background:
+    radial-gradient(
+      circle at 30% 26%,
+      color-mix(in srgb, var(--pi-primary) 32%, transparent),
+      transparent 64%
+    ),
+    var(--pi-bg-subtle);
+}
+.pi-liked__cover svg {
+  filter: drop-shadow(0 8px 18px color-mix(in srgb, var(--pi-primary) 30%, transparent));
+}
+.pi-liked__section {
+  padding-bottom: 8px;
+}
+.pi-liked__hint {
+  margin: 8px 0 4px;
+  color: var(--pi-text-tertiary);
+  font-size: 12.5px;
+  line-height: 1.5;
+  text-align: center;
+}
+.pi-liked__load-more {
+  display: inline-flex;
+  align-items: center;
+  justify-self: center;
+  gap: 5px;
+  margin: 8px auto 4px;
+  padding: 8px 18px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--pi-text) 6%, transparent);
+  color: var(--pi-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    transform 0.1s ease-out;
+}
+.pi-liked__load-more:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--pi-primary) 16%, transparent);
+  color: var(--pi-primary-deep);
+}
+.pi-liked__load-more:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.pi-liked__load-more:focus-visible {
+  outline: 2px solid var(--pi-primary);
+  outline-offset: 2px;
+}
+.pi-liked__load-more:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pi-liked__load-more {
+    transition: none;
+  }
+  .pi-liked__load-more:active:not(:disabled) {
+    transform: none;
+  }
+}
