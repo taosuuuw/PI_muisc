@@ -10,7 +10,7 @@
  * 所以数值在这里重写了一遍，另外补了一件设置页不需要的东西：底部说明条（照片下沿的白边）。
  * 曾有的「轻微旋转」（摊在桌上的照片）已按用户 m01402 第 5 条删掉：卡片静止，不随指针倾斜。
  *
- * 颜色一律走 tokens.css 的 `--pi-*`，不写死色值，暗档自动跟着变。
+ * 颜色一律走 tokens.css 的 `--pi-*`，暗档自动跟着变。
  */
 
 .pi-quick-layer {
@@ -78,6 +78,12 @@
  */
 .pi-quick-card--settings {
   width: min(400px, 92vw);
+}
+
+/* 选中底色由共享 token 压深，这里只叠轻浮阴影、不描边。 */
+:root:not([data-theme='dark']) .pi-quick-card--settings .pi-quick-choice[data-active='true'] {
+  border-color: transparent;
+  box-shadow: var(--pi-shadow-card);
 }
 
 @keyframes pi-quick-card-in {
@@ -486,7 +492,7 @@
   isolation: isolate;
   border: 1px solid transparent;
   border-radius: 16px;
-  /* 参考图材质：无描边的暖色玻璃底，只比外壳亮一档。 */
+  /* 无描边的墨色透明玻璃底，比外壳深一档。 */
   background: var(--pi-glass-bg-quick-item);
   box-shadow: none;
   color: var(--pi-text);

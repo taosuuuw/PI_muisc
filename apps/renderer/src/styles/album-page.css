@@ -9,7 +9,7 @@
   box-shadow: var(--pi-glass-highlight), var(--pi-glass-shadow);
 }
 
-/* 顶栏不再用冷色分隔线；按钮沿用暖色玻璃的一档微亮底，而不是旧蓝色 hover。 */
+/* 顶栏不再用冷色分隔线；按钮沿用快捷玻璃的一档微暗底，而不是旧蓝色 hover。 */
 .pi-songpage-overlay--album .pi-songpage__bar {
   border-bottom-color: color-mix(in srgb, var(--pi-text) 8%, transparent);
 }
@@ -35,7 +35,7 @@
   outline-offset: 1px;
 }
 
-/* 类型徽章与无封面占位：用同一档暖色玻璃，不再在暖底上叠冷白小玻璃。 */
+/* 类型徽章与无封面占位：用同一档快捷玻璃，不再在底色上叠冷白小玻璃。 */
 .pi-songpage-overlay--album .pi-songpage__kind {
   border-color: var(--pi-glass-border);
   background: var(--pi-glass-bg-quick-item);

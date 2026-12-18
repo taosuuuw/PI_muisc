@@ -156,6 +156,10 @@
   background: var(--pi-quick-item-active-bg);
   color: var(--pi-text);
 }
+/* 亮档选中底色由共享 token 压深，再补一层和快捷选项一致的轻浮阴影。 */
+:root:not([data-theme='dark']) .pi-fmenu__manage[data-active='true'] {
+  box-shadow: var(--pi-shadow-card);
+}
 .pi-fmenu__manage > svg,
 .pi-fmenu__close > svg {
   transition: transform 0.28s cubic-bezier(0.34, 1.4, 0.64, 1);
@@ -295,7 +299,7 @@
   opacity: 1;
   transform: translateY(0) rotateX(0deg);
 }
-/* 悬停：与快捷设置选项一致，只把暖色底提亮一档。 */
+/* 悬停：与快捷设置选项一致，只把底色压深一档。 */
 .pi-fmenu__card:hover {
   background: var(--pi-quick-item-hover-bg);
   transform: translateY(-2px);
