@@ -1151,10 +1151,6 @@ export function SonnetTheme(props: LyricThemeProps): ReactNode {
         let firstFrameLogged = false;
         /** 节目表是否已经写过（只写一次：分镜表在这一跑里不会变）。 */
         let scheduleWritten = false;
-        /** GPU 回读探针是否已经跑过（只跑一次）。 */
-        let glyphPixelProbeDone = false;
-        /** 攒够几帧"真的有字"的帧再回读，给图集上传留时间。 */
-        let glyphPixelFrames = 0;
         /*
          * **歌词交叉淡变**（见 `sonnetLyricCrossfade.ts`）：纯状态机 + 墙钟推进。
          * `liveGlyphCount` 记住上一帧真正在画的字数 —— 换句快照按它拷（池子里多出来的空节点不参与）。
@@ -2834,37 +2830,6 @@ export function SonnetTheme(props: LyricThemeProps): ReactNode {
                 `可见=${firstNode?.wrapper.visible ?? '无'}｜α=${firstNode?.wrapper.alpha.toFixed(2) ?? '无'}｜` +
                 `可渲染=${firstNode?.wrapper.renderable ?? '无'}`,
             );
-          }
-          /*
-           * **GPU 回读探针**（一次性）：字形层里到底有没有像素。
-           *
-           * 为什么必须这样量：主题段的成品图是"切完主题就拍"，很容易拍在**没有歌词的那一帧**
-           * （`data-sonnet-glyphs` 为 0）上 —— 那样"字没上屏"和"这一帧本来就没字"在截图里长得一模一样
-           * （我们上一轮的成品图就是这样，白看成"什么都没画"）。而在 rAF 之外 `toDataURL()` 只会拿到空白：
-           * Pixi 的 WebGL 画布 `preserveDrawingBuffer` 为 false。`renderer.extract.pixels(容器)` 走的是
-           * **渲染到离屏纹理再读回来**，任何时刻都能量到真实结果。
-           */
-          if (!glyphPixelProbeDone && current.glyphs.length > 0) {
-            glyphPixelFrames += 1;
-            if (glyphPixelFrames >= 3) {
-              glyphPixelProbeDone = true;
-              try {
-                const dump = app.renderer.extract.pixels(glyphLayer);
-                let anyPixel = 0;
-                let solidPixel = 0;
-                for (let index = 3; index < dump.pixels.length; index += 4) {
-                  const alpha = dump.pixels[index] ?? 0;
-                  if (alpha > 0) anyPixel += 1;
-                  if (alpha > 96) solidPixel += 1;
-                }
-                console.info(
-                  `[pi/sonnet] 字形像素探针（GPU 回读字形层）：${dump.width}×${dump.height}｜` +
-                    `有像素=${anyPixel}｜半透以上=${solidPixel}｜当帧字数=${current.glyphs.length}｜构图=${current.shotKind}`,
-                );
-              } catch (error: unknown) {
-                console.error('[pi/sonnet] 字形像素探针失败（回读字形层）', error);
-              }
-            }
           }
         };
 

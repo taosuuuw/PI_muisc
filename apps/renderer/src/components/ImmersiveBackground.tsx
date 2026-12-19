@@ -35,9 +35,8 @@ import {
  *
  * 六层（自下而上，全部绝对定位、`pointer-events: none`，父层只要有一个定位容器即可：
  * 播放页的 `.pi-home` 就是 `position: relative`）：
- * 1. `__blur` 封面层——里面**两层图**：`__cover-soft`（`blur(56px) scale(1.8)` 的柔焦铺底色）
- *    垫底，`__cover`（`blur(3px) scale(1.14)` + 按亮/暗档调亮度）压在上面，后者就是**认得出
- *    是哪张专辑封面**的那一层；两张图都在换歌时 1.5s 交叉淡入；
+ * 1. `__blur` 封面层——一张 `__cover`（`blur(3px) scale(1.14)` + 按亮/暗档调亮度），
+ *    它是**认得出是哪张专辑封面**的那一层；换歌时 1.5s 交叉淡入，淡完即卸载旧图；
  * 2. `__wash` 底色洗染（`theme.backgroundColor`，opacity **0.34**——原来 0.75 会把封面糊掉）；
  * 3. `__aura` 氛围光晕：径向渐变，颜色是**当前这一句歌词的情绪色**（`--pi-immersive-line`），
  *    浓度跟着这一句的情绪走（`--pi-immersive-aura`，0.9s 过渡）；
@@ -51,8 +50,7 @@ import {
  *    亮档这一层不给背景色，数值见 `styles/immersive-background.css`）。
  *
  * 用户第 9 轮第 5 条：背景 = **这首歌的封面** + 配合情绪与歌词内容生成的沉浸层。所以
- * ①封面必须看得见（见第 1 层与 CSS 里的数值）**并且缓慢漂移**（`--pi-cover-drift-*`：幅度与
- * 周期按歌曲种子取，换歌才换一组，换行不动）；②第 2~5 层的颜色/能量/形状运动要跟着
+ * ①封面必须看得见（见第 1 层与 CSS 里的数值），换歌交叉淡入；②第 2~5 层的颜色/能量/形状运动要跟着
  * `activeIndex` 指向的**那一句**走——两路信号：`LINE_VISUALS`（这一句的情绪族与情绪能量）与
  * `measureLineShape`（这一句的**文本形状**：字数 / 拉丁占比 / 情绪标点密度）。换行时只改
  * 这几个 CSS 变量，过渡交给 CSS 的 transition，不在每帧上算任何东西。
@@ -179,7 +177,7 @@ const PARTICLE_DELAY_MAX_S = 10;
  * - `tiltDeg`    浮层整体的倾斜角（度）→ 换句时的**运动姿态**变化；
  * - `gain`       浮层整体的缩放倍率（再乘上能量推出的 `--pi-immersive-scale`）；
  * - `auraOpacity` 氛围光晕浓度；
- * - `driftFactor` 形状漂移幅度的倍率（漂移关键帧的终点，见 `shapeBodyStyle`）；
+ * - `driftFactor` 形状漂移幅度的倍率（漂移关键帧的位移变量，见 `shapeStyle`）；
  * - `particleBoost` 粒子峰值透明度的倍率。
  *
  * 数值是本仓库自己定的（folia 那边字体的情绪色来自 LLM，我们没有那一步），只保证
@@ -411,9 +409,8 @@ function buildParticles(seed: number): readonly ParticleSpec[] {
 }
 
 /**
- * 外层：定位 + 静态初始角 + 自转。
- * 初始角用**独立属性 `rotate`**（不是 `transform`），自转动画写 `transform: rotate()`，
- * 两者在规范里是相乘关系——所以不需要三层嵌套就能「从 rand*360° 开始转」。
+ * 形状节点：定位 + 静态初始角。自转（`rotate`）与漂移（`translate`）是同一元素上的两条
+ * 独立属性动画：只要一层合成，不必再给内层 body 单独提一层。周期/延迟/方向用 CSS 变量传给样式。
  */
 function shapeStyle(shape: ShapeSpec): CSSProperties {
   return {
@@ -424,23 +421,13 @@ function shapeStyle(shape: ShapeSpec): CSSProperties {
     marginLeft: `${-shape.sizePx / 2}px`,
     marginTop: `${-shape.sizePx / 2}px`,
     opacity: shape.opacity,
-    rotate: `${shape.rotateDeg}deg`,
-    animationDuration: `${shape.spinSeconds}s`,
-    animationDelay: `${shape.spinDelaySeconds}s`,
-    animationDirection: shape.reverse ? 'reverse' : 'normal',
-  } as CSSProperties;
-}
-
-/** 内层：只做漂移（`transform: translate3d`），形状本体（描边/填充/圆角）在 CSS 里。 */
-function shapeBodyStyle(shape: ShapeSpec): CSSProperties {
-  return {
+    '--pi-shape-rotate': `${shape.rotateDeg}deg`,
+    '--pi-shape-spin': `${shape.spinSeconds}s`,
+    '--pi-shape-delay': `${shape.spinDelaySeconds}s`,
+    '--pi-shape-direction': shape.reverse ? 'reverse' : 'normal',
     // 漂移幅度 = 这首歌的固有幅度 × **当前这一句的** `--pi-immersive-drift`（0.55~1.35）。
-    // 换句时漂移关键帧的终点会变，幅度差最大 ~10px 且漂移周期是 30~60s，肉眼看不到跳变。
     '--pi-drift-x': `calc(${shape.driftXpx}px * var(--pi-immersive-drift))`,
     '--pi-drift-y': `calc(${shape.driftYpx}px * var(--pi-immersive-drift))`,
-    // 与自转同长同延迟：两个周期一致，形状不会一快一慢地「追」自己。
-    animationDuration: `${shape.spinSeconds}s`,
-    animationDelay: `${shape.spinDelaySeconds}s`,
   } as CSSProperties;
 }
 
@@ -559,24 +546,17 @@ export function ImmersiveBackground({
   // 没有 song.id 就当作「没有歌」，画面静止，绝不让种子随机数退化成 0 号歌的图形。
   const songId = song.id ?? 0;
   const hasSong = songId > 0;
-  /** 歌单/队列浮层整屏盖住播放页时，底层既不出帧也不参与烤图，等揭开后再补。 */
-  const covered = useUi((s) => s.openedPlaylist !== null || s.openedSongs !== null);
+  /** 整屏浮层盖住播放页时，底层既不出帧也不参与烤图；设置/搜索/指引也算。 */
+  const covered = useUi(
+    (s) =>
+      s.openedPlaylist !== null ||
+      s.openedSongs !== null ||
+      s.settingsOpen ||
+      s.searchOpen ||
+      s.guideOpen,
+  );
 
   const seed = useMemo(() => hashSeed(songId, 0x1eaf), [songId]);
-  /**
-   * 封面漂移的幅度与周期（用户第 9 轮第 5 条）：每首歌一组、确定性（同一首歌永远同一张图），
-   * 上限压在两层放大的余量之内（见 CSS 的 `pi-immersive-cover-drift`：1.14 倍 → 每边 7% 余量，
-   * 漂移最多 2.2%），所以 3px 模糊在四边透出的那圈半透明不会被带进画面。
-   * 与逐句变量分开：换行时这三个值**不变**，因此不会有动画相位跳变。
-   */
-  const coverDrift = useMemo(() => {
-    const rand = mulberry32(hashSeed(seed, 0x7c0a));
-    return {
-      x: `${(1 + rand() * 1.2).toFixed(2)}%`,
-      y: `${(0.8 + rand() * 1).toFixed(2)}%`,
-      seconds: `${(46 + rand() * 18).toFixed(1)}s`,
-    };
-  }, [seed]);
   const shapes = useMemo(() => buildShapes(seed), [seed]);
   const particles = useMemo(() => buildParticles(seed), [seed]);
   const chorus = useMemo(() => detectChorus(lines.map((line) => line.text)), [lines]);
@@ -783,12 +763,22 @@ export function ImmersiveBackground({
   useEffect(() => {
     if (!baseImage) {
       setCoverStack([]);
-      return;
+      return undefined;
     }
     setCoverStack((previous) =>
       previous[previous.length - 1] === baseImage ? previous : [...previous, baseImage].slice(-2),
     );
-  }, [baseImage]);
+    // 交叉淡入（封面海报档 0.4s、普通 1.5s）结束后就撤掉旧封面：opacity:0 的它仍带全屏
+    // filter 滤镜层，常驻 DOM 只会白占显存。只保留当前这张，不再永久留两份。
+    const timer = window.setTimeout(() => {
+      setCoverStack((previous) =>
+        previous.length <= 1 || previous[previous.length - 1] !== baseImage
+          ? previous
+          : previous.slice(-1),
+      );
+    }, coverPoster ? 500 : 1600);
+    return () => window.clearTimeout(timer);
+  }, [baseImage, coverPoster]);
   const activeCover = coverStack[coverStack.length - 1];
 
   const paused = !hasSong || hidden || covered || reducedMotion;
@@ -811,10 +801,6 @@ export function ImmersiveBackground({
     '--pi-immersive-aura': lineAura.toFixed(3),
     '--pi-immersive-drift': lineDrift.toFixed(3),
     '--pi-immersive-particle-boost': lineParticleBoost.toFixed(3),
-    // 封面漂移（按歌取，与上面逐句变量分开：换行时它们不变，所以不会有相位跳变）。
-    '--pi-cover-drift-x': coverDrift.x,
-    '--pi-cover-drift-y': coverDrift.y,
-    '--pi-cover-drift-s': coverDrift.seconds,
     '--pi-immersive-energy': energy.toFixed(3),
     '--pi-immersive-scale': energyToScale(energy).toFixed(3),
   } as CSSProperties;
@@ -843,20 +829,9 @@ export function ImmersiveBackground({
       aria-hidden="true"
     >
       <div className="pi-immersive__blur">
-        {/* 柔焦铺底：只提供环境色，不承担「认得出封面」。放在前面（DOM 序在下面）。 */}
-        {coverStack.map((src) => (
-          <img
-            key={`soft-${src}`}
-            className="pi-immersive__cover-soft"
-            data-active={src === activeCover ? 'true' : 'false'}
-            src={src}
-            alt=""
-            draggable={false}
-          />
-        ))}
-        {/* 可辨认的封面：blur(3px) + scale(1.14)，暗角与歌词遮罩在后面几层里。
-            自定义背景那一支不走这套「软化」：用户挑的图要看得清，裁切由 `playerBackgroundStyle`
-            写进 `--pi-cover-scale` 与 `object-position`（漂移动画的每一帧都吃那个变量）。 */}
+        {/* 封面：blur(3px) + scale(1.14)，暗角与歌词遮罩在后面几层里。
+            它铺满整屏且不透明；以前垫在下面的 56px 柔焦副本在稳态完全被它挡住，
+            只留一份即可。自定义背景不软化，裁切由 `playerBackgroundStyle` 写进变量。 */}
         {coverStack.map((src) => (
           <img
             key={src}
@@ -902,7 +877,6 @@ export function ImmersiveBackground({
             <div
               className="pi-immersive__shape-body"
               data-filled={shape.filled ? 'true' : 'false'}
-              style={shapeBodyStyle(shape)}
             />
           </div>
         ))}

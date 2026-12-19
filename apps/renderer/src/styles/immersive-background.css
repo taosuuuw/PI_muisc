@@ -7,7 +7,7 @@
  * 选择器、关键帧与算式都是在 PI 里按自己的变量体系写的（AGPL 边界见 docs/CREDITS.md）。
  *
  * 用户第 9 轮第 5 条之后是**六层**（自下而上）：
- * `__blur`（`__cover-soft` 柔焦铺底 + `__cover` 可辨认封面）→ `__wash` 底色洗染
+ * `__blur`（`__cover` 可辨认封面）→ `__wash` 底色洗染
  * → `__aura` 逐句情绪光晕 → `__shapes` 形状/粒子 → `__lyric-veil` 歌词区遮罩
  * → `__vignette` 暗角。
  *
@@ -42,10 +42,6 @@
   --pi-immersive-aura: 0.3;
   --pi-immersive-drift: 1;
   --pi-immersive-particle-boost: 1;
-  /* 封面漂移（用户第 9 轮第 5 条）：组件按歌曲种子覆盖这三个值（1~2.2% / 0.8~1.8% / 46~64s）。 */
-  --pi-cover-drift-x: 1.4%;
-  --pi-cover-drift-y: 1.1%;
-  --pi-cover-drift-s: 54s;
   /* 左光 A（封面主色）、第二种颜色 B（情绪色槽向 A 混 55%，避免撞色也避免发白）。 */
   --pi-immersive-light-a: var(--pi-immersive-accent, var(--pi-immersive-primary, #9db8ff));
   --pi-immersive-light-b: color-mix(
@@ -66,25 +62,9 @@
   position: absolute;
   inset: 0;
   /*
-   * 封面呼吸（用户本轮第 2 条）：「歌曲封面背景应该是会呼吸式浮动，而不是静止不动的」。
-   *
-   * 这棵子树原来只有封面自己那条 46~64 秒的漂移（平移 ≤2.2% + 缩放 ±1.5%）：周期比一首歌
-   * 还长、幅度只有一个像素级，看上去就是「不动」。所以把**呼吸**单独挂在两层的公共父节点上：
-   *   · 父层只做 scale、子层继续各自漂移 —— 两个 `transform` 分属两层，**可以叠加**；
-   *     写在同一层上的两条 transform 动画只会后者覆盖前者（所以不能挂到封面自己身上）。
-   *   · 8 秒走一趟、`alternate` ⇒ 16 秒一个完整呼吸；幅度 1 → 1.055，6% 出头的推拉肉眼
-   *     刚好读得出「在呼吸」，又不至于晃眼。
-   *   · **只放大不缩小**：父层若缩到 1 以下，四周会露出底色（封面自己那 1.14 倍余量是留给
-   *     漂移的，不该被这层吃掉）。
-   * 停帧与降级都沿用现成那两条（`[data-paused='true'] *` 与 `prefers-reduced-motion`）。
-   */
-  /*
-   * 内存优化（2026-11-07）：**呼吸从 scale 换成 opacity**。
-   *
-   * 这一层里装的是两张带 `filter: blur()` 的大图（56px / 3px），父层做 scale 时，
-   * 子层的栅格比例每帧都变，Chromium 只好每帧重新模糊整屏 —— 渲染进程的原生内存一路涨
-   * （实测播放页 200MB/分钟，隐藏窗口才会释放）。opacity 是纯合成属性，不触发重栅格，
-   * 「呼吸」的观感保留，逐帧成本归零。
+   * 封面呼吸挂在父层，只动 opacity：子层是带 3px blur 的全屏封面，父层做 scale 会让
+   * Chromium 每帧重新模糊整屏并不断分配原生内存。16s 一呼一吸（1 → 0.93）保留观感，
+   * opacity 是纯合成属性，不触发重栅格。停帧沿用 [data-paused] 与 reduced-motion。
    */
   animation: pi-immersive-cover-breathe 16s ease-in-out infinite alternate;
 }
@@ -96,35 +76,6 @@
   to {
     opacity: 0.93;
   }
-}
-
-/*
- * 柔焦铺底：模糊 56px、放大 1.8，只提供一层环境色与边缘过渡，不承担「认得出封面」。
- * 原来这层是 blur(40px) scale(1.5) 且是唯一的封面层，糊得看不出是哪张专辑——
- * 用户第 9 轮第 5 条要求「背景是这首歌的封面」，所以可辨认交给下面的 `__cover`。
- */
-.pi-immersive__cover-soft {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  filter: blur(56px) saturate(1.15);
-  /*
-   * 大尺寸、重模糊、缓慢漂移（用户第 9 轮第 5 条）。`--pi-cover-scale` 存在变量里是因为
-   * 漂移关键帧要把「放大」与「位移」叠在同一个 transform 上；负延迟让它与可辨认那层
-   * 错开相位，两层不会像一块布一样同步晃。
-   */
-  --pi-cover-scale: 1.8;
-  /*
-   * 漂移停掉：这条关键帧里既有平移也有缩放，而这张图是 56px 模糊 ——
-   * 每帧缩放都要把整屏重新模糊一遍。它本来只是「极其缓慢的色彩游移」，
-   * 静止之后观感差别很小，换来的是不再持续分配模糊中间图。
-   */
-  animation: none;
-  transform: scale(1.8);
-  opacity: 0;
-  transition: opacity 1.5s linear;
 }
 
 /*
@@ -140,9 +91,8 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  /* 与柔焦层同一套漂移关键帧，只是基准放大是 1.14（见关键帧里对「余量」的说明）。 */
+  /* 保留 1.14 倍余量给 3px 模糊溢出；封面静止，不做逐帧缩放（会重栅格化整屏）。 */
   --pi-cover-scale: 1.14;
-  /* 同上：3px 模糊 + 逐帧缩放同样要重栅格，代价比柔焦层小但没有理由留着。 */
   animation: none;
   transform: scale(1.14);
   opacity: 0;
@@ -159,23 +109,9 @@
   filter: blur(3px) saturate(1.06) brightness(0.9);
 }
 
-/* 只有栈顶那张是可见的；被顶下去的那张停在 0（不卸载），所以过渡期间不会出现空的背景。 */
+/* 当前封面全显；换歌时旧图在 opacity 过渡成 0 后被组件卸载（见 coverStack 的定时清理）。 */
 .pi-immersive__cover[data-active='true'] {
   opacity: 1;
-}
-
-/* 柔焦铺底在场时留一点透明度，让两种模糊叠出层次（可辨认那张不吃这条，它必须实）。 */
-.pi-immersive__cover-soft[data-active='true'] {
-  opacity: 0.9;
-}
-
-/*
- * 只有栈顶那张需要动。被顶下去的那张停在 opacity 0，让它也停帧——少一层全屏图的合成开销，
- * 换歌频繁时这点开销是白给的（它已经看不见了）。停帧保留当前帧，所以拉回来时不会跳。
- */
-.pi-immersive__cover:not([data-active='true']),
-.pi-immersive__cover-soft:not([data-active='true']) {
-  animation-play-state: paused;
 }
 
 /* ---- 第 2 层：底色洗染 ---- */
@@ -251,21 +187,23 @@
 
 .pi-immersive__shape {
   position: absolute;
-  /* 位置/尺寸/初始角/透明度/时长/延迟/方向全部由组件按歌曲种子写进内联样式，这里只管动画。 */
-  animation-name: pi-immersive-spin;
-  animation-timing-function: linear;
-  animation-iteration-count: infinite;
+  /* 位置/尺寸/透明度/周期/延迟/方向由组件按歌曲种子写成 CSS 变量，这里用同一条元素上的
+     rotate + translate 独立属性动画（一个合成层就能同时自转与漂移）。 */
+  rotate: var(--pi-shape-rotate, 0deg);
+  animation-name: pi-immersive-spin, pi-immersive-drift;
+  animation-duration: var(--pi-shape-spin), var(--pi-shape-spin);
+  animation-delay: var(--pi-shape-delay), var(--pi-shape-delay);
+  animation-direction: var(--pi-shape-direction, normal), normal;
+  animation-timing-function: linear, ease-in-out;
+  animation-iteration-count: infinite, infinite;
+  /* 漂移有延迟时保持起点；自转直接沿用元素上的静态 rotate。 */
+  animation-fill-mode: none, backwards;
 }
 
 .pi-immersive__shape-body {
   position: absolute;
   inset: 0;
   box-sizing: border-box;
-  animation-name: pi-immersive-drift;
-  animation-timing-function: ease-in-out;
-  animation-iteration-count: infinite;
-  /* 有延迟的形状在动画开始前保持起始帧，别在换歌瞬间集体「跳」一下。 */
-  animation-fill-mode: backwards;
 }
 
 /* 描边（rand >= 0.3）：1px 实描边 + 透明内部。
@@ -459,8 +397,7 @@
  * 「增加如图所示的歌曲封面背景显示风格……这个封面显示时不会有呼吸浮动是静止的」。
  *
  * 开启后（`.pi-immersive[data-cover-poster='true']`）：
- * 1. **整棵封面层静止** —— `__blur` 上那条 8s 的呼吸（scale 1→1.055）与封面自己那条
- *    46~64s 的漂移（translate ±2%）、以及 1.14 倍放大全部停掉；
+ * 1. **整棵封面层静止** —— `__blur` 上那条 16s 的呼吸与封面的 1.14 倍缩放全部停掉；
  * 2. 封面改成**印刷海报**：灰度 + 对比度拉高，再叠「双色」与「网点」两层（见组件里的注释）。
  *    这两层只在海报模式渲染，平时不占 DOM。
  *
@@ -473,8 +410,7 @@
   isolation: isolate;
 }
 
-.pi-immersive[data-cover-poster='true'] .pi-immersive__cover,
-.pi-immersive[data-cover-poster='true'] .pi-immersive__cover-soft {
+.pi-immersive[data-cover-poster='true'] .pi-immersive__cover {
   animation: none;
   transform: none;
 }
@@ -489,11 +425,6 @@
  */
 .pi-immersive[data-cover-poster='true'] .pi-immersive__cover {
   transition: opacity 0.4s linear;
-}
-
-/* 柔焦层会把海报糊掉，海报模式直接不要它。 */
-.pi-immersive[data-cover-poster='true'] .pi-immersive__cover-soft {
-  display: none;
 }
 
 /* 比暗/亮档那支「3px 软化」更强的一组：灰度 + 高反差才是印刷品的底子。 */
@@ -695,13 +626,13 @@ body:has(.pi-immersive[data-ambient='off']) .pi-home__stage {
 
 /* ---- 关键帧 ---- */
 
-/* 自转：初始角写在元素的 `rotate` 属性上（独立于 transform），所以这里从 0 转到 360 即可。 */
+/* 自转：从元素自己的初始角转到 +360°；`rotate` 是独立属性，与同一元素上的 `translate` 互不覆盖。 */
 @keyframes pi-immersive-spin {
   from {
-    transform: rotate(0deg);
+    rotate: var(--pi-shape-rotate, 0deg);
   }
   to {
-    transform: rotate(360deg);
+    rotate: calc(var(--pi-shape-rotate, 0deg) + 360deg);
   }
 }
 
@@ -713,19 +644,19 @@ body:has(.pi-immersive[data-ambient='off']) .pi-home__stage {
  */
 @keyframes pi-immersive-drift {
   0% {
-    transform: translate3d(0, 0, 0);
+    translate: 0 0;
   }
   25% {
-    transform: translate3d(var(--pi-drift-x), calc(var(--pi-drift-y) * -0.5), 0);
+    translate: var(--pi-drift-x) calc(var(--pi-drift-y) * -0.5);
   }
   50% {
-    transform: translate3d(0, calc(var(--pi-drift-y) * -1), 0);
+    translate: 0 calc(var(--pi-drift-y) * -1);
   }
   75% {
-    transform: translate3d(calc(var(--pi-drift-x) * -1), calc(var(--pi-drift-y) * -0.5), 0);
+    translate: calc(var(--pi-drift-x) * -1) calc(var(--pi-drift-y) * -0.5);
   }
   100% {
-    transform: translate3d(0, 0, 0);
+    translate: 0 0;
   }
 }
 
@@ -769,7 +700,6 @@ body:has(.pi-immersive[data-ambient='off']) .pi-home__stage {
   /* 颜色/姿态过渡留着（它不是「运动」），但缩短，避免换歌、换句时慢吞吞地 fading。 */
   .pi-immersive .pi-immersive__wash,
   .pi-immersive .pi-immersive__cover,
-  .pi-immersive .pi-immersive__cover-soft,
   .pi-immersive .pi-immersive__aura,
   .pi-immersive .pi-immersive__shapes,
   .pi-immersive .pi-immersive__shape-body,

@@ -58,9 +58,8 @@
   --pi-glass-bg-light: rgba(255, 255, 255, 0.38);
   --pi-glass-blur-light: blur(18px) saturate(1.4) brightness(1.03);
   --pi-glass-border-light: rgba(255, 255, 255, 0.7);
-  /* 底部进度条专用材质：亮档沿用现有透光白玻璃。 */
+  /* 底部进度条专用静态玻璃面（不做实时模糊，避免悬停长宽过渡时逐帧重模糊）。 */
   --pi-bar-bg: rgba(255, 255, 255, 0.38);
-  --pi-bar-blur: blur(18px) saturate(1.4) brightness(1.03);
   --pi-bar-border: rgba(255, 255, 255, 0.7);
   --pi-bar-shadow: var(--pi-glass-highlight), var(--pi-shadow-slots);
   --pi-glass-border: rgba(28, 39, 55, 0.13);
@@ -138,7 +137,6 @@
   --pi-glass-border-light: rgba(255, 255, 255, 0.18);
   /* 底部进度条专用：暗档深色烟熏玻璃，保留透底、色彩和玻璃高光，不压成死黑。 */
   --pi-bar-bg: rgba(12, 15, 20, 0.62);
-  --pi-bar-blur: blur(28px) saturate(1.5) brightness(0.92);
   --pi-bar-border: transparent;
   --pi-bar-shadow:
     0 2px 8px rgba(0, 0, 0, 0.35), 0 12px 32px rgba(0, 0, 0, 0.4), 0 24px 64px rgba(0, 0, 0, 0.42);

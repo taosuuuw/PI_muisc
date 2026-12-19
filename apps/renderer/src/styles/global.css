@@ -3072,10 +3072,10 @@ body:has(.pi-immersive) .pi-home__stage {
   max-width: min(188px, calc(100% - 44px));
   padding: 9px 9px 11px;
   border-radius: var(--pi-glass-radius);
-  /* 第十轮第 2 条（用户 m02362）：名片也是「透光玻璃」——底下沉浸式背景的颜色要透上来 */
+  /* 第十轮第 2 条：名片是「透光玻璃」——保留半透明底、描边、内高光与层次阴影。
+     不做实时 backdrop-filter：名片会整块位移/缩放、背后又是常驻动效背景，毛玻璃每帧重采样
+     正是卡片与进度条连续切换时掉帧的主因；静态透光面在观感上仍是同一块玻璃。 */
   background: var(--pi-glass-bg-light);
-  backdrop-filter: var(--pi-glass-blur-light);
-  -webkit-backdrop-filter: var(--pi-glass-blur-light);
   border: 1px solid var(--pi-glass-border-light);
   box-shadow: var(--pi-glass-highlight), var(--pi-shadow-slots);
   text-align: left;
@@ -3088,10 +3088,10 @@ body:has(.pi-immersive) .pi-home__stage {
   opacity: 0;
   pointer-events: none;
   transform: translateY(46px);
+  /* 阴影不做逐帧插值：hover 时直接换成悬停层次，省掉整块半透明面的重绘。 */
   transition:
     opacity 0.24s ease,
-    transform 0.34s cubic-bezier(0.22, 0.61, 0.36, 1),
-    box-shadow 0.34s cubic-bezier(0.32, 0.72, 0, 1);
+    transform 0.34s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 .pi-home__card:hover {
   box-shadow: var(--pi-glass-highlight), var(--pi-shadow-slots-hover);
@@ -3327,10 +3327,10 @@ body:has(.pi-immersive) .pi-home__stage {
   padding: 0;
   /* 药丸：999px 在任何高度下都是完美胶囊（悬停会往上长高 12px）。 */
   border-radius: 999px;
-  /* 进度条专用材质：亮档透光白玻璃，暗档近黑烟熏玻璃。
-     只写标准属性：重复写 -webkit- 时构建会把它合并成只剩前缀版，Electron 里模糊失效。 */
+  /* 进度条专用静态玻璃面：亮档透光白、暗档近黑烟熏。
+     不做实时 backdrop-filter：悬停时 width/height 正在滑，底面每帧重模糊会把展开拖卡；
+     静态半透明底 + 高光已保留原观感。 */
   background: var(--pi-bar-bg);
-  backdrop-filter: var(--pi-bar-blur);
   border: 1px solid var(--pi-bar-border);
   box-shadow: var(--pi-bar-shadow);
   /* 第十三轮第 3 条（用户 m04663）：「底部进度条部件在鼠标悬停时变大一点」——
@@ -3758,11 +3758,12 @@ body:has(.pi-immersive) .pi-home__stage {
    会让它顺着原路沉回去。
    注意 `[data-reveal='true']` 里把 opacity / pointer-events / transform 一起写死成「露出态」：
    动画只有 0.62s，跑完就得靠这三条撑着，否则会掉回基态（藏起来）。 */
+/* 关键帧只动 opacity / transform（合成属性）；阴影逐帧插值会逼浏览器反复重绘整张卡片，
+   与毛玻璃叠在一起就是可感知的掉帧，所以扩散光环不再写进关键帧。 */
 @keyframes pi-home-card-reveal {
   0% {
     opacity: 0;
     transform: translateY(46px) scale(0.96);
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--pi-primary) 55%, transparent);
   }
   55% {
     opacity: 1;
@@ -3771,7 +3772,6 @@ body:has(.pi-immersive) .pi-home__stage {
   100% {
     opacity: 1;
     transform: translateY(0) scale(1);
-    box-shadow: 0 0 0 16px color-mix(in srgb, var(--pi-primary) 0%, transparent);
   }
 }
 .pi-home__card[data-reveal='true'] {

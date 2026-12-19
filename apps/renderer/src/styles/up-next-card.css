@@ -188,8 +188,7 @@
   opacity: 0;
   transform: scale(0.84);
   pointer-events: none;
-  -webkit-backdrop-filter: blur(7px);
-  backdrop-filter: blur(7px);
+  /* 小圆键显隐本身在做 opacity / scale 过渡，不再叠实时模糊；深色半透明底已足够衬白图标。 */
   transition:
     opacity 0.18s ease,
     transform 0.18s cubic-bezier(0.22, 0.61, 0.36, 1),
