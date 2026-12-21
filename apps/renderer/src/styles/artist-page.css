@@ -229,6 +229,80 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 关注歌手：放在「关于歌手」简介下方，接替原来的身份标签位。
+   小号烟色毛玻璃药丸：只留一层均匀的半透明底色 + 强背景模糊，不描边、不叠内高光或渐变。
+   底色取自当前主题的文字色，暗色主题是透光暖灰，亮色主题自动变成浅墨色磨砂。 */
+.pi-artist__follow {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin: auto 0 0;
+  padding-top: 14px;
+}
+.pi-artist__follow-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 104px;
+  height: 34px;
+  padding: 0 15px 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--pi-text) 10%, transparent);
+  backdrop-filter: blur(36px) saturate(1.2);
+  -webkit-backdrop-filter: blur(36px) saturate(1.2);
+  box-shadow: 0 4px 14px rgba(6, 10, 16, 0.14);
+  color: var(--pi-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.18s ease,
+    box-shadow 0.18s ease,
+    transform 0.12s ease-out,
+    opacity 0.18s ease;
+}
+.pi-artist__follow-btn svg {
+  flex: none;
+}
+/* 已关注：同一块烟色毛玻璃再淡一档，只把亮度让给「还没关注」时。 */
+.pi-artist__follow-btn[data-artist-follow-state='followed'] {
+  background: color-mix(in srgb, var(--pi-text) 6%, transparent);
+  box-shadow: 0 3px 10px rgba(6, 10, 16, 0.1);
+  color: color-mix(in srgb, var(--pi-text) 78%, transparent);
+}
+.pi-artist__follow-btn:disabled {
+  cursor: default;
+  opacity: 0.78;
+}
+.pi-artist__follow-btn[data-artist-follow-state='pending'] {
+  opacity: 0.9;
+}
+.pi-artist__follow-btn[data-artist-follow-state='pending'] svg {
+  animation: pi-artist-follow-spin 0.9s linear infinite;
+}
+@keyframes pi-artist-follow-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.pi-artist__follow-hint {
+  max-width: 320px;
+  margin: 0;
+  color: var(--pi-text-sub);
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: left;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
 /* 正文：与头像之间留足呼吸空间，首屏专注头像；各分区之间用统一的大间距分隔。 */
 .pi-artist__content {
   position: relative;
@@ -290,23 +364,6 @@
   font-weight: 600;
   cursor: pointer;
   transition: background 0.16s ease;
-}
-.pi-artist__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: auto 0 0;
-  padding: 14px 0 0;
-  list-style: none;
-}
-.pi-artist__chips li {
-  padding: 5px 10px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--pi-primary) 11%, transparent);
-  color: var(--pi-primary-deep);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.2;
 }
 .pi-artist__latest-card {
   display: flex;
@@ -539,6 +596,15 @@
     background: rgba(18, 12, 16, 0.54);
     color: #fff;
   }
+  .pi-artist__follow-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--pi-text) 15%, transparent);
+    box-shadow: 0 6px 18px rgba(6, 10, 16, 0.18);
+  }
+  .pi-artist__follow-btn[data-artist-follow-state='followed']:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--pi-text) 10%, transparent);
+    box-shadow: 0 4px 12px rgba(6, 10, 16, 0.13);
+    color: var(--pi-text);
+  }
   .pi-artist__more:hover {
     background: color-mix(in srgb, var(--pi-primary) 9%, transparent);
   }
@@ -559,6 +625,7 @@
 
 .pi-artist__more:focus-visible,
 .pi-artist__toggle:focus-visible,
+.pi-artist__follow-btn:focus-visible,
 .pi-artist__latest-card:focus-visible {
   outline: 2px solid var(--pi-primary);
   outline-offset: 2px;
@@ -569,6 +636,10 @@
 }
 .pi-artist__toggle:active {
   transform: scale(0.96);
+  transition-duration: 0.1s;
+}
+.pi-artist__follow-btn:active:not(:disabled) {
+  transform: scale(0.965);
   transition-duration: 0.1s;
 }
 .pi-artist__latest-card:active {
@@ -633,6 +704,14 @@
   .pi-artist__ambient {
     display: none;
   }
+  .pi-artist__follow-btn {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: color-mix(in srgb, var(--pi-text) 14%, transparent);
+  }
+  .pi-artist__follow-btn[data-artist-follow-state='followed'] {
+    background: color-mix(in srgb, var(--pi-text) 8%, transparent);
+  }
   .pi-artist[data-artist-avatar='image'] .pi-artist__hero {
     background: linear-gradient(128deg, #211539 0%, #6d294c 46%, #c55b63 100%);
     padding: 34px 40px 36px;
@@ -653,11 +732,18 @@
   }
   .pi-artist__more,
   .pi-artist__toggle,
+  .pi-artist__follow-btn,
   .pi-artist__latest-card,
   .pi-artist__album-art,
   .pi-artist__album-art img,
   .pi-songpage-overlay--artist .pi-songpage__bar .pi-iconbtn {
     transition: none;
+  }
+  .pi-artist__follow-btn[data-artist-follow-state='pending'] svg {
+    animation: none;
+  }
+  .pi-artist__follow-btn:active:not(:disabled) {
+    transform: none;
   }
   .pi-songpage-overlay--artist .pi-songpage__bar .pi-iconbtn:active {
     transform: none;

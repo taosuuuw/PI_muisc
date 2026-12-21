@@ -112,3 +112,56 @@ describe('歌手档案与官方专辑', () => {
     await expect(empty.client.artistAlbums(1)).resolves.toEqual({ albums: [], hasMore: false });
   });
 });
+
+describe('关注歌手（账号同步）', () => {
+  function pagedClient(pages: unknown[]) {
+    const calls: { route: string; params: Record<string, unknown> }[] = [];
+    const client = new NcmClient({ getBaseUrl: () => 'http://127.0.0.1:1' });
+    client.call = async (route, params = {}) => {
+      calls.push({ route, params });
+      return pages[Math.min(calls.length - 1, pages.length - 1)];
+    };
+    return { client, calls };
+  }
+
+  it('把 data 当数组读，按实际条数推进 offset，第二页命中', async () => {
+    const fake = pagedClient([
+      { code: 200, data: [{ id: 1 }, { id: 2 }], hasMore: true, count: 5 },
+      { code: 200, data: [{ id: 3 }, { id: 4 }, { id: 5 }], hasMore: false, count: 5 },
+    ]);
+    await expect(fake.client.isArtistFollowed(4)).resolves.toBe(true);
+    expect(fake.calls).toEqual([
+      { route: '/artist/sublist', params: { limit: 100, offset: 0, total: 'true' } },
+      { route: '/artist/sublist', params: { limit: 100, offset: 2, total: 'true' } },
+    ]);
+  });
+
+  it('翻完没有就是没关注；缺 hasMore 时用 count 判断是否还有下一页', async () => {
+    const fake = pagedClient([
+      { code: 200, data: [{ id: 1 }], count: 2 },
+      { code: 200, data: [{ id: 2 }], count: 2 },
+    ]);
+    await expect(fake.client.isArtistFollowed(99)).resolves.toBe(false);
+    expect(fake.calls.map((c) => c.params.offset)).toEqual([0, 1]);
+    const empty = pagedClient([{ code: 200, data: [], hasMore: false, count: 0 }]);
+    await expect(empty.client.isArtistFollowed(1)).resolves.toBe(false);
+    expect(empty.calls).toHaveLength(1);
+  });
+
+  it('读列表失败要抛错，不能把「没读到」当成「没关注」', async () => {
+    const denied = pagedClient([{ code: 301, message: '需要登录' }]);
+    await expect(denied.client.isArtistFollowed(1)).rejects.toThrow('需要登录');
+  });
+
+  it('关注传 t=1、取消传 t=0，code=200 才算成功', async () => {
+    const ok = fakeClient({ '/artist/sub': { code: 200, message: 'success', data: null } });
+    await expect(ok.client.setArtistFollowed(96237339, true)).resolves.toBe(true);
+    await expect(ok.client.setArtistFollowed(96237339, false)).resolves.toBe(false);
+    expect(ok.calls).toEqual([
+      { route: '/artist/sub', params: { id: 96237339, t: 1 } },
+      { route: '/artist/sub', params: { id: 96237339, t: 0 } },
+    ]);
+    const failed = fakeClient({ '/artist/sub': { code: 301, message: '需要登录' } });
+    await expect(failed.client.setArtistFollowed(1, true)).rejects.toThrow('需要登录');
+  });
+});

@@ -8,6 +8,8 @@ import {
   EVT,
   INPUT_SCHEMAS,
   OUTPUT_SCHEMAS,
+  type ArtistFollowRequest,
+  type ArtistFollowState,
   type BackgroundCommitRequest,
   type BackgroundPickResult,
   type ListeningStats,
@@ -420,6 +422,16 @@ export function registerIpc(
   register<LikeCheckRequest, LikeState>(CH.ncmLikeCheck, async (payload) => {
     await requireNcm();
     return services.checkSongsLiked(payload.songIds);
+  });
+
+  register<{ id: number }, ArtistFollowState>(CH.ncmArtistFollowed, async (payload) => {
+    await requireNcm();
+    return services.checkArtistFollowed(payload.id);
+  });
+
+  register<ArtistFollowRequest, ArtistFollowState>(CH.ncmArtistFollow, async (payload) => {
+    await requireNcm();
+    return services.setArtistFollowed(payload.artistId, payload.follow);
   });
 
   /* ---------------- 登录 ---------------- */

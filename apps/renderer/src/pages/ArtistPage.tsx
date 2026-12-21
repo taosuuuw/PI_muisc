@@ -16,7 +16,14 @@ import {
   latestArtistAlbum,
 } from '../lib/artist-profile';
 import { coverAt } from '../lib/cover';
-import { useAccount, useArtistAlbums, useArtistProfile, useArtistSongs } from '../lib/queries';
+import {
+  useAccount,
+  useArtistAlbums,
+  useArtistFollowed,
+  useArtistProfile,
+  useArtistSongs,
+  useSetArtistFollowed,
+} from '../lib/queries';
 import { usePlayer } from '../state/player';
 import { useUi, type SongPageTarget } from '../state/ui';
 
@@ -51,6 +58,10 @@ export function ArtistPage({ target }: ArtistPageProps): ReactNode {
   const albumsQuery = useArtistAlbums(target.id, true, 100);
   const accountQuery = useAccount();
   const loggedIn = accountQuery.data?.loggedIn === true;
+  const userId = loggedIn ? accountQuery.data?.userId : undefined;
+  const followQuery = useArtistFollowed(target.id, userId);
+  const setFollow = useSetArtistFollowed(userId);
+  const openLogin = useUi((s) => s.openLogin);
   const favorites = useArtistFavorites(target.id, loggedIn);
   const play = usePlayer((s) => s.play);
   const openSongPage = useUi((s) => s.openSongPage);
@@ -71,7 +82,6 @@ export function ArtistPage({ target }: ArtistPageProps): ReactNode {
   const artistName = profile?.name ?? target.title;
   const avatarUrl = profile?.avatarUrl;
   const showAvatar = avatarUrl !== undefined && !avatarFailed;
-  const identities = profile?.identities ?? [];
   const bio = profile?.description ?? '';
   const bioLong = bio.length > ARTIST_BIO_COLLAPSE_AT;
   const visibleSongs = songsExpanded ? songs : songs.slice(0, HOT_SONGS_PREVIEW);
@@ -84,6 +94,56 @@ export function ArtistPage({ target }: ArtistPageProps): ReactNode {
   const officialTotal = albumsQuery.data?.total ?? albums.length;
   const contentReady = !songsQuery.isPending && !profileQuery.isPending && !albumsQuery.isPending;
   const ambientStyle = useArtistAmbient(avatarUrl, showAvatar);
+
+  // 关注歌手：状态以网易云账号为准；操作中锁住按钮，失败保留原状态并在按钮下说明原因。
+  const followed = loggedIn && followQuery.data?.followed === true;
+  const followChecking =
+    accountQuery.isPending || (loggedIn && (userId === undefined || followQuery.isPending));
+  const followUnknown =
+    loggedIn && !followChecking && followQuery.isError && followQuery.data === undefined;
+  const followPending = setFollow.isPending;
+  const followTarget = setFollow.variables?.follow;
+  const followState = followPending
+    ? 'pending'
+    : accountQuery.isPending
+      ? 'checking'
+      : !loggedIn
+        ? 'guest'
+        : followChecking
+          ? 'checking'
+          : followUnknown
+            ? 'unknown'
+            : followed
+              ? 'followed'
+              : 'unfollowed';
+  const followLabel = followPending
+    ? followTarget === false
+      ? '取消中…'
+      : '关注中…'
+    : followUnknown
+      ? '重新读取'
+      : followed
+        ? '已关注'
+        : '关注歌手';
+  const followIcon = followPending || followUnknown ? 'refresh' : followed ? 'check' : 'userPlus';
+  const followError = setFollow.isError && !followPending ? setFollow.error : null;
+  const followHint = followError
+    ? `${followTarget === false ? '取消关注' : '关注'}失败：${errorMessage(followError)}`
+    : followUnknown
+      ? '关注状态没读到，点一下重试'
+      : null;
+  const onFollowClick = (): void => {
+    if (!loggedIn) {
+      openLogin();
+      return;
+    }
+    if (followChecking || followPending) return;
+    if (followUnknown) {
+      void followQuery.refetch();
+      return;
+    }
+    setFollow.mutate({ artistId: target.id, follow: !followed });
+  };
 
   useEffect(() => setAvatarFailed(false), [avatarUrl]);
 
@@ -219,13 +279,38 @@ export function ArtistPage({ target }: ArtistPageProps): ReactNode {
                 <Icon name={bioExpanded ? 'chevronUp' : 'chevronDown'} size={15} />
               </button>
             ) : null}
-            {identities.length > 0 ? (
-              <ul className="pi-artist__chips" aria-label="音乐身份">
-                {identities.slice(0, 4).map((item) => (
-                  <li key={item}>{item}</li>
-                ))}
-              </ul>
-            ) : null}
+            <div className="pi-artist__follow">
+              <button
+                type="button"
+                className="pi-artist__follow-btn"
+                data-artist-follow="true"
+                data-artist-follow-state={followState}
+                aria-pressed={followed}
+                aria-busy={followChecking || followPending}
+                aria-label={followPending || followUnknown ? followLabel : undefined}
+                title={
+                  followState === 'guest'
+                    ? '登录后关注歌手'
+                    : followed
+                      ? '点击取消关注（与网易云账号同步）'
+                      : '关注这个歌手（与网易云账号同步）'
+                }
+                disabled={followChecking || followPending}
+                onClick={onFollowClick}
+              >
+                <Icon name={followIcon} size={15} />
+                <span>{followLabel}</span>
+              </button>
+              {followHint !== null ? (
+                <p
+                  className="pi-artist__follow-hint"
+                  data-artist-follow-hint="true"
+                  role={followError ? 'alert' : 'status'}
+                >
+                  {followHint}
+                </p>
+              ) : null}
+            </div>
           </section>
 
           <ArtistCarousel

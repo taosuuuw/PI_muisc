@@ -709,6 +709,68 @@ export class NcmClient {
   }
 
   /**
+   * 当前账号是否关注了这个歌手（`/artist/sublist`）。
+   *
+   * 上游没有「单歌手关注状态」查询，只能翻自己的关注列表对 id。实测返回
+   * `{ code, data: Artist[], hasMore, count }`（`data` 是数组，不是 `{ artists }`）；
+   * 每页按**实际返回条数**推进 offset——limit=30 时上游可能只给 29 条但 hasMore=true。
+   * 未登录/业务失败直接抛错，不把「读不到」伪装成「没关注」。
+   */
+  async isArtistFollowed(artistId: number): Promise<boolean> {
+    const limit = 100;
+    let offset = 0;
+    for (let page = 0; page < 200; page += 1) {
+      const raw = asRecord(
+        await this.call('/artist/sublist', { limit, offset, total: 'true' }),
+      );
+      const code = asNumber(raw?.['code']);
+      if (code !== 200) {
+        throw new NcmApiError(
+          extractMessage(raw) ?? '读取关注歌手列表失败（可能是未登录）',
+          '/artist/sublist',
+          code,
+        );
+      }
+      const items = asArray(raw?.['data']);
+      for (const item of items) {
+        if (asNumber(asRecord(item)?.['id']) === artistId) return true;
+      }
+      const next = offset + items.length;
+      const count = asNumber(raw?.['count']);
+      const hasMore = raw?.['hasMore'];
+      const more =
+        typeof hasMore === 'boolean'
+          ? hasMore
+          : count !== undefined
+            ? next < count
+            : items.length >= limit;
+      if (items.length === 0 || !more || (count !== undefined && next >= count)) return false;
+      offset = next;
+    }
+    throw new NcmApiError('关注歌手列表太长，暂时没能确认关注状态', '/artist/sublist');
+  }
+
+  /**
+   * 关注 / 取消关注歌手（`/artist/sub`，`t=1` 关注、`t=0` 取消）。
+   *
+   * 上游的 `artist_sublist` 实测有短暂延迟：关注成功后立刻回查可能还是旧列表，
+   * 所以这里以写接口自己的 `code === 200` 为准，由上层把目标状态写进缓存，不立刻回查。
+   */
+  async setArtistFollowed(artistId: number, follow: boolean): Promise<boolean> {
+    const raw = asRecord(await this.call('/artist/sub', { id: artistId, t: follow ? 1 : 0 }));
+    const code = asNumber(raw?.['code']);
+    const innerCode = asNumber(asRecord(raw?.['data'])?.['code']);
+    if (code !== 200 || (innerCode !== undefined && innerCode !== 200)) {
+      throw new NcmApiError(
+        extractMessage(raw) ?? '关注/取消关注歌手失败（可能是未登录）',
+        '/artist/sub',
+        code ?? innerCode,
+      );
+    }
+    return follow;
+  }
+
+  /**
    * 歌手官方专辑列表（含发行时间、官方曲目数、唱片公司）。
    * 内嵌路由是单数 `/artist/album`；`more` 缺失时按这一页是否装满推断下一页。
    */
