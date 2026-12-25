@@ -438,6 +438,11 @@ interface UiState {
   openSearch: () => void;
   closeSearch: () => void;
 
+  /** 「关注歌手」星系界面（功能菜单卡片打开）：圆形头像绕中心排列，可拖动换中心。 */
+  artistOrbitOpen: boolean;
+  openArtistOrbit: () => void;
+  closeArtistOrbit: () => void;
+
   /**
    * 界面风格（用户第十七轮第 1 条）：PI 圆键**向左划**在两套排版之间切换。
    * 左划不是「打开某张卡片」，而是把整套列表排版换掉——所以它住的不是
@@ -709,6 +714,18 @@ export const useUi = create<UiState>((set, get) => ({
   searchOpen: false,
   openSearch: () => set({ searchOpen: true, navOpen: false }),
   closeSearch: () => set({ searchOpen: false }),
+
+  artistOrbitOpen: false,
+  openArtistOrbit: () =>
+    set({
+      artistOrbitOpen: true,
+      navOpen: false,
+      searchOpen: false,
+      openedPlaylist: null,
+      openedSongs: null,
+      openedSongPage: null,
+    }),
+  closeArtistOrbit: () => set({ artistOrbitOpen: false }),
 
   settingsOpen: false,
   settingsTab: null,

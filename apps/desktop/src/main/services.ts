@@ -40,6 +40,7 @@ import {
   type CommentPage,
   type CommentLikeResult,
   type CommentPostResult,
+  type FollowedArtist,
   type LxPluginSummary,
   type Lyric,
   type QrCheckCode,
@@ -1042,6 +1043,12 @@ export class Services {
     await this.requireUserId();
     await this.ncm.setArtistFollowed(artistId, follow);
     return { followed: follow };
+  }
+
+  /** 当前账号关注的歌手列表：给功能菜单里的「关注歌手」轨道界面。需要登录。 */
+  async followedArtists(): Promise<{ artists: FollowedArtist[] }> {
+    await this.requireUserId();
+    return { artists: await this.ncm.followedArtists() };
   }
 
   /* ---------------------------------------------------------------- *

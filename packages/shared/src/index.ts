@@ -201,6 +201,13 @@ export interface ArtistProfile {
   mvCount?: number;
 }
 
+/** 当前账号关注的一位歌手（关注歌手星系里的圆形头像）。 */
+export interface FollowedArtist {
+  id: number;
+  name: string;
+  avatarUrl?: string;
+}
+
 /** 歌手官方专辑列表里的一张专辑。 */
 export interface ArtistAlbum {
   id: number;

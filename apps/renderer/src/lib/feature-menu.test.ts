@@ -9,13 +9,14 @@ import {
   DEFAULT_FEATURES,
   FEATURE_CATALOG,
   cardTierFor,
+  ensureFollowingCard,
   featureDefinition,
   nextInCycle,
   normalizeFeatures,
 } from './feature-menu';
 
 describe('目录', () => {
-  it('id 唯一，且主人点名的六项 + 心动模式 + 桌面透明都在', () => {
+  it('id 唯一，且主人点名的六项 + 心动模式 + 桌面透明 + 关注歌手都在', () => {
     const ids = FEATURE_CATALOG.map((definition) => definition.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids).toEqual([
@@ -27,17 +28,28 @@ describe('目录', () => {
       'background',
       'heartbeat',
       'transparent',
+      'following',
     ]);
   });
 
-  it('默认只有搜索', () => {
-    expect([...DEFAULT_FEATURES]).toEqual(['search']);
+  it('默认放搜索与关注歌手两张卡', () => {
+    expect([...DEFAULT_FEATURES]).toEqual(['search', 'following']);
     expect(normalizeFeatures(DEFAULT_FEATURES)).toEqual([...DEFAULT_FEATURES]);
   });
 
   it('featureDefinition 认 id、不认别的', () => {
     expect(featureDefinition('search')?.label).toBe('搜索');
     expect(featureDefinition('nope')).toBeNull();
+  });
+
+  it('关注歌手是一张换场卡：有标题、说明与图标', () => {
+    expect(featureDefinition('following')).toEqual({
+      id: 'following',
+      label: '关注歌手',
+      hint: '拖动头像，逛逛你关注的歌手',
+      icon: 'userPlus',
+      navigates: true,
+    });
   });
 });
 
@@ -64,6 +76,23 @@ describe('normalizeFeatures', () => {
 
   it('空数组就是空菜单', () => {
     expect(normalizeFeatures([])).toEqual([]);
+  });
+});
+
+describe('ensureFollowingCard（老配置迁移）', () => {
+  it('老菜单有卡且没满时把关注歌手补到末尾，原顺序不动', () => {
+    expect(ensureFollowingCard(['rain', 'search'])).toEqual(['rain', 'search', 'following']);
+    expect(ensureFollowingCard(['following', 'search'])).toEqual(['following', 'search']);
+  });
+
+  it('已经满 6 张或刻意清空时不硬塞，原样返回新数组', () => {
+    const full = ['search', 'rain', 'close', 'intro', 'performance', 'background'] as const;
+    expect(ensureFollowingCard([...full])).toEqual([...full]);
+    expect(ensureFollowingCard([])).toEqual([]);
+    const original = ['search'] as const;
+    const next = ensureFollowingCard(original);
+    expect(original).toEqual(['search']);
+    expect(next).not.toBe(original);
   });
 });
 

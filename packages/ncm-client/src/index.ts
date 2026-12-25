@@ -5,6 +5,7 @@ import type {
   Comment,
   CommentPage,
   CommentPostResult,
+  FollowedArtist,
   Lyric,
   LyricLine,
   LyricWord,
@@ -716,13 +717,13 @@ export class NcmClient {
    * 每页按**实际返回条数**推进 offset——limit=30 时上游可能只给 29 条但 hasMore=true。
    * 未登录/业务失败直接抛错，不把「读不到」伪装成「没关注」。
    */
-  async isArtistFollowed(artistId: number): Promise<boolean> {
+  private async walkArtistSublist(
+    visit: (entry: Record<string, unknown>) => boolean | void,
+  ): Promise<void> {
     const limit = 100;
     let offset = 0;
     for (let page = 0; page < 200; page += 1) {
-      const raw = asRecord(
-        await this.call('/artist/sublist', { limit, offset, total: 'true' }),
-      );
+      const raw = asRecord(await this.call('/artist/sublist', { limit, offset, total: 'true' }));
       const code = asNumber(raw?.['code']);
       if (code !== 200) {
         throw new NcmApiError(
@@ -731,23 +732,51 @@ export class NcmClient {
           code,
         );
       }
-      const items = asArray(raw?.['data']);
-      for (const item of items) {
-        if (asNumber(asRecord(item)?.['id']) === artistId) return true;
+      for (const item of asArray(raw?.['data'])) {
+        const entry = asRecord(item);
+        if (entry !== undefined && visit(entry) === true) return;
       }
+      const items = asArray(raw?.['data']);
       const next = offset + items.length;
       const count = asNumber(raw?.['count']);
       const hasMore = raw?.['hasMore'];
       const more =
-        typeof hasMore === 'boolean'
-          ? hasMore
-          : count !== undefined
-            ? next < count
-            : items.length >= limit;
-      if (items.length === 0 || !more || (count !== undefined && next >= count)) return false;
+        typeof hasMore === 'boolean' ? hasMore : count !== undefined ? next < count : items.length >= limit;
+      // 上游明确给了 hasMore 就以它为准（count 偶尔比实际少）；只有缺 hasMore 时才用 count 兜底。
+      if (items.length === 0 || !more) return;
       offset = next;
     }
-    throw new NcmApiError('关注歌手列表太长，暂时没能确认关注状态', '/artist/sublist');
+    throw new NcmApiError('关注歌手列表太长，暂时没能读完整', '/artist/sublist');
+  }
+
+  /** 当前账号是否关注了这个歌手：在关注列表里找到 id 就提前收工。 */
+  async isArtistFollowed(artistId: number): Promise<boolean> {
+    let found = false;
+    await this.walkArtistSublist((entry) => {
+      if (asNumber(entry['id']) !== artistId) return;
+      found = true;
+      return true;
+    });
+    return found;
+  }
+
+  /**
+   * 当前账号关注的歌手（按网易云列表顺序，全部翻完）。
+   * 头像升级 https 并取 320 尺寸；id/名字缺失或重复的条目跳过，不让一颗脏数据炸掉整页。
+   */
+  async followedArtists(): Promise<FollowedArtist[]> {
+    const seen = new Set<number>();
+    const artists: FollowedArtist[] = [];
+    await this.walkArtistSublist((entry) => {
+      const id = asNumber(entry['id']);
+      const name = asString(entry['name'])?.trim();
+      if (id === undefined || id <= 0 || !Number.isInteger(id) || !name || seen.has(id)) return;
+      seen.add(id);
+      const raw = asString(entry['picUrl']) ?? asString(entry['img1v1Url']);
+      const avatarUrl = coverUrl(raw, 320);
+      artists.push({ id, name, ...(avatarUrl === undefined ? {} : { avatarUrl }) });
+    });
+    return artists;
   }
 
   /**

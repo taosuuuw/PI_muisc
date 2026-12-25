@@ -164,4 +164,40 @@ describe('关注歌手（账号同步）', () => {
     const failed = fakeClient({ '/artist/sub': { code: 301, message: '需要登录' } });
     await expect(failed.client.setArtistFollowed(1, true)).rejects.toThrow('需要登录');
   });
+
+  it('followedArtists 翻完所有页，头像升级 https、取 320，脏条目与重复 id 被跳过', async () => {
+    const fake = pagedClient([
+      {
+        code: 200,
+        data: [
+          { id: 1, name: ' 乌托邦P ', picUrl: 'http://p3.music.126.net/a.jpg' },
+          { id: 2, name: '   ' },
+          { id: 1, name: '重复' },
+        ],
+        hasMore: true,
+        count: 3,
+      },
+      {
+        code: 200,
+        data: [
+          { id: 3, name: '月詠み', img1v1Url: 'https://p2.music.126.net/b.jpg' },
+          { id: 0, name: '无效' },
+          null,
+        ],
+        hasMore: false,
+        count: 3,
+      },
+    ]);
+    await expect(fake.client.followedArtists()).resolves.toEqual([
+      { id: 1, name: '乌托邦P', avatarUrl: 'https://p3.music.126.net/a.jpg?param=320y320' },
+      { id: 3, name: '月詠み', avatarUrl: 'https://p2.music.126.net/b.jpg?param=320y320' },
+    ]);
+    expect(fake.calls.map((c) => c.params.offset)).toEqual([0, 3]);
+    expect(fake.calls.every((c) => c.route === '/artist/sublist')).toBe(true);
+  });
+
+  it('followedArtists 读列表失败同样抛错，不返回半份假名单', async () => {
+    const denied = pagedClient([{ code: 301, message: '需要登录' }]);
+    await expect(denied.client.followedArtists()).rejects.toThrow('需要登录');
+  });
 });

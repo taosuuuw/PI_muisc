@@ -21,6 +21,7 @@ import type {
   CommentPage,
   CommentPostResult,
   DataStorageInfo,
+  FollowedArtist,
   LxPluginSummary,
   Lyric,
   LyricLine,
@@ -100,6 +101,14 @@ export const ArtistProfileSchema = z.object({
   songCount: z.number().optional(),
   mvCount: z.number().optional(),
 });
+
+export const FollowedArtistSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  avatarUrl: z.string().optional(),
+});
+
+export const FollowedArtistListSchema = z.object({ artists: z.array(FollowedArtistSchema) });
 
 export const ArtistAlbumSchema = z.object({
   id: z.number(),
@@ -1143,6 +1152,7 @@ export type _ArtistAlbumPageOk = AssertAssignable<
   z.infer<typeof ArtistAlbumPageSchema>,
   ArtistAlbumPage
 >;
+export type _FollowedArtistOk = AssertAssignable<z.infer<typeof FollowedArtistSchema>, FollowedArtist>;
 export type _RuntimeInfoOk = AssertAssignable<z.infer<typeof RuntimeInfoSchema>, RuntimeInfo>;
 export type _CapabilityOk = AssertAssignable<
   z.infer<typeof AccountCapabilitySchema>,
@@ -1261,6 +1271,8 @@ export const CH = {
   /** 歌手主页的公开档案与官方专辑（均为公开数据，不要求登录）。 */
   libraryArtistProfile: 'library:artist-profile',
   libraryArtistAlbums: 'library:artist-albums',
+  /** 当前账号关注的歌手列表（关注歌手星系的圆形头像数据）。 */
+  libraryFollowedArtists: 'library:followed-artists',
   libraryAlbumSongs: 'library:album-songs',
   libraryPlaylistTracks: 'library:playlist-tracks',
   libraryPlaylistCreate: 'library:playlist-create',
@@ -1451,6 +1463,8 @@ export interface RouteMap {
     input: z.input<typeof IdPageRequestSchema>;
     output: ArtistAlbumPage;
   };
+  /** 当前账号关注的歌手（全部翻完，按网易云顺序）。需要登录。 */
+  [CH.libraryFollowedArtists]: { input: void; output: { artists: FollowedArtist[] } };
   /** 专辑的曲目（用户第九轮第 2 条：点播放页名片里的专辑名）。 */
   [CH.libraryAlbumSongs]: {
     input: z.input<typeof IdPageRequestSchema>;
@@ -1637,6 +1651,7 @@ export const OUTPUT_SCHEMAS: Record<string, z.ZodType> = {
   [CH.libraryArtistSongs]: TrackPageSchema,
   [CH.libraryArtistProfile]: ArtistProfileSchema.nullable(),
   [CH.libraryArtistAlbums]: ArtistAlbumPageSchema,
+  [CH.libraryFollowedArtists]: FollowedArtistListSchema,
   [CH.libraryAlbumSongs]: TrackPageSchema,
   [CH.playerResolve]: PlayResolveResponseSchema,
   [CH.downloadsList]: DownloadListSchema,

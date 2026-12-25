@@ -513,8 +513,22 @@ export function useSetArtistFollowed(userId: number | undefined) {
       // 先停掉可能在途的重取（例如刚切回窗口触发的），免得它带着旧列表晚一步盖回来。
       void queryClient.cancelQueries({ queryKey: key, exact: true }).then(() => {
         queryClient.setQueryData(key, data);
+        // 关注歌手星系的名单跟着失效；下次打开（或已打开时）会重取最新关注列表。
+        void queryClient.invalidateQueries({ queryKey: ['library', 'followed-artists'] });
       });
     },
+  });
+}
+
+/** 当前账号关注的歌手列表（关注歌手星系的数据源）。每次打开界面都向网易云重取。 */
+export function useFollowedArtists(userId: number | undefined) {
+  const ready = typeof userId === 'number' && userId > 0;
+  return useQuery({
+    queryKey: ['library', 'followed-artists', userId ?? 0],
+    queryFn: () => invoke(CH.libraryFollowedArtists),
+    enabled: ready,
+    staleTime: 0,
+    refetchOnMount: 'always',
   });
 }
 

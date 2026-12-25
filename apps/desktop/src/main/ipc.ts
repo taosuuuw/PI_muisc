@@ -46,6 +46,7 @@ import {
   type CommentPage,
   type CommentPostResult,
   type DataStorageInfo,
+  type FollowedArtist,
   type Lyric,
   type PlayedTrack,
   type Playlist,
@@ -543,6 +544,11 @@ export function registerIpc(
       return services.ncm.artistAlbums(payload.id, payload.offset ?? 0, payload.limit ?? 50);
     },
   );
+
+  register<void, { artists: FollowedArtist[] }>(CH.libraryFollowedArtists, async () => {
+    await requireNcm();
+    return services.followedArtists();
+  });
 
   register<{ id: number; offset?: number; limit?: number }, TrackPage>(
     CH.libraryAlbumSongs,

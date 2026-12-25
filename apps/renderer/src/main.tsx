@@ -51,6 +51,8 @@ import './styles/song-list.css';
 import './styles/artist-page.css';
 // 歌手页顶部的「最新发行 / 已收藏歌曲」轮播：排在歌手页之后，复用其标题与卡片文字样式。
 import './styles/artist-carousel.css';
+// 功能菜单「关注歌手」打开的圆形头像星系。
+import './styles/artist-orbit.css';
 // 歌手页收藏轮播进入的完整「已收藏歌曲」二级页。
 import './styles/liked-songs.css';
 // 专辑页的暖棕玻璃材质：与快捷面板、歌手页共用令牌，仅作用于 --album 外壳。
