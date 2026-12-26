@@ -62,6 +62,7 @@ import {
 import { NcmClient } from '@pi/ncm-client';
 import type { Services } from './services.js';
 import { windowIsDesktopTransparent } from './window-flags.js';
+import { fetchLatestRelease, isNewerVersion, UPDATE_REPO, versionParts } from './update-check.js';
 
 /** 私人雷达一次取多少首。雷达内容每天变，30 首足够撑起一个区块。 */
 const RADAR_TRACK_LIMIT = 30;
@@ -123,36 +124,9 @@ function readGpuCrashes(): number {
   }
 }
 
-/**
- * 检查更新的上游仓库（GitHub release）。改仓库只改这一处。
- */
-const UPDATE_REPO = 'taosuuuw/PI_muisc';
 /** 一次检查的结果缓存 10 分钟：设置页可能被反复打开，没必要每次都打 GitHub。 */
 const UPDATE_CACHE_MS = 10 * 60 * 1000;
 let updateCache: { at: number; info: UpdateInfo } | null = null;
-
-/** 版本号切成数字段：`v0.9.10` → [0, 9, 10]；非数字段按 0 处理。 */
-function versionParts(value: string): number[] {
-  return value
-    .replace(/^v/i, '')
-    .split(/[.+-]/)
-    .map((part) => {
-      const parsed = Number.parseInt(part, 10);
-      return Number.isFinite(parsed) ? parsed : 0;
-    });
-}
-
-/** 语义化比较：latest 比 current 新就 true（只认主次修订三段，预发布后缀忽略）。 */
-function isNewerVersion(latest: string, current: string): boolean {
-  const next = versionParts(latest);
-  const now = versionParts(current);
-  for (let index = 0; index < Math.max(next.length, now.length); index += 1) {
-    const left = next[index] ?? 0;
-    const right = now[index] ?? 0;
-    if (left !== right) return left > right;
-  }
-  return false;
-}
 
 /**
  * 查一次 GitHub 上有没有新版本。
@@ -191,51 +165,22 @@ async function checkForUpdate(): Promise<UpdateInfo> {
     error: null,
   };
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6000);
-  try {
-    const response = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, {
-      signal: controller.signal,
-      headers: {
-        accept: 'application/vnd.github+json',
-        'user-agent': 'pi-desktop-update-check',
-      },
-    });
-    if (!response.ok) {
-      updateCache = {
-        at: Date.now(),
-        info: { ...base, error: `GitHub 返回 HTTP ${response.status}` },
-      };
-      return updateCache.info;
-    }
-    const body = (await response.json()) as {
-      tag_name?: unknown;
-      name?: unknown;
-      html_url?: unknown;
-      published_at?: unknown;
-    };
-    const tag = typeof body.tag_name === 'string' ? body.tag_name : '';
-    const latestVersion = tag.replace(/^v/i, '') || null;
-    const info: UpdateInfo = {
-      ...base,
-      latestVersion,
-      hasUpdate: latestVersion !== null && isNewerVersion(latestVersion, currentVersion),
-      releaseUrl: typeof body.html_url === 'string' ? body.html_url : null,
-      releaseName: typeof body.name === 'string' ? body.name : null,
-      publishedAt: typeof body.published_at === 'string' ? body.published_at : null,
-    };
-    updateCache = { at: Date.now(), info };
-    return info;
-  } catch (error) {
-    const aborted = error instanceof Error && error.name === 'AbortError';
-    updateCache = {
-      at: Date.now(),
-      info: { ...base, error: aborted ? '检查超时（网络不通？）' : '检查失败（网络不通？）' },
-    };
-    return updateCache.info;
-  } finally {
-    clearTimeout(timer);
+  const result = await fetchLatestRelease();
+  if (!result.ok) {
+    // 失败不缓存：网络或限流恢复后再点「检查更新」，应当立刻真的去问，而不是复读旧错误。
+    return { ...base, error: result.error };
   }
+  const release = result.release;
+  const info: UpdateInfo = {
+    ...base,
+    latestVersion: release.version,
+    hasUpdate: isNewerVersion(release.version, currentVersion),
+    releaseUrl: release.releaseUrl,
+    releaseName: release.releaseName,
+    publishedAt: release.publishedAt,
+  };
+  updateCache = { at: Date.now(), info };
+  return info;
 }
 
 /**

@@ -34,6 +34,9 @@
 | `ncm:comments` | `/comment/music?type=0`（首页另调 `/comment/hot?type=0&limit=15`） | 单曲评论：`{ songId, offset?, limit? }` → `{ total, hasMore, hot, comments }`。**不需要登录** |
 | `ncm:like` | `/like?id=&like='true'\|'false'` | 喜欢 / 取消喜欢：`{ songId, like }` → `{ liked: number[] }`（该曲最新状态）。**需要登录**。`like` 必须是字符串，`module/like.js` 靠 `query.like == 'false'` 判断 |
 | `ncm:like-check` | `/song/like/check`（不传 ids 时 `/user/account` 取 uid + `/likelist`） | 批量查已喜欢：`{ songIds: number[] }`（≤200）→ `{ liked: number[] }`。注意契约里假设的 `/song/like` 在内嵌 API 中不存在；不传 ids 时 uid 是 `/likelist` 的必选参数 |
+| `ncm:artist-followed` | `/artist/sublist?limit=100&offset=&total=true` | 当前账号是否关注了某位歌手：`{ id }` → `{ followed }`。上游返回 `{ data: Artist[], hasMore, count }`（`data` 是数组），按每页实际条数推进 offset 直到命中或翻完。**需要登录** |
+| `ncm:artist-follow` | `/artist/sub?id=&t=1\|0` | 关注 / 取消关注歌手：`{ artistId, follow }` → `{ followed }`（目标状态）。**需要登录**。实测上游 sublist 有约半秒延迟：成功后以写接口的 `code=200` 为准、不立刻回查，界面直接写缓存，等下次打开歌手页或切回窗口再向网易云重取 |
+| `library:followed-artists` | `/artist/sublist?limit=100&offset=&total=true`（逐页翻完） | 当前账号关注的歌手：`void` → `{ artists: { id, name, avatarUrl? }[] }`（按网易云顺序；头像升级 https 并取 320×320，坏条目与重复 id 跳过）。**需要登录**；功能菜单「关注歌手」星系的数据源 |
 | `ncm:lyric` | `/lyric/new?id=&lv=-1&kv=-1&tv=-1` | 单曲歌词：`{ songId }` → `{ lines, translated, hasLyric }`（`lines`/`translated` 各自按 `timeMs` 排好序，`hasLyric` 是必填的——纯音乐/未收录会返回「合法但没有歌词」，那不是错误）。**不需要登录**。**上游 yrc 的真实格式是「行首毫秒对 + 逐字括号组」**（`[16210,3460](16210,670,0)还(16880,410,0)没`），不是 `[mm:ss.xxx]`——解析器两种都认，且只在 yrc 解出 ≥1 行时采用它、否则回退 lrc |
 | `player:resolve` | **责任链**，见第二节 | `{ song, level? }` → `{ audio \| null, attempts, src? }`；`src` 是本机代理地址 |
 | `sources:list` | — | 每个音源的启用状态与健康度（失败 / 成功 / 未匹配 / 降级计数、降权剩余时间） |

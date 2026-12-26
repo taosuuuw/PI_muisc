@@ -181,7 +181,7 @@ components/RhineLayer.tsx        React 宿主：三层界面（DOM 浮层）+ �
 **为了让下一次直接定位到行，已加看门狗**（`startRendererWatchdog`，`apps/desktop/src/main/index.ts`）：
 每 4 秒探一次活；连续 3 次没回应就用 `webContents.debugger`（**进程内 CDP，不需开远程调试端口**）
 发 `Debugger.pause`，把调用栈（函数名 + 文件 + 行号）写进 **`%APPDATA%\pi\rhine-watchdog.log`**。
-`PI_WATCHDOG=0` 可关。**常规启动已验证**：14 秒后 5 个进程在、主窗口「PI」正常、stdout 无异常、看门狗日志不写（它只在卡死时写）。
+当时默认常开；后来实测常驻 `Debugger` 与 CPU 采样会拖慢正式运行，现已改为**默认关闭、仅排障时显式 `PI_WATCHDOG=1` 开启**。卡死定位仍写 `%APPDATA%\pi\rhine-watchdog.log`。
 
 ### 六之负六、换歌时的波浪（2026-10-21，已修）
 
