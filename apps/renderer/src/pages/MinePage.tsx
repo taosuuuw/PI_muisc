@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { Playlist, Song } from '@pi/shared';
 import { AsyncSection } from '../components/AsyncSection';
 // M5「下载与本地库」的渲染层入口：主进程侧的下载队列与本地库清单都已冻结
@@ -142,6 +150,20 @@ export function MinePage({ tab }: MinePageProps): ReactNode {
   const title = TITLES[tab];
 
   /**
+   * 进入「我的喜欢」时把主滚动容器同步归零。
+   *
+   * `.pi-main` 在歌单页与喜欢页之间是同一个节点；喜欢歌曲已有缓存时内容高度足够高，
+   * 歌单页留下的 scrollTop 会原样带进来，页头（也是封面飞行的落点）就被滚到屏幕外，
+   * 看起来歌单没有移到歌曲选择页里的对应位置。放在 layout effect 里：封面转场的
+   * `flushSync(update)` 会同步跑完它，新快照里目标封面仍在顶部该在的位置。
+   */
+  useLayoutEffect(() => {
+    if (tab !== 'like') return;
+    const main = document.querySelector<HTMLElement>('.pi-main:not(.pi-page-leaving)');
+    if (main !== null) main.scrollTop = 0;
+  }, [tab]);
+
+  /**
    * 玻璃底（主人第 8 轮第 3 条）：「我的喜欢、听过的歌的歌曲选择页如图2所示不透明，需要改成玻璃底」。
    *
    * 这两页的**竖排列表**（平凡风格）原来是整屏铺在底色上的一整块不透明板；改成：主区自己用
@@ -155,7 +177,11 @@ export function MinePage({ tab }: MinePageProps): ReactNode {
    * 先锋风格（队列拼贴）不套这一层：那面墙自己就是整屏内容，本来也没有底板。
    */
   const glassList = uiStyle !== 'avant' && (tab === 'like' || tab === 'recent');
-  const playingCover = coverAt(usePlayer((s) => s.currentSong?.album?.coverUrl), 640) ?? '';
+  const playingCover =
+    coverAt(
+      usePlayer((s) => s.currentSong?.album?.coverUrl),
+      640,
+    ) ?? '';
 
   /** 翻页拿到的所有喜歌（按页面顺序拼接；offset 由 hook 内部推进，这里不重排）。 */
   const likedSongs = useMemo(
@@ -451,7 +477,7 @@ export function MinePage({ tab }: MinePageProps): ReactNode {
              * 所以只有在「一首都没拿到」（首次加载就失败）时才把错误交给它，其余情况
              * 把话写在下面那行小字里，歌照旧留着。
              */
-            <>
+            <div className="pi-mine-like" data-mine-like="true" style={{ display: 'contents' }}>
               {/*
                * 左上角那枚**退出键**（主人第 12 轮第 2 条：「我的喜欢歌单在平凡风格下左上角
                * 缺失液态玻璃材质的退出键」）。和歌单浮层那枚同一套材质，热区靠近才浮现。
@@ -512,106 +538,109 @@ export function MinePage({ tab }: MinePageProps): ReactNode {
                 </div>
               </div>
 
-              <AsyncSection isPending={liked.isPending} error={likedSongs.length > 0 ? null : liked.error}>
-              {uiStyle === 'avant' ? (
-                /* 第十三轮第 7 条（用户 m04663）：歌单/列表改成队列拼贴。
+              <AsyncSection
+                isPending={liked.isPending}
+                error={likedSongs.length > 0 ? null : liked.error}
+              >
+                {uiStyle === 'avant' ? (
+                  /* 第十三轮第 7 条（用户 m04663）：歌单/列表改成队列拼贴。
                    `display: contents` 的外壳只用来挂滚轮监听，不产生盒子、不改布局。 */
-                <div
-                  className="pi-collage-shell"
-                  data-collage-shell="true"
-                  data-collage-entering={entering ? 'true' : 'false'}
-                  data-collage-loaded={likedSongs.length}
-                  data-collage-need-more={needMoreCount}
-                  data-collage-page-has-more={likedHasMore ? 'true' : 'false'}
-                  style={{ display: 'contents' }}
-                  onWheel={onCollageWheel}
-                  /* 第十八轮第 7 条：拖动拼贴 / 点格子播放时，搜索条自动升回顶部收起来。
+                  <div
+                    className="pi-collage-shell"
+                    data-collage-shell="true"
+                    data-collage-entering={entering ? 'true' : 'false'}
+                    data-collage-loaded={likedSongs.length}
+                    data-collage-need-more={needMoreCount}
+                    data-collage-page-has-more={likedHasMore ? 'true' : 'false'}
+                    style={{ display: 'contents' }}
+                    onWheel={onCollageWheel}
+                    /* 第十八轮第 7 条：拖动拼贴 / 点格子播放时，搜索条自动升回顶部收起来。
                      `display: contents` 只影响盒子，事件照样从格子上冒到这层。 */
-                  onPointerDown={closeSearch}
-                >
-                  {/* 用户 m02213 第 4 条：闸门放行前只挂骨架（与歌单详情同款，
+                    onPointerDown={closeSearch}
+                  >
+                    {/* 用户 m02213 第 4 条：闸门放行前只挂骨架（与歌单详情同款，
                       连标记都叫 `data-collage-loading`），放行后才是那面会自己长大的墙。
                       判据用只置真的 `preloadDone`（`likedCollageReady` 会来回翻，见上面的注释）。 */}
-                  {preloadDone ? (
-                    <SongCollage
-                      ref={collageRef}
-                      songs={visibleLikedSongs}
-                      onSelect={select}
-                      onEnterPlaying={enterPlaying}
-                      hasMore={likedHasMore}
-                      onNeedMore={needMore}
-                      /* 第十八轮第 6 条：这面墙自己在后台一批批长大，不用等用户拖到边上。 */
-                      autoMore
-                      /* 主人第 11 轮第 3 条：先锋档这一页原来一格删除键都没有（没传 `onRemove`），
+                    {preloadDone ? (
+                      <SongCollage
+                        ref={collageRef}
+                        songs={visibleLikedSongs}
+                        onSelect={select}
+                        onEnterPlaying={enterPlaying}
+                        hasMore={likedHasMore}
+                        onNeedMore={needMore}
+                        /* 第十八轮第 6 条：这面墙自己在后台一批批长大，不用等用户拖到边上。 */
+                        autoMore
+                        /* 主人第 11 轮第 3 条：先锋档这一页原来一格删除键都没有（没传 `onRemove`），
                          现在传上：编辑态下每格右上角浮现删除键，点了就是取消喜欢。 */
-                      onRemove={removeLiked}
-                      /* 用户第五轮第 9 条：边缘暗角。 */
-                      edgeVignette={edgeVignette}
-                    />
-                  ) : (
-                    <div className="pi-collage-skeleton" data-collage-loading="true">
-                      <span className="pi-collage-skeleton__text">
-                        {likedSongs.length > 0
-                          ? `正在铺开拼贴…已加载 ${likedSongs.length} 首`
-                          : '正在加载歌曲…'}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                /* 第十七轮第 ② 条：平凡风格下「我的喜欢」是一张竖排列表（image 3）。
+                        onRemove={removeLiked}
+                        /* 用户第五轮第 9 条：边缘暗角。 */
+                        edgeVignette={edgeVignette}
+                      />
+                    ) : (
+                      <div className="pi-collage-skeleton" data-collage-loading="true">
+                        <span className="pi-collage-skeleton__text">
+                          {likedSongs.length > 0
+                            ? `正在铺开拼贴…已加载 ${likedSongs.length} 首`
+                            : '正在加载歌曲…'}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  /* 第十七轮第 ② 条：平凡风格下「我的喜欢」是一张竖排列表（image 3）。
                    底栏这一页照旧常驻（见下面那段 `pi-collage-bar`），所以给列表垫出它的
                    高度，免得最后几行被药丸压住。 */
-                <div style={{ paddingBottom: 104 }}>
-                  <SongList
-                    songs={visibleLikedSongs}
-                    onSelect={select}
-                    /* 主人第 11 轮第 1 条：点封面进编辑态后，每行左边浮现删除键。 */
-                    editing={likeEditing}
-                    onRemove={removeLiked}
-                    emptyText="我喜欢的音乐还是空的。"
-                  />
-                </div>
-              )}
+                  <div style={{ paddingBottom: 104 }}>
+                    <SongList
+                      songs={visibleLikedSongs}
+                      onSelect={select}
+                      /* 主人第 11 轮第 1 条：点封面进编辑态后，每行左边浮现删除键。 */
+                      editing={likeEditing}
+                      onRemove={removeLiked}
+                      emptyText="我喜欢的音乐还是空的。"
+                    />
+                  </div>
+                )}
 
-              {/* 拼贴专属的搜索条：平凡列表不需要它（列表本来就能直接滚）。
+                {/* 拼贴专属的搜索条：平凡列表不需要它（列表本来就能直接滚）。
                   第十八轮第 7 条：退场动画期间（`searchClosing`）还要挂着，动画放完才卸载。 */}
-              {uiStyle === 'avant' && (searchOpen || searchClosing) ? (
-                <CollageSearchBar
-                  value={searchInput}
-                  note={searchNote}
-                  closing={searchClosing}
-                  onChange={locate}
-                  onClose={closeSearch}
-                />
-              ) : null}
+                {uiStyle === 'avant' && (searchOpen || searchClosing) ? (
+                  <CollageSearchBar
+                    value={searchInput}
+                    note={searchNote}
+                    closing={searchClosing}
+                    onChange={locate}
+                    onClose={closeSearch}
+                  />
+                ) : null}
 
-              {likedTotal !== undefined ? (
-                <p className="pi-page-sub" style={{ marginTop: 12 }}>
-                  {uiStyle === 'avant'
-                    ? `共 ${likedTotal} 首，已上墙 ${likedSongs.length} 首${
-                        likedHasMore ? '（还有更多，正在陆续上墙）' : ''
-                      }`
-                    : `共 ${likedTotal} 首，已加载 ${likedSongs.length} 首`}
-                  {liked.error ? '（有一页没拉到：接口繁忙，稍后会自动再试）' : ''}
-                </p>
-              ) : null}
+                {likedTotal !== undefined ? (
+                  <p className="pi-page-sub" style={{ marginTop: 12 }}>
+                    {uiStyle === 'avant'
+                      ? `共 ${likedTotal} 首，已上墙 ${likedSongs.length} 首${
+                          likedHasMore ? '（还有更多，正在陆续上墙）' : ''
+                        }`
+                      : `共 ${likedTotal} 首，已加载 ${likedSongs.length} 首`}
+                    {liked.error ? '（有一页没拉到：接口繁忙，稍后会自动再试）' : ''}
+                  </p>
+                ) : null}
 
-              {/* 用户 m03805 第 1 条（原来的「加载更多」按钮改成下滑自动加载）：按钮删掉，
+                {/* 用户 m03805 第 1 条（原来的「加载更多」按钮改成下滑自动加载）：按钮删掉，
                   只留这颗被动哨兵 —— 滚进预载区就自动要下一页（`likedAutoMoreRef`）。
                   `data-liked-loadmore` 从按钮挪到哨兵上：冒烟探针还按这个标记找这一块。 */}
-              {uiStyle !== 'avant' && likedHasMore ? (
-                <div
-                  className="pi-loadmore"
-                  data-liked-loadmore="true"
-                  data-auto-loadmore="true"
-                  ref={likedAutoMoreRef}
-                >
-                  {liked.isFetchingNextPage ? <span className="pi-page-sub">加载中…</span> : null}
-                </div>
-              ) : null}
-            </AsyncSection>
-            </>
+                {uiStyle !== 'avant' && likedHasMore ? (
+                  <div
+                    className="pi-loadmore"
+                    data-liked-loadmore="true"
+                    data-auto-loadmore="true"
+                    ref={likedAutoMoreRef}
+                  >
+                    {liked.isFetchingNextPage ? <span className="pi-page-sub">加载中…</span> : null}
+                  </div>
+                ) : null}
+              </AsyncSection>
+            </div>
           ) : null}
 
           {/* 第十八轮第 5/8/10 条：歌单页底栏 —— 与播放页同一条药丸（常态只留进度条，
@@ -637,11 +666,7 @@ export function MinePage({ tab }: MinePageProps): ReactNode {
                   }}
                 />
               ) : (
-                <PlaylistGrid
-                  playlists={minePlaylists}
-                  onOpen={openMinePlaylist}
-                  usesCoverTransition={(playlist) => !isLikedPlaylist(playlist)}
-                />
+                <PlaylistGrid playlists={minePlaylists} onOpen={openMinePlaylist} />
               )}
             </AsyncSection>
           ) : null}

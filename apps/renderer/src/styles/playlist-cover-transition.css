@@ -5,7 +5,8 @@
  */
 
 :root[data-vt-shared='playlist-cover'] .pi-listoverlay[data-playlist] .pi-detail__cover,
-:root[data-vt-shared='playlist-cover'] .pi-listoverlay[data-songs='daily'] .pi-songslist__cover {
+:root[data-vt-shared='playlist-cover'] .pi-listoverlay[data-songs='daily'] .pi-songslist__cover,
+:root[data-vt-shared='playlist-cover'] .pi-mine-like .pi-mine-hero .pi-detail__cover {
   view-transition-name: pi-playlist-cover;
 }
 
@@ -21,7 +22,8 @@
 
 /* 详情自己不再播整层淡入和纸张上浮，避免真实 DOM 与转场快照叠成两层动画。 */
 .pi-listoverlay[data-shared-cover-entered='true'],
-.pi-listoverlay[data-shared-cover-entered='true'] .pi-listoverlay__sheet {
+.pi-listoverlay[data-shared-cover-entered='true'] .pi-listoverlay__sheet,
+.pi-mine-like[data-shared-cover-entered='true'] {
   animation: none;
 }
 
@@ -44,17 +46,17 @@
 }
 
 /* 进入：封面飞完才放行文字与歌曲。等待期间先藏住，落位后同一条时间线上错峰入场。 */
-.pi-listoverlay[data-cover-settled='waiting'] .pi-detail__title,
-.pi-listoverlay[data-cover-settled='waiting'] .pi-songslist__title,
-.pi-listoverlay[data-cover-settled='waiting'] .pi-detail__heading .pi-page-sub,
-.pi-listoverlay[data-cover-settled='waiting'] .pi-songslist__hero .pi-page-sub,
-.pi-listoverlay[data-cover-settled='waiting'] .pi-detail .pi-songlist__item,
-.pi-listoverlay[data-cover-settled='waiting'] .pi-songslist .pi-songlist__item {
+[data-cover-settled='waiting'] .pi-detail__title,
+[data-cover-settled='waiting'] .pi-songslist__title,
+[data-cover-settled='waiting'] .pi-detail__heading .pi-page-sub,
+[data-cover-settled='waiting'] .pi-songslist__hero .pi-page-sub,
+[data-cover-settled='waiting'] .pi-mine-hero .pi-page-sub,
+[data-cover-settled='waiting'] .pi-songlist__item {
   opacity: 0;
 }
 /* 歌单名从封面左侧冲出：先蓄力压缩在封面边，向右越一点点再回弹就位。 */
-.pi-listoverlay[data-cover-settled='true'] .pi-detail__title,
-.pi-listoverlay[data-cover-settled='true'] .pi-songslist__title {
+[data-cover-settled='true'] .pi-detail__title,
+[data-cover-settled='true'] .pi-songslist__title {
   transform-origin: left center;
   animation: pi-playlist-title-burst 0.56s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
@@ -75,8 +77,9 @@
     transform: translateX(0) scaleX(1);
   }
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail__heading .pi-page-sub,
-.pi-listoverlay[data-cover-settled='true'] .pi-songslist__hero .pi-page-sub {
+[data-cover-settled='true'] .pi-detail__heading .pi-page-sub,
+[data-cover-settled='true'] .pi-songslist__hero .pi-page-sub,
+[data-cover-settled='true'] .pi-mine-hero .pi-page-sub {
   animation: pi-playlist-meta-in 0.34s cubic-bezier(0.22, 1, 0.36, 1) 0.2s both;
 }
 
@@ -92,55 +95,43 @@
 }
 
 /* 歌曲由标题下方依次向下淌入：越靠后的行出发越晚，像水流一层层涌出来。 */
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item,
-.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item {
+[data-cover-settled='true'] .pi-songlist__item {
   --pi-flow-index: 11;
   animation: pi-playlist-song-pour 0.56s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   animation-delay: calc(95ms + var(--pi-flow-index) * 42ms);
 }
 
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(1),
-.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(1) {
+[data-cover-settled='true'] .pi-songlist__item:nth-child(1) {
   --pi-flow-index: 0;
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(2),
-.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(2) {
+[data-cover-settled='true'] .pi-songlist__item:nth-child(2) {
   --pi-flow-index: 1;
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(3),
-.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(3) {
+[data-cover-settled='true'] .pi-songlist__item:nth-child(3) {
   --pi-flow-index: 2;
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(4),
-.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(4) {
+[data-cover-settled='true'] .pi-songlist__item:nth-child(4) {
   --pi-flow-index: 3;
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(5),
-.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(5) {
+[data-cover-settled='true'] .pi-songlist__item:nth-child(5) {
   --pi-flow-index: 4;
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(6),
-.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(6) {
+[data-cover-settled='true'] .pi-songlist__item:nth-child(6) {
   --pi-flow-index: 5;
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(7),
-.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(7) {
+[data-cover-settled='true'] .pi-songlist__item:nth-child(7) {
   --pi-flow-index: 6;
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(8),
-.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(8) {
+[data-cover-settled='true'] .pi-songlist__item:nth-child(8) {
   --pi-flow-index: 7;
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(9),
-.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(9) {
+[data-cover-settled='true'] .pi-songlist__item:nth-child(9) {
   --pi-flow-index: 8;
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(10),
-.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(10) {
+[data-cover-settled='true'] .pi-songlist__item:nth-child(10) {
   --pi-flow-index: 9;
 }
-.pi-listoverlay[data-cover-settled='true'] .pi-detail .pi-songlist__item:nth-child(11),
-.pi-listoverlay[data-cover-settled='true'] .pi-songslist .pi-songlist__item:nth-child(11) {
+[data-cover-settled='true'] .pi-songlist__item:nth-child(11) {
   --pi-flow-index: 10;
 }
 

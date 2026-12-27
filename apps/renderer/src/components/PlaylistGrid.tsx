@@ -7,8 +7,6 @@ import { Icon } from './Icons';
 export interface PlaylistGridProps {
   playlists: readonly Playlist[];
   onOpen: (playlist: Playlist) => void;
-  /** 点击是否进入歌单详情；不进详情的特殊卡（如我的喜欢）传 false 跳过封面共享过渡。 */
-  usesCoverTransition?: (playlist: Playlist) => boolean;
   /**
    * 网格**最前面**那张特殊卡（推荐歌单面的「每日推荐」）。
    *
@@ -18,12 +16,7 @@ export interface PlaylistGridProps {
   leading?: ReactNode;
 }
 
-export function PlaylistGrid({
-  playlists,
-  onOpen,
-  leading,
-  usesCoverTransition,
-}: PlaylistGridProps) {
+export function PlaylistGrid({ playlists, onOpen, leading }: PlaylistGridProps) {
   if (playlists.length === 0 && leading === undefined) {
     return <div className="pi-placeholder">这里还没有歌单。</div>;
   }
@@ -45,10 +38,6 @@ export function PlaylistGrid({
             data-playlist-count={playlist.trackCount}
             data-playlist-name={playlist.name}
             onClick={(event) => {
-              if (usesCoverTransition?.(playlist) === false) {
-                onOpen(playlist);
-                return;
-              }
               const cover = event.currentTarget.querySelector<HTMLElement>('.pi-plcard__cover');
               withPlaylistCoverTransition(cover, () => onOpen(playlist));
             }}
@@ -63,8 +52,7 @@ export function PlaylistGrid({
             )}
             <span className="pi-plcard__name">{playlist.name}</span>
             <span className="pi-plcard__meta">
-              {playlist.trackCount} 首
-              {playlist.creator ? ` · ${playlist.creator}` : ''}
+              {playlist.trackCount} 首{playlist.creator ? ` · ${playlist.creator}` : ''}
             </span>
           </button>
         );
