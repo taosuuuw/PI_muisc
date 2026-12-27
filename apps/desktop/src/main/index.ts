@@ -8701,12 +8701,17 @@ async function runUiSmoke(win: BrowserWindow): Promise<void> {
       } ${lyricWheelOk ? '✓' : '✗'}`,
     );
     // 截图前把右侧评论/信息抽屉收起来：歌词舞台在右半边，抽屉正好盖住它，而这张图要展示
-    // 第 5 条的「逐字点亮」。抽屉的关闭键在 `.pi-home__drawer-head` 里。
+    // 第 5 条的「逐字点亮」。评论面板点顶部横线收起（已无右上关闭键），信息面板仍点头部关闭键。
     await win.webContents.executeJavaScript(
       `(() => {
         const button = document.querySelector('.pi-home__drawer .pi-home__drawer-head .pi-iconbtn');
-        if (!button) return false;
-        button.click();
+        if (button) {
+          button.click();
+          return true;
+        }
+        const grip = document.querySelector('.pi-home__drawer[data-panel="comments"] .pi-home__drawer-grip');
+        if (!grip) return false;
+        grip.click();
         return true;
       })()`,
       true,

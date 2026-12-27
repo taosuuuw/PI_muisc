@@ -26,6 +26,7 @@ import { PiQuickPlaylistCard, PiQuickSettingsCard } from '../components/PiQuickP
 import type { QuickPlaylistItem } from '../components/PiQuickPanels';
 import { audioTooltip, claimedLabel, measuredLabel, sourceLabel } from '../lib/audio-label';
 import { coverAt } from '../lib/cover';
+import { useDrawerDrag } from '../lib/use-drawer-drag';
 import { artistNames, formatDuration } from '../lib/format';
 import { alignTranslations } from '../lib/lyric-align';
 import { progressTargetMs } from '../lib/progress';
@@ -1809,28 +1810,37 @@ function Lyrics({
 function Panel({ song }: { song: Song }): ReactNode {
   const panel = useUi((s) => s.homePanel);
   const setHomePanel = useUi((s) => s.setHomePanel);
+  const drag = useDrawerDrag(panel === 'comments', () => setHomePanel('none'));
   if (panel === 'none') return null;
   return (
-    <aside
-      className="pi-home__drawer"
-      data-panel={panel}
-      /* 评论面板滑动时不做实时模糊（构建器对标准属性只留了 -webkit 前缀，这里补死）。 */
-      style={
-        panel === 'comments'
-          ? { backdropFilter: 'none', WebkitBackdropFilter: 'none' }
-          : undefined
-      }
-    >
-      <header className="pi-home__drawer-head">
-        <h2>{panel === 'comments' ? '评论' : '歌曲信息'}</h2>
+    <aside ref={drag.drawerRef} className="pi-home__drawer" data-panel={panel}>
+      {panel === 'comments' ? (
         <button
           type="button"
-          className="pi-iconbtn"
-          onClick={() => setHomePanel('none')}
-          aria-label="关闭面板"
+          className="pi-home__drawer-grip"
+          data-comment-drag-handle="true"
+          title="向下拖动或点击收起评论"
+          aria-label="向下拖动或点击收起评论"
+          {...drag.handleProps}
         >
-          <Icon name="close" size={16} />
+          <span className="pi-home__drawer-grip-line" aria-hidden="true" />
         </button>
+      ) : null}
+      <header
+        className="pi-home__drawer-head"
+        {...(panel === 'comments' ? { onPointerDown: drag.handleProps.onPointerDown } : {})}
+      >
+        <h2>{panel === 'comments' ? '评论' : '歌曲信息'}</h2>
+        {panel === 'comments' ? null : (
+          <button
+            type="button"
+            className="pi-iconbtn"
+            onClick={() => setHomePanel('none')}
+            aria-label="关闭面板"
+          >
+            <Icon name="close" size={16} />
+          </button>
+        )}
       </header>
       <div className="pi-home__drawer-body">
         {panel === 'comments' ? (

@@ -3451,8 +3451,8 @@ body:has(.pi-immersive) .pi-home__stage {
   transition:
     opacity 0.14s ease,
     transform 0.24s cubic-bezier(0.34, 1.45, 0.64, 1),
-    /* 药丸张开、两颗键长出来和占位回收共用一条利落的缓出曲线，交互反馈更跟手。 */
-    margin 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    /* 药丸张开、两颗键长出来和占位回收共用一条利落的缓出曲线，交互反馈更跟手。 */ margin 0.2s
+      cubic-bezier(0.22, 1, 0.36, 1),
     color 0.16s ease,
     background 0.16s ease;
 }
@@ -4376,8 +4376,8 @@ body:has(.pi-immersive) .pi-home__stage {
   display: grid;
   grid-template-rows: auto 1fr;
   background: var(--pi-glass-sheen);
+  /* 只写标准 backdrop-filter：同时写 -webkit- 时压缩器只留下前缀版，Chromium 不认。 */
   backdrop-filter: var(--pi-glass-blur-strong);
-  -webkit-backdrop-filter: var(--pi-glass-blur-strong);
   border-left: 1px solid var(--pi-glass-border);
   /* 抽屉是贴着右边滑出来的，只圆左边两个角（folia 的面板圆角是 24px） */
   border-top-left-radius: var(--pi-glass-radius);
@@ -4406,21 +4406,74 @@ body:has(.pi-immersive) .pi-home__stage {
     transform: translate3d(0, 0, 0);
   }
 }
-/* 评论面板从左侧滑出并占住歌曲名片原来的位置；歌曲信息仍在右侧。 */
+/* 评论面板从左侧滑出；暖棕磨砂材质与快捷设置同一套，顶部留空、上两角圆润。 */
 .pi-home__drawer[data-panel='comments'] {
   left: 0;
   right: auto;
-  top: 0;
-  border: 0;
-  border-right: 1px solid var(--pi-glass-border);
-  border-radius: 0 var(--pi-glass-radius) var(--pi-glass-radius) 0;
-  /* 40px 的实时背景模糊在滑动时每帧都要重采样，是这一下卡顿的主因；
-     去掉模糊后补一层近乎不透明的底色，深色主题下也不会把歌词透出来。 */
-  background-color: color-mix(in srgb, var(--pi-bg) 88%, transparent);
-  background-image: var(--pi-glass-sheen);
+  top: 24px;
+  bottom: 0;
+  grid-template-rows: auto auto 1fr;
+  background: var(--pi-quick-settings-bg);
+  border: 1px solid var(--pi-glass-border);
+  border-bottom: 0;
+  border-radius: var(--pi-glass-radius) var(--pi-glass-radius) 0 0;
+  animation: pi-drawer-in-left 0.22s ease backwards;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.pi-home__drawer[data-panel='comments'][data-drag-used='true'] {
+  animation: none;
+}
+.pi-home__drawer[data-panel='comments'][data-dragging='true'] {
+  animation: none;
+  transition: none;
   backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  animation-name: pi-drawer-in-left;
+}
+.pi-home__drawer[data-panel='comments'][data-dismissing='true'] {
+  animation: none;
+  transform: translate3d(0, 100%, 0);
+  transition: transform 0.22s cubic-bezier(0.4, 0, 1, 1);
+  backdrop-filter: none;
+  pointer-events: none;
+}
+.pi-home__drawer-grip {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  appearance: none;
+  background: transparent;
+  color: inherit;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.pi-home__drawer-grip:focus-visible {
+  outline: 2px solid var(--pi-glass-border);
+  outline-offset: -6px;
+}
+.pi-home__drawer[data-panel='comments'] .pi-home__drawer-head {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.pi-home__drawer[data-dragging='true'] .pi-home__drawer-grip,
+.pi-home__drawer[data-dragging='true'] .pi-home__drawer-head {
+  cursor: grabbing;
+}
+.pi-home__drawer-grip-line {
+  width: 96px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(6, 10, 16, 0.62);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pi-home__drawer[data-panel='comments'] {
+    animation: none;
+    transition: none;
+  }
 }
 .pi-home__drawer-head {
   display: flex;
