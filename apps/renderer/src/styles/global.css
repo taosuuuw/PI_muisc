@@ -2269,9 +2269,6 @@ html[data-desktop-cover='true'] * {
   padding: 10px 8px;
   border-radius: 10px;
 }
-.pi-comment:hover {
-  background: var(--pi-bg-subtle);
-}
 .pi-comment__avatar {
   width: 34px;
   height: 34px;

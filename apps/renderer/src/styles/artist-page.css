@@ -1,12 +1,16 @@
 /* Apple Music 式歌手主页：只属于 ArtistPage 的 `.pi-artist*` 命名空间，不影响专辑页。 */
-/* 外层与快捷面板共用暖棕磨砂玻璃；根节点只叠低比例头像色，给玻璃染色，不额外提亮。 */
+/* 外层是歌手页专用的厚毛玻璃；根节点只叠低比例头像色，给玻璃染色，不额外提亮。 */
+.pi-songpage-overlay--artist {
+  background: var(--pi-songpage-veil-bg);
+  backdrop-filter: var(--pi-songpage-veil-blur);
+}
 .pi-songpage-overlay--artist .pi-songpage-overlay__box {
   position: relative;
   grid-template-rows: minmax(0, 1fr);
   width: min(760px, 100%);
-  background: var(--pi-quick-settings-bg);
-  backdrop-filter: var(--pi-glass-blur-strong);
-  -webkit-backdrop-filter: var(--pi-glass-blur-strong);
+  background: var(--pi-songpage-glass-bg);
+  /* 仅 Electron/Chromium：只写标准属性，避免构建把成对声明合并成 -webkit- 后失效。 */
+  backdrop-filter: var(--pi-songpage-glass-blur);
   box-shadow: var(--pi-glass-highlight), var(--pi-glass-shadow);
 }
 .pi-songpage-overlay--artist .pi-songpage__bar {
@@ -697,16 +701,15 @@
   }
 }
 @media (prefers-reduced-transparency: reduce) {
+  .pi-songpage-overlay--artist,
   .pi-songpage-overlay--artist .pi-songpage-overlay__box {
     backdrop-filter: none;
-    -webkit-backdrop-filter: none;
   }
   .pi-artist__ambient {
     display: none;
   }
   .pi-artist__follow-btn {
     backdrop-filter: none;
-    -webkit-backdrop-filter: none;
     background: color-mix(in srgb, var(--pi-text) 14%, transparent);
   }
   .pi-artist__follow-btn[data-artist-follow-state='followed'] {

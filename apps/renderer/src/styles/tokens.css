@@ -65,6 +65,12 @@
   --pi-glass-border: rgba(28, 39, 55, 0.13);
   --pi-glass-blur: blur(24px);
   --pi-glass-blur-strong: blur(40px);
+  /* 歌手页 / 专辑页专用毛玻璃：底比快捷面板更厚、模糊更足，
+     底下的沉浸封面只透出一层柔和色光，不再看清内容。 */
+  --pi-songpage-glass-bg: rgba(236, 240, 247, 0.92);
+  --pi-songpage-glass-blur: blur(64px);
+  --pi-songpage-veil-bg: color-mix(in srgb, var(--pi-bg) 32%, transparent);
+  --pi-songpage-veil-blur: blur(28px) saturate(1.06);
   --pi-glass-radius: 24px;
   --pi-glass-shadow: 0 24px 64px rgba(25, 38, 58, 0.16);
   --pi-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
@@ -130,6 +136,10 @@
   --pi-quick-item-hover-bg: rgba(255, 243, 235, 0.06);
   --pi-quick-item-active-bg: rgba(255, 243, 235, 0.15);
   --pi-glass-border: rgba(255, 255, 255, 0.12);
+  --pi-songpage-glass-bg: rgba(34, 26, 24, 0.94);
+  --pi-songpage-glass-blur: blur(64px);
+  --pi-songpage-veil-bg: color-mix(in srgb, var(--pi-bg) 34%, transparent);
+  --pi-songpage-veil-blur: blur(28px) saturate(1.06);
   /* 第十轮第 2 条（用户 m02362）：暗档的「透光玻璃」，同亮档只给播放页常驻
      控件（左下名片 / 悬浮球）用。底色几乎透明，靠 `saturate` 把底下的封面色拉出来。 */
   --pi-glass-bg-light: rgba(20, 26, 36, 0.34);

@@ -1,11 +1,15 @@
 /*
- * 专辑二级页的材质（SongPageOverlay 的 --album 修饰）：与快捷面板、歌手页统一。
+ * 专辑二级页的材质（SongPageOverlay 的 --album 修饰）：与歌手页共用厚毛玻璃令牌。
  * 只覆盖专辑页自己的外层玻璃和内部控件；不改布局尺寸，也不影响 .pi-liked。
  */
+.pi-songpage-overlay--album {
+  background: var(--pi-songpage-veil-bg);
+  backdrop-filter: var(--pi-songpage-veil-blur);
+}
 .pi-songpage-overlay--album .pi-songpage-overlay__box {
-  background: var(--pi-quick-settings-bg);
-  backdrop-filter: var(--pi-glass-blur-strong);
-  -webkit-backdrop-filter: var(--pi-glass-blur-strong);
+  background: var(--pi-songpage-glass-bg);
+  /* 仅 Electron/Chromium：只写标准属性，避免构建把成对声明合并成 -webkit- 后失效。 */
+  backdrop-filter: var(--pi-songpage-glass-blur);
   box-shadow: var(--pi-glass-highlight), var(--pi-glass-shadow);
 }
 
@@ -41,7 +45,6 @@
   background: var(--pi-glass-bg-quick-item);
   color: var(--pi-text-sub);
   backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 .pi-songpage-overlay--album .pi-songpage__cover {
   border: 0;
@@ -49,9 +52,9 @@
 }
 
 @media (prefers-reduced-transparency: reduce) {
+  .pi-songpage-overlay--album,
   .pi-songpage-overlay--album .pi-songpage-overlay__box {
     backdrop-filter: none;
-    -webkit-backdrop-filter: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
