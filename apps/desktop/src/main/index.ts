@@ -16953,10 +16953,10 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
     /*
      * **用户 m02213 第 1 条**：「圆球不能拖拽到暗槽一端，我希望可以拖拽到一端」。
      *
-     * 同一次按住里走两腿（球心行程上限 58 = 槽长 78 − 槽宽 38.88/2，见 PiQuickOrb 的
+     * 同一次按住里走两腿（球心行程上限 46，槽两端各包一个贴球圆头，见 PiQuickOrb 的
      * `ORB_GROOVE_SLIDE_MAX`）：
      *   ① 只划 12px → `data-quick-orb-slide` 只走一小截，末端图标仍全亮（`data-quick-orb-icon-fade` 近 1）；
-     *   ② 一路划到 90px（远超上限）→ slide 必须顶到 56 以上，图标必须淡到 0.1 以下
+     *   ② 一路划到 90px（远超上限）→ slide 必须顶到 46，图标必须淡到 0.1 以下
      *      （球身正好把槽末端那半个圆头填满，不许再被那枚图标挡在外面）。
      * 抓两个属性：`data-quick-orb-slide`（球心滑出去多少 px）、`data-quick-orb-icon-fade`（图标透明度）。
      */
@@ -16994,10 +16994,10 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
         await moveHeldPoint(win, ox + 90, oy, -88, 0, 5);
         await moveHeldPoint(win, ox + 2, oy, 0, -96, 4);
         await releaseQuickOrb(win);
-        r23EndOk = end.slide >= 56 && end.fade <= 0.1 && near.slide <= 20 && near.fade >= 0.9;
+        r23EndOk = end.slide >= 46 && end.fade <= 0.1 && near.slide <= 20 && near.fade >= 0.9;
         r23EndInfo =
           `轻划 12px：slide=${near.slide} fade=${near.fade.toFixed(2)}（要求 slide≤20、图标还亮）` +
-          `｜一路划到底（90px）：slide=${end.slide} fade=${end.fade.toFixed(2)}（要求 slide≥56、fade≤0.1）`;
+          `｜一路划到底（90px）：slide=${end.slide} fade=${end.fade.toFixed(2)}（要求 slide≥46、fade≤0.1）`;
       }
     }
     console.info(
@@ -17080,8 +17080,8 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
     /*
      * **用户 m04407 第 4 条**：「圆球的拖拽动画划到暗槽的末端才触发对应功能（歌曲选择页之类）」。
      * 这一条把「触发」的条件从「超过 28px 的方向阈值」改成「球已经滑到暗槽末端（slide 顶到
-     * `ORB_GROOVE_SLIDE_MAX` = 58）」，所以判据也要分两半：
-     *   ① **负半**（这里）：按住球只划 40px —— 过了方向锁的 24px、但离槽末端 58px 还差得远 ——
+     * `ORB_GROOVE_SLIDE_MAX` = 46）」，所以判据也要分两半：
+     *   ① **负半**（这里）：按住球只划 40px —— 过了方向锁的 24px、但离槽末端 46px 还差 6px ——
      *      松手之后六块浮层**不许**出现，球也要照旧收掉（松手即收是用户 m00736 第 2 条的契约）；
      *   ② **正半**：紧接着的 ② 上划六块用的是一路划到底（`swipeQuickOrb(win, 0, -90)`），
      *      那条现在同时也就证明了「划到末端照样开」。
@@ -17097,7 +17097,7 @@ rightOpacity: last === undefined ? '' : getComputedStyle(last).opacity,
       } else {
         const ox = Math.round(orb.x);
         const oy = Math.round(orb.y);
-        // 40px：过 24px 的方向锁，但只走 40/58 ≈ 69% 的行程，球身没碰到槽末端那半个圆头。
+        // 40px：过 24px 的方向锁，但只走 40/46 ≈ 87% 的行程，球身没到达槽末端圆头圆心。
         await moveHeldPoint(win, ox, oy, 0, -40, 4);
         await releaseQuickOrb(win);
         await delay(320);

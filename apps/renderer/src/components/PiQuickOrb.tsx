@@ -72,7 +72,7 @@ export type { QuickSwipeDirection, QuickSwipeLatch };
  * 「圆球的拖拽动画划到暗槽的末端才触发对应功能（歌曲选择页之类）」。
  * 旧规则只问 `quickSwipeDirection` 的 28px 方向阈值过没过：球划出去一小段（哪怕只走完
  * 暗槽行程的一半）松手就开卡。现在松手那一刻球必须**已经抵在暗槽末端**——`grooveSlide`
- * 把行程夹在 `[0, ORB_GROOVE_SLIDE_MAX]` 里，所以「抵到末端」就是 `slide === 58`（球身正好
+ * 把行程夹在 `[0, ORB_GROOVE_SLIDE_MAX]` 里，所以「抵到末端」就是 `slide === 46`（球身正好
  * 填满槽末端那半个圆头，见下面 `ORB_GROOVE_SLIDE_MAX` 那一段几何推导）。
  * 半程松手＝这一次拖拽没选中任何方向，**什么卡片都不开**。
  * 判定取的是**松手那一刻**球在槽里的位置（`slideRef`，跟着指针走的最后一次采样），所以
@@ -111,20 +111,19 @@ const ORB_RADIUS = 18;
 /**
  * 球能在暗槽里滑多远（px，用户 m00001 第 1 条；行程按用户 m00736 第 2 条缩短后的槽重算）。
  *
- * 上限 = **一直滑到槽末端那半个圆头里**（用户 m02213 第 1 条：「圆球不能拖拽到暗槽一端，
- * 我希望可以拖拽到一端」）：
- *   槽长 `--pi-orb-slot-len` = 78px；槽的横截面 `--pi-orb-groove-w` = 36 × 1.08 = 38.88px；
- *   槽末端圆头的**圆心**离球心 78 − 38.88/2 = 58.56px —— 球心滑到这里，球身正好把那个圆头
- *   填满，也就是「拖到了暗槽的一端」；拖动中的球半径是 18 × 1.08 = 19.44px。
- * 末端那枚图标（`--pi-orb-flat-inset` = 58.56px）正好压在行程最后 22px 上，所以不再像旧版
- * 那样把球挡在图标外面（旧上限 28 = 图标近边 47.56 − 球半径 19.44），改成球靠近时让图标
- * 渐隐（`--pi-orb-icon-fade`，见下面 `iconFade` 与 `quick-orb.css`），球照旧滑到底。
+ * 上限 = **球心滑到槽末端圆头的圆心**（`--pi-orb-slot-travel` = 46px）：
+ *   槽两端各包一个圆头（半径 = 拖动球半径 36 × 1.08 / 2 = 19.44px），槽总长 84.88px；
+ *   球在起点与 46px 处都与圆头同心，全程不露到槽外；滑到 46px 时盖住末端图标
+ *   （图标落在前圆头圆心，球靠近时渐隐，见 `iconFade` 与 `quick-orb.css`）。
  */
-const ORB_GROOVE_SLIDE_MAX = 58;
+const ORB_GROOVE_SLIDE_MAX = 46;
 
-/** 图标开始渐隐 / 完全隐没的行程（px）：球心越过 30 就压到图标近边，50 左右整枚盖住。 */
-const ORB_ICON_FADE_FROM = 30;
-const ORB_ICON_FADE_TO = 50;
+/** 图标开始渐隐 / 完全隐没的行程（px）：球心到 20 开始压到图标近边，36 时整枚盖住。 */
+const ORB_ICON_FADE_FROM = 20;
+const ORB_ICON_FADE_TO = 36;
+
+/** 球在槽里每滑 1px 自转的角度（度）：滑满全程 46px 正好滚一圈。 */
+const ORB_ROLL_DEG_PER_PX = 360 / ORB_GROOVE_SLIDE_MAX;
 
 /** 球逼近槽末端时末端图标的透明度：1 = 全亮，0 = 全隐。 */
 function grooveIconFade(slide: number): number {
@@ -171,7 +170,7 @@ export interface PiQuickOrbProps {
   /**
    * 划过球体时回调，方向已由 `quickSwipeDirection` 判好（对角线不会回调）。
    *
-   * 用户 m04407 第 4 条：**只有球已经滑到暗槽末端**（松手那一刻 `slide === 58`）才会回调；
+   * 用户 m04407 第 4 条：**只有球已经滑到暗槽末端**（松手那一刻 `slide === 46`）才会回调；
    * 半程松手、或抵到末端但位移在对角模糊区（`quickSwipeDirection` 返回 `null`）时都不回调。
    */
   onSwipe: (direction: QuickSwipeDirection) => void;
@@ -304,6 +303,30 @@ export function PiQuickOrb({
    */
   const slideRef = useRef(0);
 
+  /** 入场过渡开关：先让首帧初始 transform 落到画面上，再置 true；中途松手才能从当前位置接续。 */
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setOpen(true), 24);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  /** pointermove 可能一帧来很多次：React 状态按 16ms 合批；判定与松手读的仍是同步更新的 ref。 */
+  const moveTimerRef = useRef(0);
+  const flushMoveFrame = (): void => {
+    moveTimerRef.current = 0;
+    setLatch(latchRef.current);
+    setSlide(slideRef.current);
+  };
+  const scheduleMoveFlush = (): void => {
+    if (moveTimerRef.current !== 0) return;
+    moveTimerRef.current = window.setTimeout(flushMoveFrame, 16);
+  };
+  const cancelMoveFrame = (): void => {
+    if (moveTimerRef.current === 0) return;
+    window.clearTimeout(moveTimerRef.current);
+    moveTimerRef.current = 0;
+  };
+
   // Esc 收回：和悬浮球的老习惯一致。
   useEffect(() => {
     if (!onDismiss) return undefined;
@@ -336,6 +359,7 @@ export function PiQuickOrb({
    */
   useEffect(() => {
     if (!follow) return;
+    cancelMoveFrame();
     const base = baseRef.current;
     origin.current = { pointerId: follow.pointerId, x: base.x, y: base.y };
     // 新的一次拖拽从「没锁、没倾向」开始（用户 m00002 第 3 条）。
@@ -351,6 +375,7 @@ export function PiQuickOrb({
   const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>): void => {
     // 鼠标只认左键；触摸/触控笔没有 button 语义（button === 0）。
     if (event.pointerType === 'mouse' && event.button !== 0) return;
+    cancelMoveFrame();
     origin.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
     // 按下 = 新的一次拖拽 ⇒ 方向锁清空（用户 m00002 第 3 条）。
     latchRef.current = QUICK_SWIPE_UNLOCKED;
@@ -387,7 +412,6 @@ export function PiQuickOrb({
       // 这段还能反悔），到 24px 把候选钉成锁定方向；锁上之后只有「回到基准点 24px 以内」能解开。
       const next = quickSwipeLatch(latchRef.current, dx, dy);
       latchRef.current = next;
-      setLatch(next);
       // 用户 m00001 第 1 条：基准点不动，只把位移投影到槽当前指的那一轴，算出球在槽里滑到哪。
       // 用 `next.trend`（锁定后 = 锁定方向）而不是原始趋势：锁成 right 之后再往左拖，
       // `grooveSlide` 会把负位移夹到 0，球只是退回槽底，不会被推向反方向的槽。
@@ -395,12 +419,14 @@ export function PiQuickOrb({
       // 用户 m04407 第 4 条：state 管重渲染，ref 管「松手那一刻读得到」——`onUp` 同在这个
       // 依赖数组为 `[]` 的 effect 里，闭包里的 `slide` 永远是首帧那份，判不出到没到末端。
       slideRef.current = nextSlide;
-      setSlide(nextSlide);
+      // 高频 pointermove 按 16ms 合批再刷 React；判定与松手读的 ref 已同步更新。
+      scheduleMoveFlush();
     };
     const onUp = (event: PointerEvent): void => {
       const start = origin.current;
       if (!start || start.pointerId !== event.pointerId) return;
       origin.current = null;
+      cancelMoveFrame();
       latchRef.current = QUICK_SWIPE_UNLOCKED;
       setLatch(QUICK_SWIPE_UNLOCKED);
       // 用户 m04407 第 4 条：判据是**松手这一刻**球在暗槽里的位置，所以在把它清零之前先读下来。
@@ -438,6 +464,7 @@ export function PiQuickOrb({
       const start = origin.current;
       if (!start || start.pointerId !== event.pointerId) return;
       origin.current = null;
+      cancelMoveFrame();
       latchRef.current = QUICK_SWIPE_UNLOCKED;
       setLatch(QUICK_SWIPE_UNLOCKED);
       // 用户 m04407 第 4 条：取消这一路不判方向、也不开卡，行程照旧清干净（ref 与 state 一起）。
@@ -451,6 +478,7 @@ export function PiQuickOrb({
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);
     return () => {
+      cancelMoveFrame();
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
@@ -468,6 +496,10 @@ export function PiQuickOrb({
   const sledY = active === 'down' ? slide : active === 'up' ? -slide : 0;
   // 用户 m02213 第 1 条：球滑得到槽末端了，末端那枚图标得让路——球越近越淡（`grooveIconFade`）。
   const iconFade = grooveIconFade(slide);
+  // 球在槽里滚动：右/下顺时针、左/上逆时针，角度随行程按比例累计，停手即停。
+  const rollSign =
+    active === 'right' || active === 'down' ? 1 : active === 'left' || active === 'up' ? -1 : 0;
+  const rollDeg = rollSign * slide * ORB_ROLL_DEG_PER_PX;
 
   return (
     <div
@@ -480,6 +512,7 @@ export function PiQuickOrb({
       data-quick-orb-drag={pressing ? 'true' : 'false'}
       data-quick-orb-style={uiStyle}
       data-quick-orb-leaving={leaving ? 'true' : 'false'}
+      data-quick-orb-open={open ? 'true' : 'false'}
       data-quick-orb-slide={Math.round(slide)}
       data-quick-orb-icon-fade={iconFade.toFixed(2)}
       style={
@@ -487,6 +520,7 @@ export function PiQuickOrb({
           left: `${position.left}px`,
           top: `${position.top}px`,
           '--pi-orb-icon-fade': String(iconFade),
+          '--pi-orb-roll': `${rollDeg}deg`,
         } as CSSProperties
       }
     >
@@ -530,7 +564,6 @@ export function PiQuickOrb({
           onPointerDown={onPointerDown}
           onContextMenu={(event) => event.preventDefault()}
         >
-          <span className="pi-quick-orb__ball-glow" aria-hidden="true" />
           {/*
             球心的品牌字：主人本轮第 2 条把应用图标改成「蓝底白 π」，这里跟着换成数学里的 π
             （原来是与图标同款的字母 PI）。单字素 ⇒ CSS 那边把为两个字母留的字距去掉了。
