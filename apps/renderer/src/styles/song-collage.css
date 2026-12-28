@@ -167,6 +167,11 @@
   background-repeat: repeat;
   mix-blend-mode: soft-light;
 }
+/* 静态观感保留；只有按住移动整墙时撤掉这层全屏软光混合（实测最大只差 4/255 灰阶），
+   避免每帧把移动中的世界层与颗粒重新混合。松手立即恢复。 */
+.pi-collage[data-collage-dragging]::after {
+  display: none;
+}
 
 /**
  * ③ 3D 姿态层**已删除**（第十五轮第 1 条加上，主人本轮第 3 条要求撤掉）。
@@ -220,14 +225,12 @@
    */
   transform: translate(-50%, -50%);
   /* ③ 静置不挂 will-change / transition：位置、尺寸与落影的切换不逐帧重排或重画。 */
-  /**
-   * folia 的入场是「Metro 磁贴对角波」：起点在视口左上角，按曼哈顿格数延迟 0.03s/格、
-   * 封顶 0.34s，从上方 90px 落下并淡入。它原本是 framer-motion 的弹簧
-   * （`stiffness 360 / damping 24`），这里用一条带轻微回弹的贝塞尔近似，
-   * 不引入动画库；延迟由几何层算好放在 `--pi-collage-delay` 上。
-   */
+  /* 入场只给首帧真正可见的格；之后首次拖到或离开再回来的格带 --landed，直接显示最终态。 */
   animation: pi-collage-land 520ms cubic-bezier(0.22, 1.12, 0.36, 1) backwards;
   animation-delay: var(--pi-collage-delay, 0s);
+}
+.pi-collage__item--landed {
+  animation: none;
 }
 
 @keyframes pi-collage-land {
@@ -710,8 +713,8 @@
     rgba(255, 255, 255, 0.06) 52%,
     rgba(255, 255, 255, 0.1)
   );
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  /* 实时模糊只给真正浮出的那一颗（见下方 hover/focus 与触屏档）；平时 40 多颗 opacity:0
+     的删除键不再各自占一个 backdrop-filter 合成层。 */
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.18),
     0 2px 8px rgba(6, 10, 16, 0.28);
@@ -731,6 +734,11 @@
 .pi-collage__remove:focus-visible {
   opacity: 1;
   transform: scale(1);
+  backdrop-filter: blur(14px);
+}
+/* 按住拖动时整面墙在动，任何删除键都不保留实时模糊（含按下瞬间还悬停着的那一颗）。 */
+.pi-collage[data-collage-dragging] .pi-collage__item .pi-collage__remove {
+  backdrop-filter: none;
 }
 
 .pi-collage__remove:hover {
@@ -757,5 +765,6 @@
   .pi-collage__remove {
     opacity: 1;
     transform: none;
+    backdrop-filter: blur(14px);
   }
 }

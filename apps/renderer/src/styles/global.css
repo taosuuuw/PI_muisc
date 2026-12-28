@@ -2269,9 +2269,6 @@ html[data-desktop-cover='true'] * {
   padding: 10px 8px;
   border-radius: 10px;
 }
-.pi-comment:hover {
-  background: var(--pi-bg-subtle);
-}
 .pi-comment__avatar {
   width: 34px;
   height: 34px;
@@ -3072,10 +3069,10 @@ body:has(.pi-immersive) .pi-home__stage {
   max-width: min(188px, calc(100% - 44px));
   padding: 9px 9px 11px;
   border-radius: var(--pi-glass-radius);
-  /* 第十轮第 2 条（用户 m02362）：名片也是「透光玻璃」——底下沉浸式背景的颜色要透上来 */
+  /* 第十轮第 2 条：名片是「透光玻璃」——保留半透明底、描边、内高光与层次阴影。
+     不做实时 backdrop-filter：名片会整块位移/缩放、背后又是常驻动效背景，毛玻璃每帧重采样
+     正是卡片与进度条连续切换时掉帧的主因；静态透光面在观感上仍是同一块玻璃。 */
   background: var(--pi-glass-bg-light);
-  backdrop-filter: var(--pi-glass-blur-light);
-  -webkit-backdrop-filter: var(--pi-glass-blur-light);
   border: 1px solid var(--pi-glass-border-light);
   box-shadow: var(--pi-glass-highlight), var(--pi-shadow-slots);
   text-align: left;
@@ -3088,10 +3085,10 @@ body:has(.pi-immersive) .pi-home__stage {
   opacity: 0;
   pointer-events: none;
   transform: translateY(46px);
+  /* 阴影不做逐帧插值：hover 时直接换成悬停层次，省掉整块半透明面的重绘。 */
   transition:
     opacity 0.24s ease,
-    transform 0.34s cubic-bezier(0.22, 0.61, 0.36, 1),
-    box-shadow 0.34s cubic-bezier(0.32, 0.72, 0, 1);
+    transform 0.34s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 .pi-home__card:hover {
   box-shadow: var(--pi-glass-highlight), var(--pi-shadow-slots-hover);
@@ -3327,10 +3324,10 @@ body:has(.pi-immersive) .pi-home__stage {
   padding: 0;
   /* 药丸：999px 在任何高度下都是完美胶囊（悬停会往上长高 12px）。 */
   border-radius: 999px;
-  /* 进度条专用材质：亮档透光白玻璃，暗档近黑烟熏玻璃。
-     只写标准属性：重复写 -webkit- 时构建会把它合并成只剩前缀版，Electron 里模糊失效。 */
+  /* 进度条专用静态玻璃面：亮档透光白、暗档近黑烟熏。
+     不做实时 backdrop-filter：悬停时 width/height 正在滑，底面每帧重模糊会把展开拖卡；
+     静态半透明底 + 高光已保留原观感。 */
   background: var(--pi-bar-bg);
-  backdrop-filter: var(--pi-bar-blur);
   border: 1px solid var(--pi-bar-border);
   box-shadow: var(--pi-bar-shadow);
   /* 第十三轮第 3 条（用户 m04663）：「底部进度条部件在鼠标悬停时变大一点」——
@@ -3451,8 +3448,8 @@ body:has(.pi-immersive) .pi-home__stage {
   transition:
     opacity 0.14s ease,
     transform 0.24s cubic-bezier(0.34, 1.45, 0.64, 1),
-    /* 药丸张开、两颗键长出来和占位回收共用一条利落的缓出曲线，交互反馈更跟手。 */
-    margin 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    /* 药丸张开、两颗键长出来和占位回收共用一条利落的缓出曲线，交互反馈更跟手。 */ margin 0.2s
+      cubic-bezier(0.22, 1, 0.36, 1),
     color 0.16s ease,
     background 0.16s ease;
 }
@@ -3758,11 +3755,12 @@ body:has(.pi-immersive) .pi-home__stage {
    会让它顺着原路沉回去。
    注意 `[data-reveal='true']` 里把 opacity / pointer-events / transform 一起写死成「露出态」：
    动画只有 0.62s，跑完就得靠这三条撑着，否则会掉回基态（藏起来）。 */
+/* 关键帧只动 opacity / transform（合成属性）；阴影逐帧插值会逼浏览器反复重绘整张卡片，
+   与毛玻璃叠在一起就是可感知的掉帧，所以扩散光环不再写进关键帧。 */
 @keyframes pi-home-card-reveal {
   0% {
     opacity: 0;
     transform: translateY(46px) scale(0.96);
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--pi-primary) 55%, transparent);
   }
   55% {
     opacity: 1;
@@ -3771,7 +3769,6 @@ body:has(.pi-immersive) .pi-home__stage {
   100% {
     opacity: 1;
     transform: translateY(0) scale(1);
-    box-shadow: 0 0 0 16px color-mix(in srgb, var(--pi-primary) 0%, transparent);
   }
 }
 .pi-home__card[data-reveal='true'] {
@@ -4376,8 +4373,8 @@ body:has(.pi-immersive) .pi-home__stage {
   display: grid;
   grid-template-rows: auto 1fr;
   background: var(--pi-glass-sheen);
+  /* 只写标准 backdrop-filter：同时写 -webkit- 时压缩器只留下前缀版，Chromium 不认。 */
   backdrop-filter: var(--pi-glass-blur-strong);
-  -webkit-backdrop-filter: var(--pi-glass-blur-strong);
   border-left: 1px solid var(--pi-glass-border);
   /* 抽屉是贴着右边滑出来的，只圆左边两个角（folia 的面板圆角是 24px） */
   border-top-left-radius: var(--pi-glass-radius);
@@ -4406,21 +4403,74 @@ body:has(.pi-immersive) .pi-home__stage {
     transform: translate3d(0, 0, 0);
   }
 }
-/* 评论面板从左侧滑出并占住歌曲名片原来的位置；歌曲信息仍在右侧。 */
+/* 评论面板从左侧滑出；暖棕磨砂材质与快捷设置同一套，顶部留空、上两角圆润。 */
 .pi-home__drawer[data-panel='comments'] {
   left: 0;
   right: auto;
-  top: 0;
-  border: 0;
-  border-right: 1px solid var(--pi-glass-border);
-  border-radius: 0 var(--pi-glass-radius) var(--pi-glass-radius) 0;
-  /* 40px 的实时背景模糊在滑动时每帧都要重采样，是这一下卡顿的主因；
-     去掉模糊后补一层近乎不透明的底色，深色主题下也不会把歌词透出来。 */
-  background-color: color-mix(in srgb, var(--pi-bg) 88%, transparent);
-  background-image: var(--pi-glass-sheen);
+  top: 24px;
+  bottom: 0;
+  grid-template-rows: auto auto 1fr;
+  background: var(--pi-quick-settings-bg);
+  border: 1px solid var(--pi-glass-border);
+  border-bottom: 0;
+  border-radius: var(--pi-glass-radius) var(--pi-glass-radius) 0 0;
+  animation: pi-drawer-in-left 0.22s ease backwards;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.pi-home__drawer[data-panel='comments'][data-drag-used='true'] {
+  animation: none;
+}
+.pi-home__drawer[data-panel='comments'][data-dragging='true'] {
+  animation: none;
+  transition: none;
   backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  animation-name: pi-drawer-in-left;
+}
+.pi-home__drawer[data-panel='comments'][data-dismissing='true'] {
+  animation: none;
+  transform: translate3d(0, 100%, 0);
+  transition: transform 0.22s cubic-bezier(0.4, 0, 1, 1);
+  backdrop-filter: none;
+  pointer-events: none;
+}
+.pi-home__drawer-grip {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  appearance: none;
+  background: transparent;
+  color: inherit;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.pi-home__drawer-grip:focus-visible {
+  outline: 2px solid var(--pi-glass-border);
+  outline-offset: -6px;
+}
+.pi-home__drawer[data-panel='comments'] .pi-home__drawer-head {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.pi-home__drawer[data-dragging='true'] .pi-home__drawer-grip,
+.pi-home__drawer[data-dragging='true'] .pi-home__drawer-head {
+  cursor: grabbing;
+}
+.pi-home__drawer-grip-line {
+  width: 96px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(6, 10, 16, 0.62);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pi-home__drawer[data-panel='comments'] {
+    animation: none;
+    transition: none;
+  }
 }
 .pi-home__drawer-head {
   display: flex;

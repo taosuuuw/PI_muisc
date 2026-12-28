@@ -38,7 +38,9 @@ export type FeatureId =
    * 桌面透明（`Settings.desktopTransparent`，2026-11-11 主人要求）：
    * 铺成桌面封面时把页面背景让开，透出桌面原本的壁纸（含动态壁纸）。
    */
-  | 'transparent';
+  | 'transparent'
+  /** 关注歌手星系（点击进入轨道界面：拖动关注歌手的圆形头像到中心）。 */
+  | 'following';
 
 export interface FeatureDefinition {
   id: FeatureId;
@@ -127,10 +129,17 @@ export const FEATURE_CATALOG: readonly FeatureDefinition[] = [
     icon: 'monitor',
     navigates: false,
   },
+  {
+    id: 'following',
+    label: '关注歌手',
+    hint: '拖动头像，逛逛你关注的歌手',
+    icon: 'userPlus',
+    navigates: true,
+  },
 ];
 
-/** 第一次打开（没存过配置）时菜单里放什么：只有搜索（主人本轮：「默认只有搜索」）。 */
-export const DEFAULT_FEATURES: readonly FeatureId[] = ['search'];
+/** 第一次打开（没存过配置）时菜单里放什么：搜索 + 关注歌手星系。 */
+export const DEFAULT_FEATURES: readonly FeatureId[] = ['search', 'following'];
 
 /** 按 id 取定义；id 不认识就返回 null（存盘数据可能是旧版本的）。 */
 export function featureDefinition(id: string): FeatureDefinition | null {
@@ -172,6 +181,15 @@ export function normalizeFeatures(ids: readonly string[]): FeatureId[] {
     picked.push(definition.id);
   }
   return picked;
+}
+
+/**
+ * 老配置迁移：把新加的「关注歌手」卡片补进已有自定义菜单的末尾。
+ * 刻意清空（空数组）或已经满 6 张时不硬塞；卡片仍在右侧目录里可随时手动加入。
+ */
+export function ensureFollowingCard(ids: readonly FeatureId[]): FeatureId[] {
+  if (ids.length === 0 || ids.length >= FEATURE_MENU_MAX || ids.includes('following')) return [...ids];
+  return [...ids, 'following'];
 }
 
 /** 循环取下一个（开关型功能点一下切到下一档，末尾回到开头）。 */

@@ -15,6 +15,7 @@ import {
   DEFAULT_FEATURES,
   FEATURE_CATALOG,
   FEATURE_MENU_MAX,
+  ensureFollowingCard,
   normalizeFeatures,
   type FeatureId,
 } from '../lib/feature-menu';
@@ -69,8 +70,9 @@ function readStoredMenu(): MenuLayout {
     const stored = normalizeFeatures(record.features.map(String));
     // 上一版存的是已经被删掉的功能（主题 / 排版 / 详细设置）：洗完之后空了就当没存过，
     // 回落到默认那一个「搜索」，别让用户打开菜单看到一片空白。
-    const features =
-      record.features.length > 0 && stored.length === 0 ? [...DEFAULT_FEATURES] : stored;
+    const base = record.features.length > 0 && stored.length === 0 ? [...DEFAULT_FEATURES] : stored;
+    // 新加的「关注歌手」卡片：老配置还没选过它、且菜单没满时自动补到末尾。
+    const features = ensureFollowingCard(base);
     return {
       features,
       catalogOrder: Array.isArray(record.catalogOrder)

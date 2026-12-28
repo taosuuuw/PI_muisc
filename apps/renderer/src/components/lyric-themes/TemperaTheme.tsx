@@ -739,6 +739,9 @@ export function TemperaTheme(props: LyricThemeProps): ReactNode {
 
     void app
       .init({
+        // 本主题自己用 rAF 更新并手动 app.render()；Pixi 默认还会自动起一套 ticker，
+        // 不关掉就是同一帧渲染两遍（实测只剩约 52fps、p95 33ms）。
+        autoStart: false,
         backgroundAlpha: 0,
         antialias: true,
         resizeTo: host,

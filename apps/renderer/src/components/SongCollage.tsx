@@ -147,11 +147,14 @@ import {
   COLLAGE_FOLLOW_MS,
   COLLAGE_PITCH,
   ENTRANCE_LIFT,
+  ENTRANCE_WINDOW_MS,
   expandedCenterOf,
   geometryFor,
   isNearContentEdge,
   listVisibleSlots,
+  MAX_RENDERED_SLOTS,
   NEAR_EDGE_MARGIN_RATIO,
+  OVERSCAN,
   prerollFor,
   prerollScreenOf,
   prerollWorldOf,
@@ -259,10 +262,23 @@ const DRAG_TOLERANCE = 8;
 const COLLAGE_CROSSFADE_MS = 340;
 /** 放大封面要用的高清档；悬停/按下时预热，最近最多保留几张解码结果。 */
 const COLLAGE_CENTER_COVER_SIZE = 512;
-const WARMED_COVER_LIMIT = 6;
+/** 可达格的普通展示档都留在内存里：比 280 个可见上限多 6 个位置给临时放大档。 */
+const WARMED_COVER_LIMIT = MAX_RENDERED_SLOTS + 6;
+/** 与卡片渲染共用同一档位公式；预热和真正挂 <img> 必须取到逐字相同的 URL。 */
+const collageDisplayCoverSize = (
+  geometry: CollageGeometry,
+  item: CollageInstance,
+  pixelScale: number,
+): number => {
+  const templateRect = slotRectOf(geometry, item.ref.blockCol, item.ref.blockRow, item.ref.slotIndex);
+  const wanted = Math.max(templateRect.width, templateRect.height) * pixelScale;
+  return Math.min(COLLAGE_CENTER_COVER_SIZE, Math.max(192, Math.round(wanted / 64) * 64));
+};
 /** 惯性：速度上限、低于这个速度直接停、每帧衰减系数（~60fps 下 0.9 → 约 0.35s 滑完）。 */
 const MAX_FLING = 2600;
 const MIN_FLING = 60;
+/** 拖动时提前多远更新虚拟窗口：外扩余量留这段不被消耗，覆盖惯性单帧最大约 43px 的位移。 */
+const WINDOW_LOOKAHEAD_PX = 64;
 const FLING_DECAY = 0.9;
 /** 松手前超过这么久没有新的 move 采样，就不算「甩」（避免松手停住后又飞出去）。 */
 const FLING_STALE_MS = 90;
@@ -395,6 +411,8 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
   /** 入场波纹的起点（视口左上角的世界坐标）。首帧冻结，之后平移不再改它。 */
   const [waveOrigin, setWaveOrigin] = useState<{ x: number; y: number } | null>(null);
   const [settled, setSettled] = useState(false);
+  /** 首屏入场窗口结束后封存：后续 DOM 重排/重挂载都不再让任何卡重播落下动画。 */
+  const [landingSealed, setLandingSealed] = useState(false);
   /**
    * 第十六轮第 4 条(b)：刚被点「进播放页」的那一格（`item.key`），宿主据此做放大退场动画。
    * 只在这一态存在的期间为真；用户下一次 pointerdown 就清掉（详见头部契约）。
@@ -437,6 +455,8 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
 
   // 相机与手势都不进 React state：拖动期间直接写 DOM，松手才把结果交回 state。
   const cameraRef = useRef<CollageCamera>(camera);
+  /** 最近一次交给 React 的可见窗口相机位；拖动中位移到安全阈值就推进它，边不会被拖空。 */
+  const windowCameraRef = useRef<CollageCamera>(camera);
   const activeSlotRef = useRef<CollageSlotRef | null>(null);
   const paintedSlotRef = useRef<CollageSlotRef | null>(null);
   const viewportRef = useRef<CollageViewport>(viewport);
@@ -476,8 +496,19 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
   /** 点过的槽位保持高清封面档，避免从放大块缩回时又把 img 的 src 降档重取。 */
   const highResSlotsRef = useRef<Set<string>>(new Set());
   const warmedCoversRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  /** 曾经渲染过 / 上一次提交仍挂着的槽位：只有真正离开又回来才静默，不打断首屏正在播的入场。 */
+  const everRenderedKeysRef = useRef<Set<string>>(new Set());
+  const renderedKeysRef = useRef<Set<string>>(new Set());
+  /** 首帧真正在视口里的槽位才播放入场；之后首次拖到的格也直接是最终态。null = 尚未冻结该名单。 */
+  const initialLandingKeysRef = useRef<Set<string> | null>(null);
   /** 点开某一格后的镜头缓动 rAF id；0 = 没在跑。 */
   const followRef = useRef(0);
+  /** 静止时跟随外部相机；拖动/惯性/聚焦缓动由各自的 rAF 维护参考值，旧状态渲染不能把窗口目标倒退。 */
+  useEffect(() => {
+    if (gestureRef.current === null && flingRef.current === 0 && followRef.current === 0) {
+      windowCameraRef.current = camera;
+    }
+  }, [camera]);
 
   const total = songs.length;
   // 首帧还没量到宽度时按桌面档位猜一个，免得世界先按 0.52 铺一遍再跳。
@@ -615,8 +646,7 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
   );
 
   /** 预热放大档封面：鼠标先悬停/按下时就开始取图解码，别等放大动画跑起来才争带宽。 */
-  const warmCover = useCallback((song: Song): void => {
-    const url = coverAt(song.album?.coverUrl, COLLAGE_CENTER_COVER_SIZE);
+  const warmCoverUrl = useCallback((url: string | undefined): void => {
     if (url === undefined || typeof Image === 'undefined') return;
     const warmed = warmedCoversRef.current;
     if (warmed.has(url)) return;
@@ -631,6 +661,9 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
       warmed.delete(oldest);
     }
   }, []);
+  const warmCover = useCallback((song: Song): void => {
+    warmCoverUrl(coverAt(song.album?.coverUrl, COLLAGE_CENTER_COVER_SIZE));
+  }, [warmCoverUrl]);
 
   /**
    * 拖动只动相机。**不再**在这里重算「哪一格该被放大」——
@@ -651,7 +684,13 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
       cameraRef.current = next;
       paintCamera(next);
       maybeRequestMore(next);
-      if (release) setCamera(next);
+      const shown = windowCameraRef.current;
+      const step = Math.max(48, OVERSCAN * geometryRef.current.scale - WINDOW_LOOKAHEAD_PX);
+      const moved = Math.max(Math.abs(next.x - shown.x), Math.abs(next.y - shown.y));
+      if (release || moved >= step) {
+        windowCameraRef.current = next;
+        setCamera(next);
+      }
     },
     [maybeRequestMore, paintCamera],
   );
@@ -662,6 +701,7 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
     window.cancelAnimationFrame(flingRef.current);
     flingRef.current = 0;
     if (commit) {
+      windowCameraRef.current = cameraRef.current;
       setCamera((previous) =>
         previous.x === cameraRef.current.x && previous.y === cameraRef.current.y
           ? previous
@@ -736,18 +776,18 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
           x: start.x + (target.x - start.x) * eased,
           y: start.y + (target.y - start.y) * eased,
         };
-        cameraRef.current = next;
-        paintCamera(next);
+        updateCamera(next, false);
         if (progress < 1) {
           followRef.current = window.requestAnimationFrame(step);
           return;
         }
         followRef.current = 0;
+        windowCameraRef.current = target;
         setCamera(target);
       };
       followRef.current = window.requestAnimationFrame(step);
     },
-    [paintCamera, stopFollow],
+    [stopFollow, updateCamera],
   );
 
   /** 「让这一格放大后的新中心落在视口中点」所需的相机位（纯算，不动画）。 */
@@ -1212,7 +1252,9 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
     cameraRef.current = next;
     paintedSlotRef.current = null;
     // 镜头缓动/惯性正在跑的时候，相机 transform 的所有权归它，这个 effect 别用旧的 state 抢帧。
-    if (followRef.current === 0 && flingRef.current === 0) paintCamera(next);
+    if (followRef.current === 0 && flingRef.current === 0 && gestureRef.current === null) {
+      paintCamera(next);
+    }
     paintActive(activeSlot);
   }, [activeSlot, camera, paintActive, paintCamera]);
 
@@ -1238,22 +1280,71 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
    */
   const centerSlot = activeSlot;
 
-  const items = useMemo<CollageInstance[]>(() => {
+  const visibleItems = useMemo<CollageInstance[]>(() => {
     if (total <= 0 || viewport.width <= 0 || waveOrigin === null) return [];
     // 用户 m00001 第 3 条(B)：把上 / 左的补片交给可见槽位计算，
     // 相机拖过世界左上角之后才真的看得到那些回卷格（而不是一片空白）。
     return listVisibleSlots(geometry, total, camera, viewport, centerSlot, waveOrigin, preroll);
   }, [camera, centerSlot, geometry, preroll, total, viewport, waveOrigin]);
+  const visibleKeys = useMemo(() => new Set(visibleItems.map((item) => item.key)), [visibleItems]);
+
+  /**
+   * 整面可拖到的已建墙（含 preroll 负列/负行）：只用来预热封面与冻结首屏入场名单，不预先挂 DOM。
+   * 用包容整个世界的大视口调用同一个可见槽位算法，档位、取模与重排口径和真正渲染完全一致；
+   * 仍受 MAX_RENDERED_SLOTS 上限约束，大歌单的常驻节点不会增长。
+   */
+  const readyItems = useMemo(() => {
+    if (total <= 0 || viewport.width <= 0 || waveOrigin === null) return null;
+    const origin = {
+      x: preroll.cols * geometry.blockWidth * geometry.scale,
+      y: preroll.rows * geometry.blockHeight * geometry.scale,
+    };
+    const reach = {
+      width: origin.x + geometry.worldWidth * geometry.scale + viewport.width * 2,
+      height: origin.y + geometry.worldHeight * geometry.scale + viewport.height * 2,
+    };
+    return listVisibleSlots(geometry, total, origin, reach, centerSlot, waveOrigin, preroll);
+  }, [centerSlot, geometry, preroll, total, viewport.height, viewport.width, waveOrigin]);
+  if (initialLandingKeysRef.current === null && readyItems !== null) {
+    initialLandingKeysRef.current = new Set(visibleKeys);
+  }
+  const ready = readyItems !== null;
+  useEffect(() => {
+    if (!ready || landingSealed) return;
+    const timer = window.setTimeout(() => setLandingSealed(true), ENTRANCE_WINDOW_MS);
+    return () => window.clearTimeout(timer);
+  }, [landingSealed, ready]);
+
+  /** 全可达格的展示封面按最终 URL 去重预热并 decode；DOM 仍只挂视口内，拖动时不再等图。 */
+  useEffect(() => {
+    if (readyItems === null) return;
+    const warmScale = geometry.scale * Math.max(1, renderDpr());
+    for (const item of readyItems) {
+      const song = songs[item.queueIndex];
+      if (song === undefined) continue;
+      const size = item.expanded
+        ? COLLAGE_CENTER_COVER_SIZE
+        : collageDisplayCoverSize(geometry, item, warmScale);
+      warmCoverUrl(coverAt(song.album?.coverUrl, size));
+    }
+  }, [geometry, readyItems, songs, warmCoverUrl]);
 
   // 布局已提交、尚未绘制：有换位就让每张卡从上一帧矩形用 transform 补间到新矩形。
   useLayoutEffect(() => {
+    const ever = everRenderedKeysRef.current;
+    const nextRendered = new Set<string>();
+    for (const item of visibleItems) {
+      ever.add(item.key);
+      nextRendered.add(item.key);
+    }
+    renderedKeysRef.current = nextRendered;
     const previous = layoutRectsRef.current;
-    layoutRectsRef.current = snapshotCollageLayout(items);
+    layoutRectsRef.current = snapshotCollageLayout(visibleItems);
     const world = worldRef.current;
-    if (!settled || world === null || items.length === 0) return;
+    if (!settled || world === null || visibleItems.length === 0) return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    animateCollageReflow(world, items, previous, exitingKey);
-  }, [exitingKey, items, settled]);
+    animateCollageReflow(world, visibleItems, previous, exitingKey);
+  }, [exitingKey, settled, visibleItems]);
 
   if (total === 0) {
     return <div className="pi-placeholder">这里还没有内容。</div>;
@@ -1278,7 +1369,7 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
       data-collage-camera={`${Math.round(camera.x)}:${Math.round(camera.y)}`}
       data-collage-cells={builtCells}
       data-collage-songs={total}
-      data-collage-rendered={items.length}
+      data-collage-rendered={visibleItems.length}
       data-collage-has-more={hasMore === true ? 'true' : 'false'}
       data-collage-scale={geometry.scale}
       /**
@@ -1339,9 +1430,14 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
         className="pi-collage__world"
         style={{ width: geometry.worldWidth, height: geometry.worldHeight }}
       >
-        {items.map((item) => {
+        {visibleItems.map((item) => {
           const song = songs[item.queueIndex];
           if (song === undefined) return null;
+          const allowedToLand = initialLandingKeysRef.current;
+          const suppressLanding =
+            landingSealed ||
+            (allowedToLand !== null && !allowedToLand.has(item.key)) ||
+            (everRenderedKeysRef.current.has(item.key) && !renderedKeysRef.current.has(item.key));
           const isCenter = item.expanded;
           const isPlaying = playingId === song.id;
           const isExiting = exitingKey === item.key;
@@ -1351,16 +1447,9 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
           // 否则一次换格会让一排邻居跨过 64px 档位重新请求、解码。点过的放大格保持高清档。
           const highRes = isCenter || highResSlotsRef.current.has(item.key);
           if (isCenter) highResSlotsRef.current.add(item.key);
-          const templateRect = slotRectOf(
-            geometry,
-            item.ref.blockCol,
-            item.ref.blockRow,
-            item.ref.slotIndex,
-          );
-          const wanted = Math.max(templateRect.width, templateRect.height) * pixelScale;
           const coverSize = highRes
             ? COLLAGE_CENTER_COVER_SIZE
-            : Math.min(COLLAGE_CENTER_COVER_SIZE, Math.max(192, Math.round(wanted / 64) * 64));
+            : collageDisplayCoverSize(geometry, item, pixelScale);
           const cover = coverAt(song.album?.coverUrl, coverSize);
           // 标题字号跟着卡片走（folia 的 `LatticeTitle` 是按卡片宽度缩字号的）；歌手沿用 folia 的固定小号字。
           const copySize = isCenter
@@ -1391,15 +1480,16 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
             '--pi-collage-inset': `${inset}px`,
             '--pi-collage-remove': `${removeSize}px`,
           } as CSSProperties;
+          const className = `pi-collage__item${isCenter ? ' pi-collage__item--center' : ''}${
+            item.reflowed ? ' pi-collage__item--reflowed' : ''
+          }${isExiting ? ' pi-collage__item--exiting' : ''}${
+            isHit ? ' pi-collage__item--hit' : ''
+          }${suppressLanding ? ' pi-collage__item--landed' : ''}`;
           return (
             <button
               key={item.key}
               type="button"
-              className={`pi-collage__item${isCenter ? ' pi-collage__item--center' : ''}${
-                item.reflowed ? ' pi-collage__item--reflowed' : ''
-              }${isExiting ? ' pi-collage__item--exiting' : ''}${
-                isHit ? ' pi-collage__item--hit' : ''
-              }`}
+              className={className}
               data-song-collage-item={song.id}
               data-collage-cell={item.key}
               data-queue-index={item.queueIndex}
@@ -1441,7 +1531,13 @@ export const SongCollage = forwardRef<SongCollageHandle, SongCollageProps>(funct
             >
               <span className="pi-collage__cover">
                 {cover ? (
-                  <img src={cover} alt="" loading="lazy" decoding="async" draggable={false} />
+                  <img
+                    src={cover}
+                    alt=""
+                    loading="eager"
+                    decoding="async"
+                    draggable={false}
+                  />
                 ) : (
                   <span className="pi-collage__nocover" aria-hidden="true" />
                 )}

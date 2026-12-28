@@ -91,6 +91,17 @@ export function withViewTransition(update: () => void): void {
 }
 
 const PLAYLIST_COVER_NAME = 'pi-playlist-cover';
+/**
+ * 共享封面落位后的入场宿主：普通歌单 / 每日推荐是浮层，
+ * 平凡风格的「我的喜欢」是整页里的 `.pi-mine-like` 内容层。
+ */
+export const PLAYLIST_ENTER_HOST_SELECTOR =
+  '.pi-listoverlay[data-playlist], .pi-listoverlay[data-songs="daily"], .pi-mine-like';
+export function findPlaylistEnterHost(root: {
+  querySelector(selector: string): unknown;
+}): HTMLElement | null {
+  return root.querySelector(PLAYLIST_ENTER_HOST_SELECTOR) as HTMLElement | null;
+}
 let sharedTransitionToken = 0;
 /** 返回时先让标题与歌曲收完再反向飞行；最晚的标题 240ms 收完，留 15ms 余量。 */
 const RETURN_RETRACT_MS = 255;
@@ -153,7 +164,8 @@ export function holdInteractionLock(durationMs: number): void {
 }
 
 /**
- * 歌单卡片 → 歌单详情：把被点的封面作为共享元素，从卡片原位平滑飞到详情封面。
+ * 歌单卡片 → 歌单详情 / 我的喜欢：把被点的封面作为共享元素，从卡片原位平滑飞到目标封面。
+ * 落位后再按同一时间线放行标题、副标题与歌曲行入场。
  * 仅在支持 View Transition 且未开启降动效时启用；否则直接执行打开。
  */
 export function withPlaylistCoverTransition(source: HTMLElement | null, update: () => void): void {
@@ -168,14 +180,12 @@ export function withPlaylistCoverTransition(source: HTMLElement | null, update: 
   holdInteractionLock(COVER_FLIGHT_MS + ENTER_REVEAL_MS);
   source.style.setProperty('view-transition-name', PLAYLIST_COVER_NAME);
   root.dataset.vtShared = 'playlist-cover';
-  let overlay: HTMLElement | null = null;
+  let host: HTMLElement | null = null;
   const transition = doc.startViewTransition?.(() => {
     flushSync(update);
-    overlay = document.querySelector<HTMLElement>(
-      '.pi-listoverlay[data-playlist], .pi-listoverlay[data-songs="daily"]',
-    );
-    overlay?.setAttribute('data-shared-cover-entered', 'true');
-    overlay?.setAttribute('data-cover-settled', 'waiting');
+    host = findPlaylistEnterHost(document);
+    host?.setAttribute('data-shared-cover-entered', 'true');
+    host?.setAttribute('data-cover-settled', 'waiting');
   });
   if (transition === undefined) {
     root.dataset.vtShared = '';
@@ -188,10 +198,8 @@ export function withPlaylistCoverTransition(source: HTMLElement | null, update: 
     source.style.removeProperty('view-transition-name');
     delete root.dataset.vtShared;
     /* 即使回调阶段拿不到节点，落位时也按当前 DOM 再认一次，动画不靠时机碰运气。 */
-    overlay ??= document.querySelector<HTMLElement>(
-      '.pi-listoverlay[data-playlist], .pi-listoverlay[data-songs="daily"]',
-    );
-    overlay?.setAttribute('data-cover-settled', 'true');
+    host ??= findPlaylistEnterHost(document);
+    host?.setAttribute('data-cover-settled', 'true');
     holdInteractionLock(ENTER_REVEAL_MS);
   };
   void transition.finished?.then(cleanup, cleanup);

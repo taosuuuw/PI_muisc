@@ -98,6 +98,8 @@ function featureValue(
       /* 开关是设置；窗口透不透明要等下次启动，卡片上直说，别假装已经生效。 */
       if (!context.desktopTransparentOn) return '关';
       return context.windowTransparent ? '开' : '重启后生效';
+    case 'following':
+      return '你关注的歌手';
     default:
       return '';
   }
@@ -126,6 +128,7 @@ export function FeatureMenu(): ReactNode {
   });
   const patch = usePatchSettings();
   const openSearch = useUi((state) => state.openSearch);
+  const openArtistOrbit = useUi((state) => state.openArtistOrbit);
 
   const [pickerOpen, setPickerOpen] = useState(false);
   /** 目录正在播退场动画（滑回左侧面板背后）；动画播完才真正卸载。 */
@@ -619,6 +622,10 @@ export function FeatureMenu(): ReactNode {
       case 'transparent':
         /* 纯设置项：真正让页面透明的是根属性（见 `WindowControls`），这里只翻字段。 */
         patch.mutate({ desktopTransparent: !desktopTransparentOn });
+        return;
+      case 'following':
+        /* 换场：收起功能菜单，打开关注歌手的圆形头像星系。 */
+        requestClose(openArtistOrbit);
         return;
       default:
         return;

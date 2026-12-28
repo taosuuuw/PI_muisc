@@ -21,6 +21,7 @@ import type {
   CommentPage,
   CommentPostResult,
   DataStorageInfo,
+  FollowedArtist,
   LxPluginSummary,
   Lyric,
   LyricLine,
@@ -100,6 +101,14 @@ export const ArtistProfileSchema = z.object({
   songCount: z.number().optional(),
   mvCount: z.number().optional(),
 });
+
+export const FollowedArtistSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  avatarUrl: z.string().optional(),
+});
+
+export const FollowedArtistListSchema = z.object({ artists: z.array(FollowedArtistSchema) });
 
 export const ArtistAlbumSchema = z.object({
   id: z.number(),
@@ -233,6 +242,17 @@ export type LikeCheckRequest = z.infer<typeof LikeCheckRequestSchema>;
 /** 「已喜欢」的歌曲 id 列表——只列已喜欢的，不在列表里就是没喜欢。 */
 export const LikeStateSchema = z.object({ liked: z.array(z.number().int()) });
 export type LikeState = z.infer<typeof LikeStateSchema>;
+
+/** 关注 / 取消关注歌手（网易云 `artist/sub`）。 */
+export const ArtistFollowRequestSchema = z.object({
+  artistId: z.number().int().positive(),
+  follow: z.boolean(),
+});
+export type ArtistFollowRequest = z.infer<typeof ArtistFollowRequestSchema>;
+
+/** 关注状态：true = 已关注。 */
+export const ArtistFollowStateSchema = z.object({ followed: z.boolean() });
+export type ArtistFollowState = z.infer<typeof ArtistFollowStateSchema>;
 
 /* ------------------------------------------------------------------ *
  * 评论的写操作（用户第五轮第 8 条：点赞 / 打字评论 / 回复评论）
@@ -1132,6 +1152,7 @@ export type _ArtistAlbumPageOk = AssertAssignable<
   z.infer<typeof ArtistAlbumPageSchema>,
   ArtistAlbumPage
 >;
+export type _FollowedArtistOk = AssertAssignable<z.infer<typeof FollowedArtistSchema>, FollowedArtist>;
 export type _RuntimeInfoOk = AssertAssignable<z.infer<typeof RuntimeInfoSchema>, RuntimeInfo>;
 export type _CapabilityOk = AssertAssignable<
   z.infer<typeof AccountCapabilitySchema>,
@@ -1232,6 +1253,9 @@ export const CH = {
   dataClearCache: 'data:clear-cache',
   ncmLike: 'ncm:like',
   ncmLikeCheck: 'ncm:like-check',
+  /** 关注歌手：查状态 / 关注或取消关注（都要登录，走网易云账号）。 */
+  ncmArtistFollowed: 'ncm:artist-followed',
+  ncmArtistFollow: 'ncm:artist-follow',
   authQrKey: 'auth:qr-key',
   authQrCheck: 'auth:qr-check',
   authLogout: 'auth:logout',
@@ -1247,6 +1271,8 @@ export const CH = {
   /** 歌手主页的公开档案与官方专辑（均为公开数据，不要求登录）。 */
   libraryArtistProfile: 'library:artist-profile',
   libraryArtistAlbums: 'library:artist-albums',
+  /** 当前账号关注的歌手列表（关注歌手星系的圆形头像数据）。 */
+  libraryFollowedArtists: 'library:followed-artists',
   libraryAlbumSongs: 'library:album-songs',
   libraryPlaylistTracks: 'library:playlist-tracks',
   libraryPlaylistCreate: 'library:playlist-create',
@@ -1392,6 +1418,10 @@ export interface RouteMap {
   [CH.ncmLike]: { input: LikeRequest; output: LikeState };
   /** 批量查「这些歌里哪些已喜欢」。靠 cookie 认人，所以需要登录。 */
   [CH.ncmLikeCheck]: { input: LikeCheckRequest; output: LikeState };
+  /** 查当前账号有没有关注这个歌手（翻网易云关注列表对 id）。需要登录。 */
+  [CH.ncmArtistFollowed]: { input: z.input<typeof ArtistIdRequestSchema>; output: ArtistFollowState };
+  /** 关注 / 取消关注歌手，成功后返回目标状态。需要登录。 */
+  [CH.ncmArtistFollow]: { input: ArtistFollowRequest; output: ArtistFollowState };
   /** 取一张新的二维码。每次打开登录弹窗都应重新调用（旧二维码会过期）。 */
   [CH.authQrKey]: { input: void; output: QrLoginTicket };
   /** 轮询扫码状态；返回 803 时主进程已把 cookie 存好并广播 accountChanged。 */
@@ -1433,6 +1463,8 @@ export interface RouteMap {
     input: z.input<typeof IdPageRequestSchema>;
     output: ArtistAlbumPage;
   };
+  /** 当前账号关注的歌手（全部翻完，按网易云顺序）。需要登录。 */
+  [CH.libraryFollowedArtists]: { input: void; output: { artists: FollowedArtist[] } };
   /** 专辑的曲目（用户第九轮第 2 条：点播放页名片里的专辑名）。 */
   [CH.libraryAlbumSongs]: {
     input: z.input<typeof IdPageRequestSchema>;
@@ -1554,6 +1586,8 @@ export const INPUT_SCHEMAS: Record<string, z.ZodType> = {
   [CH.dataClearCache]: CacheClearRequestSchema,
   [CH.ncmLike]: LikeRequestSchema,
   [CH.ncmLikeCheck]: LikeCheckRequestSchema,
+  [CH.ncmArtistFollowed]: ArtistIdRequestSchema,
+  [CH.ncmArtistFollow]: ArtistFollowRequestSchema,
   [CH.authQrCheck]: QrCheckRequestSchema,
   [CH.libraryRecent]: PagedRequestSchema,
   [CH.libraryHeartbeat]: HeartbeatRequestSchema,
@@ -1600,6 +1634,8 @@ export const OUTPUT_SCHEMAS: Record<string, z.ZodType> = {
   [CH.dataClearCache]: CacheClearResultSchema,
   [CH.ncmLike]: LikeStateSchema,
   [CH.ncmLikeCheck]: LikeStateSchema,
+  [CH.ncmArtistFollowed]: ArtistFollowStateSchema,
+  [CH.ncmArtistFollow]: ArtistFollowStateSchema,
   [CH.authQrKey]: QrLoginTicketSchema,
   [CH.authQrCheck]: QrLoginStateSchema,
   [CH.authLogout]: AccountCapabilitySchema,
@@ -1615,6 +1651,7 @@ export const OUTPUT_SCHEMAS: Record<string, z.ZodType> = {
   [CH.libraryArtistSongs]: TrackPageSchema,
   [CH.libraryArtistProfile]: ArtistProfileSchema.nullable(),
   [CH.libraryArtistAlbums]: ArtistAlbumPageSchema,
+  [CH.libraryFollowedArtists]: FollowedArtistListSchema,
   [CH.libraryAlbumSongs]: TrackPageSchema,
   [CH.playerResolve]: PlayResolveResponseSchema,
   [CH.downloadsList]: DownloadListSchema,

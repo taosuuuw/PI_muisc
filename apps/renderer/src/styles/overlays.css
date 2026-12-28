@@ -239,7 +239,7 @@
   background: color-mix(in srgb, var(--pi-bg) 28%, transparent);
   -webkit-backdrop-filter: blur(72px) saturate(1.4);
   backdrop-filter: blur(72px) saturate(1.4);
-  animation: pi-listoverlay-in 0.28s ease both;
+  animation: pi-listoverlay-in 0.28s ease backwards;
 }
 @keyframes pi-listoverlay-in {
   from {
@@ -252,12 +252,13 @@
   }
 }
 
-/* 先锋拼贴铺满整窗且自带不透明底：摘掉被完全盖住的整屏毛玻璃，入场只淡入，不再逐帧插值 blur。 */
+/* 先锋拼贴铺满整窗且自带不透明底：摘掉被完全盖住的整屏毛玻璃，入场只淡入，不再逐帧插值 blur。
+   只写标准 backdrop-filter：同时写 -webkit- 时构建器会把两条合并成只剩前缀版，
+   Chromium 的计算值仍落到基础 .pi-listoverlay 的 blur(72px)，等于没摘。 */
 .pi-listoverlay--collage {
   background: var(--pi-bg-subtle);
   backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  animation: pi-listoverlay-collage-in 0.28s ease both;
+  animation: pi-listoverlay-collage-in 0.28s ease backwards;
 }
 @keyframes pi-listoverlay-collage-in {
   from {
@@ -315,7 +316,7 @@
   position: relative;
   width: min(1080px, 100%);
   height: min(760px, 100%);
-  animation: pi-listoverlay-sheet-in 0.34s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  animation: pi-listoverlay-sheet-in 0.34s cubic-bezier(0.22, 0.61, 0.36, 1) backwards;
 }
 @keyframes pi-listoverlay-sheet-in {
   from {

@@ -42,7 +42,7 @@ import '../styles/quick-account.css';
  *   `data-quick-tab="lyric|quality|theme|account"` + `data-active="true|false"`。
  * - 分页内容：每个 `<section>` 带 `data-quick-tabpanel="<同一个 id>"`（加 `data-active`），
  *   没选中的那颗有 `hidden` 属性——**节点不卸载**，所以下面那些抓手在任何分页下都找得到。
- * - 每一类设置的标题行（浅色小字 + 右侧当前值）：`data-quick-switch="lyric|quality|theme"`；
+ * - 每一类设置的标题行（浅色小字，右侧通常带当前值；歌词动效只留标题）：`data-quick-switch="lyric|quality|theme"`；
  *   账号那一类的行本身仍是 `data-quick-switch="account"`。
  * - 选项按键：`data-quick-choice="<值>"` + `data-active="true|false"`；
  *   装它们的方块网格 `data-quick-choices="lyric|quality|theme"`；
@@ -495,9 +495,6 @@ export function PiQuickSettingsCard({
           >
             <div className="pi-quick-head" data-quick-switch="lyric">
               <span className="pi-quick-head__label">歌词动效</span>
-              <span className="pi-quick-head__value">
-                {QUICK_LYRIC_THEMES.find((theme) => theme.key === value.lyricTheme)?.short ?? '—'}
-              </span>
             </div>
             <div className="pi-quick-choices" data-quick-choices="lyric">
               {QUICK_LYRIC_THEMES.map((theme) => (

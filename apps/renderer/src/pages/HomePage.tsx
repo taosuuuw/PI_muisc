@@ -26,6 +26,7 @@ import { PiQuickPlaylistCard, PiQuickSettingsCard } from '../components/PiQuickP
 import type { QuickPlaylistItem } from '../components/PiQuickPanels';
 import { audioTooltip, claimedLabel, measuredLabel, sourceLabel } from '../lib/audio-label';
 import { coverAt } from '../lib/cover';
+import { useDrawerDrag } from '../lib/use-drawer-drag';
 import { artistNames, formatDuration } from '../lib/format';
 import { alignTranslations } from '../lib/lyric-align';
 import { progressTargetMs } from '../lib/progress';
@@ -186,7 +187,8 @@ export function HomePage(): ReactNode {
 
   return (
     <section className="pi-home" style={themeVars}>
-      <Backdrop song={song} />
+      {/* 正常由沉浸背景铺满全屏；只有低开销档不挂 StageMood 时才用这层旧背景兜底。 */}
+      {lowPerformance ? <Backdrop song={song} /> : null}
       <StageMood song={song} />
       <div className="pi-home__body">
         <div
@@ -299,6 +301,8 @@ export function HomePage(): ReactNode {
  * 名片冒出来/沉回去而把指针甩出判定区、来回抖）。
  */
 const CARD_NEAR_MARGIN = 32;
+/** 判定区可能触及的最右沿：left 22 + 宽 188 + 32 = 242，再留 38px 安全垫。更右侧的指针无需量 rect。 */
+const CARD_NEAR_MAX_X = 280;
 
 /**
  * 换歌时左下角歌曲名片停留多久。
@@ -457,12 +461,18 @@ function HomeCard({
   useEffect(() => {
     let frame = 0;
     let at: { x: number; y: number } | null = null;
+    let lastNear = false;
+    const commit = (next: boolean): void => {
+      if (next === lastNear) return;
+      lastNear = next;
+      setNear(next);
+    };
     const apply = (): void => {
       frame = 0;
       const node = cardRef.current;
       if (!node || !at) return;
       const rect = node.getBoundingClientRect();
-      setNear(
+      commit(
         at.x >= rect.left - CARD_NEAR_MARGIN &&
           at.x <= rect.right + CARD_NEAR_MARGIN &&
           at.y >= rect.top - CARD_NEAR_MARGIN &&
@@ -470,6 +480,17 @@ function HomeCard({
       );
     };
     const onMove = (event: PointerEvent): void => {
+      /* 名片只可能在左下角：指针在安全区右侧（例如正操作进度条）时直接判远离，
+         不读 getBoundingClientRect，避免每次 rAF 都强制刷新布局。 */
+      if (event.clientX > CARD_NEAR_MAX_X) {
+        at = null;
+        if (frame !== 0) {
+          window.cancelAnimationFrame(frame);
+          frame = 0;
+        }
+        commit(false);
+        return;
+      }
       /* 歌曲选择浮层盖在播放页上时，指针事件仍会冒泡到 window；这里不再把左下名片唤醒。 */
       if (document.querySelector('.pi-listoverlay') !== null) {
         at = null;
@@ -477,14 +498,14 @@ function HomeCard({
           window.cancelAnimationFrame(frame);
           frame = 0;
         }
-        setNear(false);
+        commit(false);
         return;
       }
       at = { x: event.clientX, y: event.clientY };
       // rAF 合帧：pointermove 一帧来好几次，每次读 rect 都是强制布局。
       if (frame === 0) frame = window.requestAnimationFrame(apply);
     };
-    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointermove', onMove, { passive: true });
     return () => {
       window.removeEventListener('pointermove', onMove);
       if (frame !== 0) window.cancelAnimationFrame(frame);
@@ -1400,7 +1421,6 @@ function Backdrop({ song }: { song: Song }): ReactNode {
  */
 function StageMood({ song }: { song: Song }): ReactNode {
   const query = useLyric(song);
-  const positionMs = usePlayer((s) => s.positionMs);
   const lines = useMemo(() => query.data?.lines ?? [], [query.data]);
   /*
    * 用户本轮第 3 条后半段：「我指的不是歌词的，是背景的光」——背景氛围光的总开关
@@ -1422,14 +1442,16 @@ function StageMood({ song }: { song: Song }): ReactNode {
       ? { ...background.setting, url: background.dataUrl }
       : null;
 
-  const activeIndex = useMemo(() => {
+  /* 只订阅「当前行下标」：positionMs 每 250ms 回写一次，整棵沉浸背景跟着重渲染会与交互掉帧叠加；
+     下标没变时 zustand 比较相等直接跳过本次更新。 */
+  const activeIndex = usePlayer((state) => {
     let index = -1;
     for (const line of lines) {
-      if (line.timeMs > positionMs) break;
+      if (line.timeMs > state.positionMs) break;
       index += 1;
     }
     return index;
-  }, [lines, positionMs]);
+  });
 
   /*
    * 「降低性能开销」：沉浸背景是一整层模糊封面 + 氛围光，每帧都在合成。
@@ -1788,28 +1810,37 @@ function Lyrics({
 function Panel({ song }: { song: Song }): ReactNode {
   const panel = useUi((s) => s.homePanel);
   const setHomePanel = useUi((s) => s.setHomePanel);
+  const drag = useDrawerDrag(panel === 'comments', () => setHomePanel('none'));
   if (panel === 'none') return null;
   return (
-    <aside
-      className="pi-home__drawer"
-      data-panel={panel}
-      /* 评论面板滑动时不做实时模糊（构建器对标准属性只留了 -webkit 前缀，这里补死）。 */
-      style={
-        panel === 'comments'
-          ? { backdropFilter: 'none', WebkitBackdropFilter: 'none' }
-          : undefined
-      }
-    >
-      <header className="pi-home__drawer-head">
-        <h2>{panel === 'comments' ? '评论' : '歌曲信息'}</h2>
+    <aside ref={drag.drawerRef} className="pi-home__drawer" data-panel={panel}>
+      {panel === 'comments' ? (
         <button
           type="button"
-          className="pi-iconbtn"
-          onClick={() => setHomePanel('none')}
-          aria-label="关闭面板"
+          className="pi-home__drawer-grip"
+          data-comment-drag-handle="true"
+          title="向下拖动或点击收起评论"
+          aria-label="向下拖动或点击收起评论"
+          {...drag.handleProps}
         >
-          <Icon name="close" size={16} />
+          <span className="pi-home__drawer-grip-line" aria-hidden="true" />
         </button>
+      ) : null}
+      <header
+        className="pi-home__drawer-head"
+        {...(panel === 'comments' ? { onPointerDown: drag.handleProps.onPointerDown } : {})}
+      >
+        <h2>{panel === 'comments' ? '评论' : '歌曲信息'}</h2>
+        {panel === 'comments' ? null : (
+          <button
+            type="button"
+            className="pi-iconbtn"
+            onClick={() => setHomePanel('none')}
+            aria-label="关闭面板"
+          >
+            <Icon name="close" size={16} />
+          </button>
+        )}
       </header>
       <div className="pi-home__drawer-body">
         {panel === 'comments' ? (

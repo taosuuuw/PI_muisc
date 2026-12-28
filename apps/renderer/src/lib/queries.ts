@@ -482,6 +482,57 @@ export function useToggleLike() {
 }
 
 /**
+ * 当前账号有没有关注这个歌手。
+ *
+ * 状态每次打开歌手页都向网易云现取（staleTime 0 + 挂载/回到窗口时重取），
+ * 所以在官方客户端改了关注，回到这里能对上。缓存键带上账号 id，换号不会串状态。
+ */
+export function useArtistFollowed(artistId: number, userId: number | undefined) {
+  const ready = artistId > 0 && typeof userId === 'number' && userId > 0;
+  return useQuery({
+    queryKey: ['artist-follow', userId ?? 0, artistId],
+    queryFn: () => invoke(CH.ncmArtistFollowed, { id: artistId }),
+    enabled: ready,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+  });
+}
+
+/**
+ * 关注 / 取消关注歌手。成功后直接写缓存，**不**立刻回查关注列表：
+ * 上游 sublist 有短暂延迟，写完马上重拉会把旧状态盖回来。
+ */
+export function useSetArtistFollowed(userId: number | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { artistId: number; follow: boolean }) => invoke(CH.ncmArtistFollow, args),
+    onSuccess: (data, variables) => {
+      if (typeof userId !== 'number' || userId <= 0) return;
+      const key = ['artist-follow', userId, variables.artistId];
+      // 先停掉可能在途的重取（例如刚切回窗口触发的），免得它带着旧列表晚一步盖回来。
+      void queryClient.cancelQueries({ queryKey: key, exact: true }).then(() => {
+        queryClient.setQueryData(key, data);
+        // 关注歌手星系的名单跟着失效；下次打开（或已打开时）会重取最新关注列表。
+        void queryClient.invalidateQueries({ queryKey: ['library', 'followed-artists'] });
+      });
+    },
+  });
+}
+
+/** 当前账号关注的歌手列表（关注歌手星系的数据源）。每次打开界面都向网易云重取。 */
+export function useFollowedArtists(userId: number | undefined) {
+  const ready = typeof userId === 'number' && userId > 0;
+  return useQuery({
+    queryKey: ['library', 'followed-artists', userId ?? 0],
+    queryFn: () => invoke(CH.libraryFollowedArtists),
+    enabled: ready,
+    staleTime: 0,
+    refetchOnMount: 'always',
+  });
+}
+
+/**
  * 发表评论 / 回复评论（用户第五轮第 8 条）。
  *
  * 成功后把**这首歌的评论列表**作废重拉：新评论要出现在列表里，而网易云的返回体

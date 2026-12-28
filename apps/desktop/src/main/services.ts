@@ -27,7 +27,7 @@ import {
   type StoredLxPlugin,
 } from '@pi/source-lx';
 import { NEUTRAL_UPSTREAM_HEADERS } from '@pi/source-core';
-import type { DownloadTask, LikeState, LocalLibraryList } from '@pi/ipc';
+import type { ArtistFollowState, DownloadTask, LikeState, LocalLibraryList } from '@pi/ipc';
 import {
   ANONYMOUS_CAPABILITY,
   DEFAULT_LYRIC_TUNING,
@@ -40,6 +40,7 @@ import {
   type CommentPage,
   type CommentLikeResult,
   type CommentPostResult,
+  type FollowedArtist,
   type LxPluginSummary,
   type Lyric,
   type QrCheckCode,
@@ -1024,6 +1025,30 @@ export class Services {
   async checkSongsLiked(songIds: readonly number[]): Promise<LikeState> {
     await this.requireUserId();
     return { liked: await this.ncm.likedSongIds(songIds) };
+  }
+
+  /**
+   * 当前账号是否关注了这个歌手。每次打开歌手页都问网易云，不在本地另存一份关注状态。
+   */
+  async checkArtistFollowed(artistId: number): Promise<ArtistFollowState> {
+    await this.requireUserId();
+    return { followed: await this.ncm.isArtistFollowed(artistId) };
+  }
+
+  /**
+   * 关注 / 取消关注歌手：写的是网易云账号本身（官方客户端同步可见）。
+   * 返回目标状态而不是立刻回查 sublist——上游列表有短暂延迟，马上回查可能读回旧值。
+   */
+  async setArtistFollowed(artistId: number, follow: boolean): Promise<ArtistFollowState> {
+    await this.requireUserId();
+    await this.ncm.setArtistFollowed(artistId, follow);
+    return { followed: follow };
+  }
+
+  /** 当前账号关注的歌手列表：给功能菜单里的「关注歌手」轨道界面。需要登录。 */
+  async followedArtists(): Promise<{ artists: FollowedArtist[] }> {
+    await this.requireUserId();
+    return { artists: await this.ncm.followedArtists() };
   }
 
   /* ---------------------------------------------------------------- *

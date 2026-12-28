@@ -219,6 +219,10 @@
   background: var(--pi-quick-item-active-bg);
   animation: pi-picker-row-pop 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
+/* 亮档选中底色由共享 token 压深，再补一层和快捷选项一致的轻浮阴影。 */
+:root:not([data-theme='dark']) .pi-picker__row[data-active='true'] {
+  box-shadow: var(--pi-shadow-card);
+}
 
 @keyframes pi-picker-row-pop {
   from {
